@@ -65,3 +65,20 @@ fn the_game_link_points_at_the_configured_lichess_site() {
         "@_**alice** vs @_**bob** has started: http://localhost:9663/game/abcd1234"
     );
 }
+
+#[test]
+fn a_scheduled_game_announces_white_vs_black_and_the_time() {
+    let scheduled = GameScheduled {
+        league: crate::testing::tag("classical").monitored(),
+        pairing: crate::scheduling::Pairing {
+            white: crate::testing::user_id("alice"),
+            black: crate::testing::user_id("bob"),
+        },
+        at: time::macros::datetime!(2026-11-11 18:00 UTC),
+    };
+
+    assert_eq!(
+        render_scheduled(&scheduled).markdown(),
+        "@_**alice** vs @_**bob** is scheduled for <time:2026-11-11T18:00:00+00:00>"
+    );
+}

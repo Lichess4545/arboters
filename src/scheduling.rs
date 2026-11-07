@@ -1,6 +1,8 @@
 use kameo::error::SendError;
+use time::OffsetDateTime;
 
 use crate::chat::Overhear;
+use crate::game_monitor::League;
 
 mod date_time;
 mod league_choice;
@@ -12,6 +14,13 @@ mod words;
 
 pub use rounds::{Pairing, Refusal, Round, Rounds, Scheduled};
 pub use scheduler::Scheduler;
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct GameScheduled {
+    pub league: League,
+    pub pairing: Pairing,
+    pub at: OffsetDateTime,
+}
 
 #[derive(Debug, thiserror::Error)]
 #[error("the scheduler could not overhear the inbox")]

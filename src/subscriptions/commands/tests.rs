@@ -271,8 +271,8 @@ async fn a_mistake_is_answered_with_what_is_wrong_and_the_command_filled_in_from
              Try `tell me when a-game-starts in <league> for alice`.",
         ),
         (
-            "tell me when a game is scheduled in Classical League",
-            "`<event>` is `a-game-starts` or `a-game-is-over`.\n\
+            "tell me when a game is paused in Classical League",
+            "`<event>` is `a-game-starts`, `a-game-is-over`, or `a-game-is-scheduled`.\n\
              Try `tell me when a-game-starts in classical`.",
         ),
         (

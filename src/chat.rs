@@ -14,5 +14,5 @@ pub use incoming::{CommandText, IncomingMessage, Revision, Role};
 pub use joined::{Joined, WatchJoins};
 pub use message::{MessageId, MessageText, Overhear, OverheardMessage};
 pub use messenger::{DeliveryError, Messenger};
-pub use outgoing::OutgoingMessage;
+pub use outgoing::{OutgoingMessage, global_time};
 pub use user::{ChatUser, FullName};

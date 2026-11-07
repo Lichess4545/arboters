@@ -15,12 +15,11 @@ use crate::chat::{
     Role, TopicName,
 };
 use crate::commands::{Handling, Listener};
-use crate::game_monitor::GameEventKind;
 use crate::heltour::{ActiveLeagues, League, league};
 
-use super::model::{NewSubscription, Remover, SubscriptionId, SubscriptionSource};
+use super::model::{Event, NewSubscription, Remover, SubscriptionId, SubscriptionSource};
 use super::{Subscriptions, SubscriptionsError};
-use parsing::{Audience, Draft, IS_OVER, Mistake, Problem, STARTS, Tell, parse};
+use parsing::{Audience, Draft, IS_OVER, IS_SCHEDULED, Mistake, Problem, STARTS, Tell, parse};
 
 #[derive(Debug)]
 pub struct SubscriptionCommands<R> {
@@ -319,7 +318,7 @@ impl<R: Subscriptions> SubscriptionCommands<R> {
              - `subscription remove <id>` removes a subscription.\n\
              \n\
              Subscriptions that post in a topic belong to everyone in that topic: anyone can list or remove them by sending the command there.\n\
-             `<event>` is `{STARTS}` or `{IS_OVER}`, and plain words such as `a game ends` work too. `<league>` is a league's tag, name, or time control. {}{}\n\
+             `<event>` is `{STARTS}`, `{IS_OVER}`, or `{IS_SCHEDULED}`, and plain words such as `a game ends` work too. `<league>` is a league's tag, name, or time control. {}{}\n\
              {}",
             self.active_leagues(),
             self.example(),
@@ -343,7 +342,9 @@ impl<R: Subscriptions> SubscriptionCommands<R> {
             Problem::Audience => "You can tell `me`, `here`, or a topic, such as `#**channel>topic**`.".to_owned(),
             Problem::TopicLink => "A topic link looks like `#**channel>topic**`. To write one, type `#` and pick the topic.".to_owned(),
             Problem::Person => "I could not tell who you mentioned. Type `@` and pick them from the list.".to_owned(),
-            Problem::Event => format!("`<event>` is `{STARTS}` or `{IS_OVER}`."),
+            Problem::Event => {
+                format!("`<event>` is `{STARTS}`, `{IS_OVER}`, or `{IS_SCHEDULED}`.")
+            }
             Problem::League => format!(
                 "`<league>` is a league's tag, name, or time control. {}",
                 self.active_leagues()
@@ -418,10 +419,11 @@ fn topic_link(channel: &ChannelName, topic: &TopicName) -> String {
     format!("#**{}>{}**", channel.as_str(), topic.as_str())
 }
 
-const fn event_name(event: GameEventKind) -> &'static str {
+const fn event_name(event: Event) -> &'static str {
     match event {
-        GameEventKind::GameStarted => STARTS,
-        GameEventKind::GameFinished => IS_OVER,
+        Event::Started => STARTS,
+        Event::Finished => IS_OVER,
+        Event::Scheduled => IS_SCHEDULED,
     }
 }
 
@@ -436,7 +438,7 @@ fn suggestion(asker: &Asker, problem: Problem, draft: &Draft, league: Option<&Le
             Conversation::Direct { .. } => "me".to_owned(),
         },
     };
-    let event = event_name(draft.event.unwrap_or(GameEventKind::GameStarted));
+    let event = event_name(draft.event.unwrap_or(Event::Started));
     let league = league.map_or_else(|| "<league>".to_owned(), |league| league.tag.to_string());
     let player = match (&draft.player, problem) {
         (Some(player), _) => format!(" for {player}"),
@@ -450,7 +452,7 @@ fn describe(
     viewer: ChatUserId,
     league: &league::Tag,
     source: &SubscriptionSource,
-    event: GameEventKind,
+    event: Event,
     target: &Conversation,
 ) -> String {
     let audience = match target {

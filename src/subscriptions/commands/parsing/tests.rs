@@ -17,7 +17,7 @@ fn written(league: &str) -> WrittenLeague {
     WrittenLeague::try_new(league).unwrap()
 }
 
-fn tell(audience: Audience, event: GameEventKind, league: &str, player: Option<&str>) -> Tell {
+fn tell(audience: Audience, event: Event, league: &str, player: Option<&str>) -> Tell {
     Tell {
         audience,
         event,
@@ -37,12 +37,7 @@ fn mistake(text: &str) -> (Problem, Draft) {
 fn tell_me_for_a_player_subscribes_the_sender_to_that_players_games() {
     assert_eq!(
         told("tell me when a-game-starts in classical for alice"),
-        tell(
-            Audience::Me,
-            GameEventKind::GameStarted,
-            "classical",
-            Some("alice")
-        )
+        tell(Audience::Me, Event::Started, "classical", Some("alice"))
     );
 }
 
@@ -50,12 +45,7 @@ fn tell_me_for_a_player_subscribes_the_sender_to_that_players_games() {
 fn without_a_player_the_subscription_covers_the_whole_league() {
     assert_eq!(
         told("tell here when a-game-is-over in classical"),
-        tell(
-            Audience::Here,
-            GameEventKind::GameFinished,
-            "classical",
-            None
-        )
+        tell(Audience::Here, Event::Finished, "classical", None)
     );
 }
 
@@ -63,34 +53,33 @@ fn without_a_player_the_subscription_covers_the_whole_league() {
 fn words_match_regardless_of_case_and_spacing() {
     assert_eq!(
         told("  Tell  Me when A-Game-Starts in Classical\nfor Alice "),
-        tell(
-            Audience::Me,
-            GameEventKind::GameStarted,
-            "classical",
-            Some("alice")
-        )
+        tell(Audience::Me, Event::Started, "classical", Some("alice"))
     );
 }
 
 #[test]
 fn events_can_be_written_in_plain_words() {
     for (event, kind) in [
-        ("a-game-starts", GameEventKind::GameStarted),
-        ("a game starts", GameEventKind::GameStarted),
-        ("the game starts", GameEventKind::GameStarted),
-        ("game starts", GameEventKind::GameStarted),
-        ("starts", GameEventKind::GameStarted),
-        ("a game begins", GameEventKind::GameStarted),
-        ("begins", GameEventKind::GameStarted),
-        ("a-game-is-over", GameEventKind::GameFinished),
-        ("a game is over", GameEventKind::GameFinished),
-        ("A Game Ends", GameEventKind::GameFinished),
-        ("a-game-ends", GameEventKind::GameFinished),
-        ("ends", GameEventKind::GameFinished),
-        ("finishes", GameEventKind::GameFinished),
-        ("a game finishes", GameEventKind::GameFinished),
-        ("is over", GameEventKind::GameFinished),
-        ("game over", GameEventKind::GameFinished),
+        ("a-game-starts", Event::Started),
+        ("a game starts", Event::Started),
+        ("the game starts", Event::Started),
+        ("game starts", Event::Started),
+        ("starts", Event::Started),
+        ("a game begins", Event::Started),
+        ("begins", Event::Started),
+        ("a-game-is-over", Event::Finished),
+        ("a game is over", Event::Finished),
+        ("A Game Ends", Event::Finished),
+        ("a-game-ends", Event::Finished),
+        ("ends", Event::Finished),
+        ("finishes", Event::Finished),
+        ("a game finishes", Event::Finished),
+        ("is over", Event::Finished),
+        ("game over", Event::Finished),
+        ("a-game-is-scheduled", Event::Scheduled),
+        ("a game is scheduled", Event::Scheduled),
+        ("game scheduled", Event::Scheduled),
+        ("is scheduled", Event::Scheduled),
     ] {
         assert_eq!(
             told(&format!("tell me when {event} in classical")).event,
@@ -132,7 +121,7 @@ fn a_league_is_everything_between_in_and_for() {
         told("tell me when a game ends in Team 4545 League for alice"),
         tell(
             Audience::Me,
-            GameEventKind::GameFinished,
+            Event::Finished,
             "team 4545 league",
             Some("alice")
         )
@@ -182,30 +171,15 @@ fn typos_in_keywords_events_and_here_are_corrected() {
     for (text, expected) in [
         (
             "tel here when a-game-starts in classical",
-            tell(
-                Audience::Here,
-                GameEventKind::GameStarted,
-                "classical",
-                None,
-            ),
+            tell(Audience::Here, Event::Started, "classical", None),
         ),
         (
             "tell hre wen a-game-strats in classical",
-            tell(
-                Audience::Here,
-                GameEventKind::GameStarted,
-                "classical",
-                None,
-            ),
+            tell(Audience::Here, Event::Started, "classical", None),
         ),
         (
             "tell me when a gmae is ovr in classical fro alice",
-            tell(
-                Audience::Me,
-                GameEventKind::GameFinished,
-                "classical",
-                Some("alice"),
-            ),
+            tell(Audience::Me, Event::Finished, "classical", Some("alice")),
         ),
     ] {
         assert_eq!(told(text), expected, "{text}");
@@ -239,7 +213,7 @@ fn a_topic_link_keeps_the_case_and_spaces_of_its_channel_and_topic() {
                 channel: ChannelName::try_new("Chess Club").unwrap(),
                 topic: TopicName::try_new("Round 1 Games").unwrap(),
             },
-            GameEventKind::GameStarted,
+            Event::Started,
             "classical",
             None
         )
@@ -248,7 +222,7 @@ fn a_topic_link_keeps_the_case_and_spaces_of_its_channel_and_topic() {
 
 #[test]
 fn mistakes_name_the_first_wrong_part_and_keep_the_parts_that_were_right() {
-    let draft = |audience, event: Option<GameEventKind>, league: Option<&str>| Draft {
+    let draft = |audience, event: Option<Event>, league: Option<&str>| Draft {
         audience,
         event,
         league: league.map(written),
@@ -258,25 +232,25 @@ fn mistakes_name_the_first_wrong_part_and_keep_the_parts_that_were_right() {
         (
             "tell #**chess** when a-game-starts in classical",
             Problem::TopicLink,
-            draft(None, Some(GameEventKind::GameStarted), Some("classical")),
+            draft(None, Some(Event::Started), Some("classical")),
         ),
         (
             "tell #**chess>games when a-game-starts in classical",
             Problem::TopicLink,
-            draft(None, Some(GameEventKind::GameStarted), Some("classical")),
+            draft(None, Some(Event::Started), Some("classical")),
         ),
         (
             "tell my-team-channel when a-game-starts in classical",
             Problem::Audience,
-            draft(None, Some(GameEventKind::GameStarted), Some("classical")),
+            draft(None, Some(Event::Started), Some("classical")),
         ),
         (
             "tell this channel when a-game-starts in classical",
             Problem::Audience,
-            draft(None, Some(GameEventKind::GameStarted), Some("classical")),
+            draft(None, Some(Event::Started), Some("classical")),
         ),
         (
-            "tell here when a-game-is-scheduled in classical",
+            "tell here when a-game-is-paused in classical",
             Problem::Event,
             draft(Some(Audience::Here), None, Some("classical")),
         ),
@@ -285,37 +259,29 @@ fn mistakes_name_the_first_wrong_part_and_keep_the_parts_that_were_right() {
             Problem::Event,
             draft(
                 Some(Audience::Here),
-                Some(GameEventKind::GameStarted),
+                Some(Event::Started),
                 Some("classical"),
             ),
         ),
         (
             "tell me when a-game-starts",
             Problem::League,
-            draft(Some(Audience::Me), Some(GameEventKind::GameStarted), None),
+            draft(Some(Audience::Me), Some(Event::Started), None),
         ),
         (
             "tell me when a-game-starts in",
             Problem::League,
-            draft(Some(Audience::Me), Some(GameEventKind::GameStarted), None),
+            draft(Some(Audience::Me), Some(Event::Started), None),
         ),
         (
             "tell me a-game-starts in classical",
             Problem::Wording,
-            draft(
-                Some(Audience::Me),
-                Some(GameEventKind::GameStarted),
-                Some("classical"),
-            ),
+            draft(Some(Audience::Me), Some(Event::Started), Some("classical")),
         ),
         (
             "tell me when a-game-starts classical",
             Problem::Wording,
-            draft(
-                Some(Audience::Me),
-                Some(GameEventKind::GameStarted),
-                Some("classical"),
-            ),
+            draft(Some(Audience::Me), Some(Event::Started), Some("classical")),
         ),
         (
             "tell me",

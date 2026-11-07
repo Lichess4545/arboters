@@ -3,11 +3,12 @@ use std::collections::BTreeSet;
 use sqlx::PgPool;
 
 use crate::chat::{ChannelName, ChatUserId, Conversation, TopicName};
-use crate::game_monitor::GameEventKind;
 use crate::heltour::{league, team};
 use crate::lichess;
 
-use super::model::{NewSubscription, Remover, Subscription, SubscriptionId, SubscriptionSource};
+use super::model::{
+    Event, NewSubscription, Remover, Subscription, SubscriptionId, SubscriptionSource,
+};
 use super::{Subscriptions, SubscriptionsError};
 
 #[derive(Clone, Debug)]
@@ -23,26 +24,32 @@ impl PostgresSubscriptions {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, sqlx::Type)]
-#[sqlx(type_name = "subscription_event", rename_all = "snake_case")]
+#[sqlx(type_name = "subscription_event")]
 enum StoredEvent {
-    GameStarted,
-    GameFinished,
+    #[sqlx(rename = "game_started")]
+    Started,
+    #[sqlx(rename = "game_finished")]
+    Finished,
+    #[sqlx(rename = "game_scheduled")]
+    Scheduled,
 }
 
-impl From<GameEventKind> for StoredEvent {
-    fn from(kind: GameEventKind) -> Self {
-        match kind {
-            GameEventKind::GameStarted => Self::GameStarted,
-            GameEventKind::GameFinished => Self::GameFinished,
+impl From<Event> for StoredEvent {
+    fn from(event: Event) -> Self {
+        match event {
+            Event::Started => Self::Started,
+            Event::Finished => Self::Finished,
+            Event::Scheduled => Self::Scheduled,
         }
     }
 }
 
-impl From<StoredEvent> for GameEventKind {
+impl From<StoredEvent> for Event {
     fn from(event: StoredEvent) -> Self {
         match event {
-            StoredEvent::GameStarted => Self::GameStarted,
-            StoredEvent::GameFinished => Self::GameFinished,
+            StoredEvent::Started => Self::Started,
+            StoredEvent::Finished => Self::Finished,
+            StoredEvent::Scheduled => Self::Scheduled,
         }
     }
 }
@@ -192,7 +199,7 @@ impl Subscriptions for PostgresSubscriptions {
     async fn targets_for(
         &self,
         leagues: &[&league::Tag],
-        event: GameEventKind,
+        event: Event,
         players: [&lichess::UserId; 2],
     ) -> Result<BTreeSet<Conversation>, SubscriptionsError> {
         let leagues: Vec<&str> = leagues.iter().map(|league| league.as_str()).collect();

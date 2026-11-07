@@ -6,6 +6,7 @@ use kameo::actor::Spawn;
 use secrecy::SecretString;
 use serde_json::{Value, json};
 use sqlx::PgPool;
+use tokio::sync::mpsc;
 use url::Url;
 use wiremock::matchers::{method, path, query_param};
 use wiremock::{Mock, MockServer, ResponseTemplate};
@@ -19,7 +20,7 @@ use crate::game_monitor::http_client;
 use crate::heltour::{self, Heltour, league};
 use crate::league_channels::{NewRegistration, Place, PostgresLeagueChannels};
 use crate::lichess::{Clock, Variant};
-use crate::testing::tag;
+use crate::testing::{Collector, tag, user_id};
 
 const PLAYER: ChatUserId = ChatUserId(10);
 const SCHEDULED: &str = r#"{"updated": 1, "reversed": false, "white": "alice", "black": "bob", "game_link_changed": false, "result_changed": false}"#;
@@ -116,6 +117,7 @@ struct Chat {
     messenger: RecordingMessenger,
     heltour: MockServer,
     round: Round,
+    announced: mpsc::UnboundedReceiver<GameScheduled>,
 }
 
 impl Chat {
@@ -156,12 +158,14 @@ impl Chat {
         let channels = PostgresLeagueChannels::new(pool);
         let messenger = RecordingMessenger::default();
         let inbox = FakeInbox::spawn(FakeInbox);
+        let (announcements, announced) = mpsc::unbounded_channel();
         let scheduler = Scheduler::spawn((
             Scheduler::new(
                 channels.clone(),
                 Heltour::new(http_client().unwrap(), &config),
                 messenger.clone(),
                 active_leagues,
+                Collector::spawn(Collector(announcements)).recipient(),
             ),
             inbox.recipient(),
         ));
@@ -174,7 +178,16 @@ impl Chat {
             messenger,
             heltour,
             round,
+            announced,
         }
+    }
+
+    async fn next_announcement(&mut self) -> GameScheduled {
+        self.announced.recv().await.unwrap()
+    }
+
+    fn announced_nothing(&mut self) -> bool {
+        self.announced.try_recv().is_err()
     }
 
     async fn heltour_answers(&self, body: &str) {
@@ -293,8 +306,8 @@ async fn a_direct_message_naming_the_league_schedules_the_pairing_in_heltour(poo
 }
 
 #[sqlx::test]
-async fn colors_heltour_reversed_are_shown_as_heltour_has_them(pool: PgPool) {
-    let chat = Chat::start(pool, &[("lonewolf", LONEWOLF)]).await;
+async fn colors_heltour_reversed_are_shown_and_announced_as_heltour_has_them(pool: PgPool) {
+    let mut chat = Chat::start(pool, &[("lonewolf", LONEWOLF)]).await;
     chat.heltour_answers(r#"{"updated": 1, "reversed": true, "white": "bob", "black": "alice"}"#)
         .await;
     let date = chat.round.tomorrow();
@@ -304,6 +317,16 @@ async fn colors_heltour_reversed_are_shown_as_heltour_has_them(pool: PgPool) {
         chat.direct(&text).await,
         scheduled_reply("bob", "alice", "Lone Wolf", &date, &text)
     );
+    let announced = chat.next_announcement().await;
+    assert_eq!(announced.league, tag("lonewolf").monitored());
+    assert_eq!(
+        announced.pairing,
+        Pairing {
+            white: user_id("bob"),
+            black: user_id("alice"),
+        }
+    );
+    assert_eq!(announced.at.date().to_string(), date);
 }
 
 #[sqlx::test]
@@ -402,7 +425,7 @@ async fn an_overheard_schedule_of_players_who_are_not_paired_is_answered(pool: P
 
 #[sqlx::test]
 async fn a_time_outside_the_round_is_answered_and_not_sent_to_heltour(pool: PgPool) {
-    let chat = Chat::start(pool, &[("lonewolf", LONEWOLF)]).await;
+    let mut chat = Chat::start(pool, &[("lonewolf", LONEWOLF)]).await;
     let date = chat.round.in_ten_days();
     let text = format!("schedule alice v bob {date} 18:00 in lonewolf");
 
@@ -419,6 +442,7 @@ async fn a_time_outside_the_round_is_answered_and_not_sent_to_heltour(pool: PgPo
         "{reply}"
     );
     assert_eq!(chat.schedules_sent().await, Vec::<BTreeMap<_, _>>::new());
+    assert!(chat.announced_nothing());
 }
 
 #[sqlx::test]
