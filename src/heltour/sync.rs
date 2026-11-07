@@ -10,7 +10,6 @@ use tokio::time::MissedTickBehavior;
 
 use crate::game_monitor::{Fixture, NewFixtures, Period, SubmitFixtures};
 
-use super::league;
 use super::pairing::{Pairing, Round};
 use super::{ActiveLeagues, Heltour, League, ReadError};
 
@@ -85,37 +84,23 @@ async fn current_fixtures(
     league: &League,
     timeout: Duration,
 ) -> Result<Option<NewFixtures>, ReadError> {
-    let rounds = current_rounds(heltour, &league.tag, timeout).await?;
+    let rounds = heltour
+        .current_rounds(&league.tag, OffsetDateTime::now_utc(), timeout)
+        .await?;
     if rounds.is_empty() {
         return Ok(None);
     }
-    let mut games = BTreeSet::new();
-    for round in &rounds {
-        let pairings = heltour.pairings(&league.tag, round.id, timeout).await?;
-        games.extend(
-            pairings
-                .into_iter()
-                .map(|pairing| fixture_of(pairing, league)),
-        );
-    }
+    let period = period_of(rounds.iter().map(|current| current.round));
+    let games = rounds
+        .into_iter()
+        .flat_map(|current| current.pairings)
+        .map(|pairing| fixture_of(pairing, league))
+        .collect::<BTreeSet<_>>();
     Ok(Some(NewFixtures {
         league: league.tag.monitored(),
-        period: period_of(rounds.iter().copied()),
+        period,
         games,
     }))
-}
-
-async fn current_rounds(
-    heltour: &Heltour,
-    league: &league::Tag,
-    timeout: Duration,
-) -> Result<Vec<Round>, ReadError> {
-    let now = OffsetDateTime::now_utc();
-    let rounds = heltour.active_rounds(league, timeout).await?;
-    Ok(rounds
-        .into_iter()
-        .filter(|round| !round.has_ended_by(now))
-        .collect())
 }
 
 fn fixture_of(pairing: Pairing, league: &League) -> Fixture {

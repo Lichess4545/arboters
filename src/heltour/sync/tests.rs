@@ -13,7 +13,7 @@ use wiremock::{Mock, MockBuilder, MockServer, ResponseTemplate};
 
 use super::*;
 use crate::game_monitor::{FixturesId, http_client};
-use crate::heltour::{self, League};
+use crate::heltour::{self, League, league};
 use crate::lichess::{Clock, Variant};
 use crate::testing::{tag, user_id};
 
