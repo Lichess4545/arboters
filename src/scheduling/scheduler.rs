@@ -1,0 +1,384 @@
+use kameo::Actor;
+use kameo::actor::{ActorRef, Recipient};
+use kameo::message::{Context, Message};
+use time::OffsetDateTime;
+use tokio::sync::watch;
+
+use crate::chat::spelling::matches;
+use crate::chat::{
+    ChannelName, ChatUserId, CommandText, Conversation, IncomingMessage, Messenger,
+    OutgoingMessage, Overhear, OverheardMessage, TopicName,
+};
+use crate::commands::{Handling, Listener};
+use crate::heltour::{ActiveLeagues, League};
+use crate::league_channels::{Intent, LeagueChannels};
+
+use super::date_time::{self, Reading, Window};
+use super::league_choice;
+use super::players::{self, LeagueRounds, Match, Search};
+use super::replies::{self, Asked};
+use super::words::words_of;
+use super::{InboxUnavailable, Pairing, Round, Rounds, Scheduled};
+
+const COMMANDS: [&str; 2] = ["schedule", "reschedule"];
+
+#[derive(Debug)]
+pub struct Scheduler<C, R, M> {
+    channels: C,
+    rounds: R,
+    messenger: M,
+    active_leagues: watch::Receiver<ActiveLeagues>,
+}
+
+#[derive(Debug)]
+enum Action {
+    Help,
+    Schedule(Vec<String>),
+}
+
+#[derive(Debug)]
+pub struct ScheduleCommand {
+    sender: ChatUserId,
+    reply_to: Conversation,
+    text: CommandText,
+    action: Action,
+}
+
+impl ScheduleCommand {
+    fn new(message: &IncomingMessage, action: Option<Action>) -> Option<Self> {
+        Some(Self {
+            sender: message.sender,
+            reply_to: message.reply_to.clone(),
+            text: message.text.clone(),
+            action: action?,
+        })
+    }
+}
+
+#[derive(Debug)]
+struct Attempt<'a> {
+    asked: Asked,
+    speaker: ChatUserId,
+    place: Option<(&'a ChannelName, &'a TopicName)>,
+    text: &'a str,
+    words: Vec<String>,
+}
+
+impl<C: LeagueChannels, R: Rounds, M: Messenger> Scheduler<C, R, M> {
+    #[must_use]
+    pub const fn new(
+        channels: C,
+        rounds: R,
+        messenger: M,
+        active_leagues: watch::Receiver<ActiveLeagues>,
+    ) -> Self {
+        Self {
+            channels,
+            rounds,
+            messenger,
+            active_leagues,
+        }
+    }
+
+    async fn answer(&self, command: ScheduleCommand) -> Option<String> {
+        let words = match command.action {
+            Action::Help => return Some(replies::HELP.to_owned()),
+            Action::Schedule(words) => words,
+        };
+        let place = match &command.reply_to {
+            Conversation::Topic { channel, topic } => Some((channel, topic)),
+            Conversation::Direct { .. } => None,
+        };
+        let attempt = Attempt {
+            asked: Asked::Directly,
+            speaker: command.sender,
+            place,
+            text: &command.text,
+            words,
+        };
+        let active = self.active_leagues.borrow().clone();
+        let Some((leagues, rest)) = self.leagues_for(&attempt, &active).await else {
+            return Some(replies::FAILURE.to_owned());
+        };
+        if leagues.is_empty() {
+            return Some(replies::which_league(&active.leagues, attempt.asked, &rest));
+        }
+        self.schedule(&attempt, &leagues, &rest).await
+    }
+
+    async fn overhear(&self, message: &OverheardMessage) -> Option<String> {
+        if !could_name_a_time(&message.text) {
+            return None;
+        }
+        let words = words_of(&message.text);
+        let words = match words.split_first() {
+            Some((command, rest)) if is_command(command) => rest.to_vec(),
+            _ => words,
+        };
+        let attempt = Attempt {
+            asked: Asked::Overheard,
+            speaker: message.sender,
+            place: Some((&message.channel, &message.topic)),
+            text: &message.text,
+            words,
+        };
+        let active = self.active_leagues.borrow().clone();
+        let (leagues, rest) = self.leagues_for(&attempt, &active).await?;
+        if leagues.is_empty() {
+            return None;
+        }
+        self.schedule(&attempt, &leagues, &rest).await
+    }
+
+    async fn leagues_for<'a>(
+        &self,
+        attempt: &Attempt<'_>,
+        active: &'a ActiveLeagues,
+    ) -> Option<(Vec<&'a League>, Vec<String>)> {
+        let registered = match attempt.place {
+            Some((channel, topic)) => self.registered_at(channel, topic, active).await?,
+            None => Vec::new(),
+        };
+        if attempt.asked == Asked::Overheard && registered.is_empty() {
+            return Some((Vec::new(), attempt.words.clone()));
+        }
+        if let Some(named) = league_choice::named_in(&attempt.words, active) {
+            return Some((named.leagues, named.rest));
+        }
+        if !registered.is_empty() {
+            return Some((registered, attempt.words.clone()));
+        }
+        let by_name = attempt
+            .place
+            .map(|(channel, topic)| league_choice::named_by(channel, topic, active))
+            .unwrap_or_default();
+        Some((by_name, attempt.words.clone()))
+    }
+
+    async fn registered_at<'a>(
+        &self,
+        channel: &ChannelName,
+        topic: &TopicName,
+        active: &'a ActiveLeagues,
+    ) -> Option<Vec<&'a League>> {
+        match self
+            .channels
+            .leagues_at(channel, topic, Intent::Scheduling)
+            .await
+        {
+            Ok(registered) => Some(
+                active
+                    .leagues
+                    .iter()
+                    .filter(|league| registered.contains(&league.tag.monitored()))
+                    .collect(),
+            ),
+            Err(error) => {
+                tracing::error!(error = %error, cause = ?std::error::Error::source(&error), "could not look up the leagues registered for scheduling");
+                None
+            }
+        }
+    }
+
+    async fn schedule(
+        &self,
+        attempt: &Attempt<'_>,
+        leagues: &[&League],
+        rest: &[String],
+    ) -> Option<String> {
+        let now = OffsetDateTime::now_utc();
+        let Some(rounds) = self.current_rounds(leagues, now).await else {
+            return directly(attempt, replies::UNREADABLE_PAIRINGS.to_owned());
+        };
+        match players::search(rest, &rounds) {
+            Search::One(found) => self.schedule_found(attempt, found, rest, now).await,
+            Search::Several(found) => {
+                let first = found.first().copied()?;
+                (attempt.asked == Asked::Directly || reads_a_time(rest, first, now))
+                    .then(|| replies::several_pairings(&found, attempt.asked, rest))
+            }
+            Search::Unpaired => {
+                let others = players::without_players(rest, players::plays_in_any(&rounds));
+                (attempt.asked == Asked::Directly || reads_a_time_in_any(&others, &rounds, now))
+                    .then(|| replies::missing_pairing(leagues, attempt.asked))
+            }
+            Search::Nobody => directly(attempt, replies::missing_pairing(leagues, attempt.asked)),
+        }
+    }
+
+    async fn current_rounds<'a>(
+        &self,
+        leagues: &[&'a League],
+        now: OffsetDateTime,
+    ) -> Option<Vec<LeagueRounds<'a>>> {
+        let mut rounds = Vec::new();
+        for league in leagues {
+            match self.rounds.current(&league.tag.monitored(), now).await {
+                Ok(current) => rounds.push(LeagueRounds {
+                    league,
+                    rounds: current,
+                }),
+                Err(error) => {
+                    tracing::warn!(error = %error, cause = ?std::error::Error::source(&error), league = %league.tag, "could not read the current rounds");
+                    return None;
+                }
+            }
+        }
+        Some(rounds)
+    }
+
+    async fn schedule_found(
+        &self,
+        attempt: &Attempt<'_>,
+        found: Match<'_>,
+        rest: &[String],
+        now: OffsetDateTime,
+    ) -> Option<String> {
+        let Some(window) = window_of(found.round) else {
+            return directly(attempt, replies::round_without_dates(found));
+        };
+        let time = players::without_players(rest, players::plays_in(found.pairing));
+        match date_time::read(&time, window, now) {
+            None => directly(
+                attempt,
+                replies::unreadable_time(found, window, attempt.asked),
+            ),
+            Some(Reading::Outside(at)) => {
+                Some(replies::outside_round(found, window, at, attempt.text))
+            }
+            Some(Reading::Within(_)) if !may_schedule(attempt.speaker, found.pairing) => {
+                Some(replies::NOT_ALLOWED.to_owned())
+            }
+            Some(Reading::Within(at)) => Some(self.update(attempt, found, at).await),
+        }
+    }
+
+    async fn update(&self, attempt: &Attempt<'_>, found: Match<'_>, at: OffsetDateTime) -> String {
+        let league = found.league.tag.monitored();
+        match self.rounds.schedule(&league, found.pairing, at).await {
+            Ok(Scheduled::As(pairing)) => {
+                tracing::info!(%league, white = %pairing.white, black = %pairing.black, at = %at, "game scheduled");
+                replies::scheduled(&pairing, found.league, at, attempt.text)
+            }
+            Ok(Scheduled::Refused(refusal)) => {
+                tracing::info!(%league, ?refusal, "the league declined the schedule");
+                replies::refused(refusal, found.league, attempt.asked)
+            }
+            Err(error) => {
+                tracing::warn!(error = %error, cause = ?std::error::Error::source(&error), %league, "could not schedule the game");
+                replies::NOT_UPDATED.to_owned()
+            }
+        }
+    }
+}
+
+fn parse(text: &str) -> Option<Action> {
+    let words = words_of(text);
+    let (command, words) = words.split_first()?;
+    if command.eq_ignore_ascii_case("help") && words.is_empty() {
+        return Some(Action::Help);
+    }
+    is_command(command).then(|| Action::Schedule(words.to_vec()))
+}
+
+fn is_command(word: &str) -> bool {
+    let word = word.to_lowercase();
+    COMMANDS.iter().any(|command| matches(&word, command))
+}
+
+fn could_name_a_time(text: &str) -> bool {
+    text.chars().any(|c| c.is_ascii_digit())
+}
+
+fn directly(attempt: &Attempt<'_>, reply: String) -> Option<String> {
+    (attempt.asked == Asked::Directly).then_some(reply)
+}
+
+const fn may_schedule(_speaker: ChatUserId, _pairing: &Pairing) -> bool {
+    true
+}
+
+fn window_of(round: &Round) -> Option<Window> {
+    Some(Window {
+        starts: round.starts?,
+        ends: round.ends?,
+    })
+}
+
+fn reads_a_time(rest: &[String], found: Match<'_>, now: OffsetDateTime) -> bool {
+    let time = players::without_players(rest, players::plays_in(found.pairing));
+    window_of(found.round).is_some_and(|window| date_time::read(&time, window, now).is_some())
+}
+
+fn reads_a_time_in_any(time: &[&str], rounds: &[LeagueRounds<'_>], now: OffsetDateTime) -> bool {
+    rounds
+        .iter()
+        .flat_map(|league| &league.rounds)
+        .filter_map(window_of)
+        .any(|window| date_time::read(time, window, now).is_some())
+}
+
+impl<C: LeagueChannels, R: Rounds, M: Messenger> Scheduler<C, R, M> {
+    #[must_use]
+    pub fn listener(scheduler: ActorRef<Self>) -> Listener {
+        Listener::new(
+            |message: &IncomingMessage| ScheduleCommand::new(message, parse(&message.text)),
+            scheduler.reply_recipient::<ScheduleCommand>(),
+        )
+    }
+}
+
+impl<C: LeagueChannels, R: Rounds, M: Messenger> Actor for Scheduler<C, R, M> {
+    type Args = (Self, Recipient<Overhear>);
+    type Error = InboxUnavailable;
+
+    async fn on_start(
+        (scheduler, inbox): Self::Args,
+        actor_ref: ActorRef<Self>,
+    ) -> Result<Self, Self::Error> {
+        inbox
+            .tell(Overhear(actor_ref.recipient::<OverheardMessage>()))
+            .await?;
+        Ok(scheduler)
+    }
+}
+
+impl<C: LeagueChannels, R: Rounds, M: Messenger> Message<ScheduleCommand> for Scheduler<C, R, M> {
+    type Reply = Handling;
+
+    async fn handle(
+        &mut self,
+        command: ScheduleCommand,
+        _: &mut Context<Self, Self::Reply>,
+    ) -> Handling {
+        self.answer(command)
+            .await
+            .map_or(Handling::Declined, |reply| {
+                Handling::Answered(OutgoingMessage::new(reply))
+            })
+    }
+}
+
+impl<C: LeagueChannels, R: Rounds, M: Messenger> Message<OverheardMessage> for Scheduler<C, R, M> {
+    type Reply = ();
+
+    async fn handle(&mut self, message: OverheardMessage, _: &mut Context<Self, Self::Reply>) {
+        let Some(reply) = self.overhear(&message).await else {
+            return;
+        };
+        let topic = Conversation::Topic {
+            channel: message.channel,
+            topic: message.topic,
+        };
+        if let Err(error) = self
+            .messenger
+            .send(&topic, &OutgoingMessage::new(reply))
+            .await
+        {
+            tracing::warn!(error = %error, cause = %error.cause, "could not answer a scheduling message");
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests;

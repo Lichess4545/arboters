@@ -9,6 +9,7 @@ pub mod league_channels;
 pub mod league_games;
 pub mod lichess;
 pub mod responses;
+pub mod scheduling;
 pub mod status;
 pub mod subscriptions;
 #[cfg(test)]
