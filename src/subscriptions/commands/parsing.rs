@@ -1,20 +1,13 @@
-use nutype::nutype;
 use url::Url;
 
+use crate::chat::spelling::{Found, closest, matches};
 use crate::chat::{ChannelName, ChatUserId, TopicName};
 use crate::game_monitor::GameEventKind;
+use crate::heltour::league::WrittenLeague;
 use crate::lichess;
 use crate::subscriptions::SubscriptionId;
 
 use super::Action;
-use super::spelling::{Found, closest, matches};
-
-#[nutype(
-    sanitize(with = |written: String| written.split_whitespace().collect::<Vec<_>>().join(" ").to_lowercase()),
-    validate(not_empty),
-    derive(Debug, Clone, PartialEq, Eq, Deref, Display)
-)]
-pub struct WrittenLeague(String);
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Tell {

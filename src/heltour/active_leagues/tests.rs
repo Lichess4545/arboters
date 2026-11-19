@@ -52,7 +52,7 @@ fn leagues_are_found_by_tag_name_time_control_or_a_typo_in_the_tag() {
         ("15+10", vec![]),
         ("blitz", vec![]),
     ] {
-        let found = find(&active, &WrittenLeague::try_new(written).unwrap());
+        let found = active.find(&WrittenLeague::try_new(written).unwrap());
         assert_eq!(tags(&found), expected, "{written}");
     }
 }
@@ -66,7 +66,7 @@ fn a_typo_as_close_to_two_tags_finds_both() {
         ],
     };
 
-    let found = find(&active, &WrittenLeague::try_new("team454").unwrap());
+    let found = active.find(&WrittenLeague::try_new("team454").unwrap());
 
     assert_eq!(tags(&found), ["team4545", "team4546"]);
 }

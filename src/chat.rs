@@ -5,6 +5,7 @@ mod joined;
 mod message;
 mod messenger;
 mod outgoing;
+pub(crate) mod spelling;
 
 pub use conversation::{ChannelName, ChatUserId, Conversation, TopicName, TopicNameError};
 pub use email::Email;
