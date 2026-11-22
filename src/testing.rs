@@ -1,9 +1,12 @@
+use std::collections::BTreeMap;
+
 use kameo::Actor;
 use kameo::actor::ActorRef;
 use kameo::message::{Context, Message};
 use sqlx::PgPool;
 use tokio::sync::mpsc;
 
+use crate::accounts::{Accounts, LeagueName, NamedLeague, PostgresAccounts};
 use crate::chat::ChatUserId;
 use crate::game_monitor::{self, Fixture, League};
 use crate::heltour::league;
@@ -104,12 +107,19 @@ impl<T: Send + 'static> Message<T> for Collector<T> {
     }
 }
 
-pub async fn linked_account(pool: &PgPool, chat_user: ChatUserId) -> Vec<String> {
-    sqlx::query_scalar!(
-        "SELECT lichess_user_id FROM linked_accounts WHERE chat_user_id = $1",
-        i64::try_from(chat_user.0).unwrap(),
-    )
-    .fetch_all(pool)
-    .await
-    .unwrap()
+pub fn named_league(source: &str, key: &str, name: &str) -> NamedLeague {
+    NamedLeague {
+        league: league(source, key),
+        name: LeagueName::try_new(name).unwrap(),
+    }
+}
+
+pub async fn linked_accounts(pool: &PgPool, chat_user: ChatUserId) -> BTreeMap<League, UserId> {
+    PostgresAccounts::new(pool.clone())
+        .linked(chat_user)
+        .await
+        .unwrap()
+        .into_iter()
+        .map(|(league, linked)| (league, linked.account))
+        .collect()
 }

@@ -12,7 +12,7 @@ use tokio::sync::{broadcast, watch};
 use tokio::task::JoinHandle;
 use tokio_util::sync::CancellationToken;
 
-use crate::accounts::{Linker, PostgresAccounts};
+use crate::accounts::{LeagueName, Linker, NamedLeague, OpenLeagues, PostgresAccounts};
 use crate::commands::{Commands, Listener};
 use crate::game_monitor::{
     self, GameEvent, GameMonitor, PostgresFixturesStore, PostgresPublishedEventsStore, http_client,
@@ -61,7 +61,8 @@ pub async fn run(config: Config) -> anyhow::Result<()> {
         &pool,
         &messenger,
     );
-    let linker = start_linker(&pool, &heltour, &messenger, &conversations);
+    let open_leagues = open_for_linking(active_leagues.subscribe());
+    let linker = start_linker(&pool, &heltour, &open_leagues, &messenger, &conversations);
     let monitor = GameMonitor::new(
         lichess_api.clone(),
         config.lichess.clone(),
@@ -160,9 +161,26 @@ fn start_response_commands(
     .listen()
 }
 
+fn open_for_linking(active_leagues: watch::Receiver<ActiveLeagues>) -> OpenLeagues {
+    OpenLeagues::new(move || {
+        active_leagues
+            .borrow()
+            .leagues
+            .iter()
+            .filter_map(|league| {
+                Some(NamedLeague {
+                    league: league.tag.monitored(),
+                    name: LeagueName::try_new(league.name.to_string()).ok()?,
+                })
+            })
+            .collect()
+    })
+}
+
 fn start_linker(
     pool: &PgPool,
     heltour: &Heltour,
+    open_leagues: &OpenLeagues,
     messenger: &ZulipMessenger,
     conversations: &Conversations,
 ) -> ActorRef<Linker<PostgresAccounts, Heltour, ZulipMessenger>> {
@@ -170,6 +188,7 @@ fn start_linker(
         Linker::new(
             PostgresAccounts::new(pool.clone()),
             heltour.clone(),
+            open_leagues.clone(),
             messenger.clone(),
         ),
         conversations.inbox.clone().recipient(),
