@@ -4,9 +4,11 @@ use crate::chat::{ChatUserId, WatchJoins};
 use crate::lichess;
 
 mod linker;
+mod players;
 mod postgres;
 
 pub use linker::Linker;
+pub use players::{EmailMatch, Players};
 pub use postgres::PostgresAccounts;
 
 #[derive(Debug, thiserror::Error)]

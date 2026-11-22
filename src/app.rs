@@ -165,7 +165,7 @@ fn start_linker(
     heltour: &Heltour,
     messenger: &ZulipMessenger,
     conversations: &Conversations,
-) -> ActorRef<Linker<PostgresAccounts, ZulipMessenger>> {
+) -> ActorRef<Linker<PostgresAccounts, Heltour, ZulipMessenger>> {
     Linker::spawn((
         Linker::new(
             PostgresAccounts::new(pool.clone()),

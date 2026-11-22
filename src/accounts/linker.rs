@@ -3,17 +3,16 @@ use kameo::actor::{ActorRef, Recipient};
 use kameo::message::{Context, Message};
 
 use crate::chat::{ChatUserId, Conversation, Joined, Messenger, OutgoingMessage, WatchJoins};
-use crate::heltour::{FindPlayerError, Heltour};
 use crate::lichess;
 
-use super::{Accounts, InboxUnavailable};
+use super::{Accounts, EmailMatch, InboxUnavailable, Players};
 
 const UNIDENTIFIED_WELCOME: &str = "Welcome! To take part in the leagues, your Zulip account needs to be linked to your Lichess account, and we couldn't work out which Lichess account is yours. Please reach out to the moderators.";
 
 #[derive(Debug)]
-pub struct Linker<A, M> {
+pub struct Linker<A, P, M> {
     accounts: A,
-    heltour: Heltour,
+    players: P,
     messenger: M,
 }
 
@@ -22,12 +21,12 @@ enum Identity {
     Unknown,
 }
 
-impl<A: Accounts, M: Messenger> Linker<A, M> {
+impl<A: Accounts, P: Players, M: Messenger> Linker<A, P, M> {
     #[must_use]
-    pub const fn new(accounts: A, heltour: Heltour, messenger: M) -> Self {
+    pub const fn new(accounts: A, players: P, messenger: M) -> Self {
         Self {
             accounts,
-            heltour,
+            players,
             messenger,
         }
     }
@@ -37,31 +36,30 @@ impl<A: Accounts, M: Messenger> Linker<A, M> {
             Ok(Identity::Player(player)) => self.link(joined.user, &player).await,
             Ok(Identity::Unknown) => self.ask_to_reach_the_moderators(joined.user).await,
             Err(error) => {
-                tracing::warn!(error = %error, cause = ?std::error::Error::source(&error), user = joined.user.0, "could not ask heltour for the player of a user who joined");
+                tracing::warn!(error = %error, cause = ?std::error::Error::source(&error), user = joined.user.0, "could not find the player of a user who joined");
             }
         }
     }
 
-    async fn identity_of(&self, joined: &Joined) -> Result<Identity, FindPlayerError> {
+    async fn identity_of(&self, joined: &Joined) -> Result<Identity, P::Error> {
         let user = joined.user.0;
         let Some(email) = &joined.email else {
             tracing::info!(user, "a user joined whose real email the bot cannot see");
             return Ok(Identity::Unknown);
         };
-        match self.heltour.player_with_email(email).await {
-            Ok(Some(player)) => Ok(Identity::Player(player)),
-            Ok(None) => {
-                tracing::info!(user, "no heltour player has the email of a user who joined");
+        match self.players.with_email(email).await? {
+            EmailMatch::One(player) => Ok(Identity::Player(player)),
+            EmailMatch::NoOne => {
+                tracing::info!(user, "no player has the email of a user who joined");
                 Ok(Identity::Unknown)
             }
-            Err(FindPlayerError::Ambiguous) => {
+            EmailMatch::Several => {
                 tracing::info!(
                     user,
-                    "more than one heltour player has the email of a user who joined"
+                    "more than one player has the email of a user who joined"
                 );
                 Ok(Identity::Unknown)
             }
-            Err(error) => Err(error),
         }
     }
 
@@ -85,7 +83,7 @@ impl<A: Accounts, M: Messenger> Linker<A, M> {
     }
 }
 
-impl<A: Accounts, M: Messenger> Actor for Linker<A, M> {
+impl<A: Accounts, P: Players, M: Messenger> Actor for Linker<A, P, M> {
     type Args = (Self, Recipient<WatchJoins>);
     type Error = InboxUnavailable;
 
@@ -100,7 +98,7 @@ impl<A: Accounts, M: Messenger> Actor for Linker<A, M> {
     }
 }
 
-impl<A: Accounts, M: Messenger> Message<Joined> for Linker<A, M> {
+impl<A: Accounts, P: Players, M: Messenger> Message<Joined> for Linker<A, P, M> {
     type Reply = ();
 
     async fn handle(&mut self, joined: Joined, _: &mut Context<Self, Self::Reply>) {

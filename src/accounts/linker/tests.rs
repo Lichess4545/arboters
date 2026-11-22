@@ -13,7 +13,7 @@ use super::*;
 use crate::accounts::PostgresAccounts;
 use crate::chat::Email;
 use crate::game_monitor::http_client;
-use crate::heltour;
+use crate::heltour::{self, Heltour};
 use crate::testing::{Collector, linked_account};
 use crate::zulip::{self, BotEmail, InboxConfig, ZulipMessenger};
 
