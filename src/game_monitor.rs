@@ -35,7 +35,17 @@ const USER_AGENT: &str = concat!(
 );
 
 pub fn http_client() -> reqwest::Result<reqwest::Client> {
-    reqwest::Client::builder().user_agent(USER_AGENT).build()
+    http_client_builder().build()
+}
+
+pub fn http_client_without_redirects() -> reqwest::Result<reqwest::Client> {
+    http_client_builder()
+        .redirect(reqwest::redirect::Policy::none())
+        .build()
+}
+
+fn http_client_builder() -> reqwest::ClientBuilder {
+    reqwest::Client::builder().user_agent(USER_AGENT)
 }
 
 #[derive(Debug)]

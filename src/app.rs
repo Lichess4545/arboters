@@ -16,6 +16,7 @@ use crate::accounts::{LeagueName, Linker, NamedLeague, OpenLeagues, PostgresAcco
 use crate::commands::{Commands, Listener};
 use crate::game_monitor::{
     self, GameEvent, GameMonitor, PostgresFixturesStore, PostgresPublishedEventsStore, http_client,
+    http_client_without_redirects,
 };
 use crate::health::{Health, HealthCheck};
 use crate::heltour::{self, ActiveLeagues, Heltour};
@@ -35,6 +36,7 @@ pub async fn run(config: Config) -> anyhow::Result<()> {
     let subscriptions = PostgresSubscriptions::new(pool.clone());
     let lichess_api = lichess::Api::new(
         http.clone(),
+        http_client_without_redirects()?,
         &config.lichess.base_url,
         config.lichess.token.clone(),
     );
