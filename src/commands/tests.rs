@@ -9,7 +9,7 @@ struct Word(&'static str);
 
 #[derive(Debug)]
 struct Answerer {
-    handling: Handling,
+    handling: fn() -> Handling,
     heard: mpsc::UnboundedSender<&'static str>,
 }
 
@@ -34,7 +34,7 @@ impl Message<Word> for Answerer {
         _: &mut Context<Self, Self::Reply>,
     ) -> impl Future<Output = Handling> + Send {
         self.heard.send(word).unwrap();
-        std::future::ready(self.handling.clone())
+        std::future::ready((self.handling)())
     }
 }
 
@@ -62,7 +62,7 @@ fn said_by(role: Role, text: &str) -> IncomingMessage {
 
 fn listening(
     word: &'static str,
-    handling: Handling,
+    handling: fn() -> Handling,
 ) -> (Listener, mpsc::UnboundedReceiver<&'static str>) {
     let (heard, received) = mpsc::unbounded_channel();
     let answerer = Answerer::spawn(Answerer { handling, heard });
@@ -81,8 +81,8 @@ fn listening(
 
 #[tokio::test]
 async fn only_listeners_whose_parser_matches_are_asked() {
-    let (help, mut help_heard) = listening("help", answers("help"));
-    let (tell, mut tell_heard) = listening("tell", answers("tell"));
+    let (help, mut help_heard) = listening("help", || answers("help"));
+    let (tell, mut tell_heard) = listening("tell", || answers("tell"));
     let commands = Commands::spawn(Commands::new(vec![help, tell]));
 
     let reply = commands.ask(message("tell me")).await.unwrap();
@@ -94,8 +94,8 @@ async fn only_listeners_whose_parser_matches_are_asked() {
 
 #[tokio::test]
 async fn answers_are_joined_in_the_order_of_the_listeners() {
-    let (subscriptions, _subscriptions_heard) = listening("help", answers("subscriptions"));
-    let (responses, _responses_heard) = listening("help", answers("responses"));
+    let (subscriptions, _subscriptions_heard) = listening("help", || answers("subscriptions"));
+    let (responses, _responses_heard) = listening("help", || answers("responses"));
     let commands = Commands::spawn(Commands::new(vec![subscriptions, responses]));
 
     let reply = commands.ask(message("help")).await.unwrap();
@@ -105,7 +105,7 @@ async fn answers_are_joined_in_the_order_of_the_listeners() {
 
 #[tokio::test]
 async fn a_message_no_parser_matches_is_unrecognized() {
-    let (help, _help_heard) = listening("help", answers("help"));
+    let (help, _help_heard) = listening("help", || answers("help"));
     let commands = Commands::spawn(Commands::new(vec![help]));
 
     let reply = commands.ask(message("hello")).await.unwrap();
@@ -115,7 +115,7 @@ async fn a_message_no_parser_matches_is_unrecognized() {
 
 #[tokio::test]
 async fn a_message_every_match_declines_is_unrecognized() {
-    let (help, mut help_heard) = listening("help", Handling::Declined);
+    let (help, mut help_heard) = listening("help", || Handling::Declined);
     let commands = Commands::spawn(Commands::new(vec![help]));
 
     let reply = commands.ask(message("help")).await.unwrap();
@@ -142,8 +142,8 @@ const REGISTER: Entry = Entry {
 
 #[tokio::test]
 async fn contents_list_everyones_commands_before_the_moderators_in_the_order_of_the_listeners() {
-    let (tell, _tell_heard) = listening("help", Handling::Contents(&[TELL]));
-    let (register, _register_heard) = listening("help", Handling::Contents(&[REGISTER, LINK]));
+    let (tell, _tell_heard) = listening("help", || Handling::Contents(&[TELL]));
+    let (register, _register_heard) = listening("help", || Handling::Contents(&[REGISTER, LINK]));
     let commands = Commands::spawn(Commands::new(vec![tell, register]));
 
     let reply = commands
@@ -159,7 +159,7 @@ async fn contents_list_everyones_commands_before_the_moderators_in_the_order_of_
 
 #[tokio::test]
 async fn a_member_is_shown_no_moderator_commands() {
-    let (tell, _tell_heard) = listening("help", Handling::Contents(&[TELL, REGISTER]));
+    let (tell, _tell_heard) = listening("help", || Handling::Contents(&[TELL, REGISTER]));
     let commands = Commands::spawn(Commands::new(vec![tell]));
 
     let reply = commands.ask(message("help")).await.unwrap();
@@ -172,8 +172,8 @@ async fn a_member_is_shown_no_moderator_commands() {
 
 #[tokio::test]
 async fn a_page_is_answered_instead_of_the_contents() {
-    let (tell, _tell_heard) = listening("help", Handling::Contents(&[TELL]));
-    let (schedule, _schedule_heard) = listening("help", answers("schedule page"));
+    let (tell, _tell_heard) = listening("help", || Handling::Contents(&[TELL]));
+    let (schedule, _schedule_heard) = listening("help", || answers("schedule page"));
     let commands = Commands::spawn(Commands::new(vec![tell, schedule]));
 
     let reply = commands.ask(message("help schedule")).await.unwrap();

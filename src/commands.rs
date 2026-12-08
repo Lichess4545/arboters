@@ -7,7 +7,7 @@ use kameo::message::{Context, Message};
 use kameo::{Actor, Reply};
 
 use crate::chat::spelling::{Found, closest};
-use crate::chat::{IncomingMessage, OutgoingMessage, Role};
+use crate::chat::{CommandReply, Confirmation, IncomingMessage, OutgoingMessage, Role};
 use crate::telemetry::{actor_name, cause_of};
 
 pub(crate) const UNRECOGNIZED: &str =
@@ -41,9 +41,10 @@ where
     }
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, Reply)]
+#[derive(Debug, Reply)]
 pub enum Handling {
     Answered(OutgoingMessage),
+    Confirm(OutgoingMessage, Confirmation),
     Contents(&'static [Entry]),
     Declined,
 }
@@ -56,15 +57,22 @@ impl Handling {
 
     fn answer(&self) -> Option<&str> {
         match self {
-            Self::Answered(answer) => Some(answer.markdown()),
+            Self::Answered(answer) | Self::Confirm(answer, _) => Some(answer.markdown()),
             Self::Contents(_) | Self::Declined => None,
+        }
+    }
+
+    fn confirmation(self) -> Option<Confirmation> {
+        match self {
+            Self::Confirm(_, confirmation) => Some(confirmation),
+            Self::Answered(_) | Self::Contents(_) | Self::Declined => None,
         }
     }
 
     const fn entries(&self) -> &'static [Entry] {
         match self {
             Self::Contents(entries) => entries,
-            Self::Answered(_) | Self::Declined => &[],
+            Self::Answered(_) | Self::Confirm(..) | Self::Declined => &[],
         }
     }
 }
@@ -192,13 +200,13 @@ impl Actor for Commands {
 }
 
 impl Message<IncomingMessage> for Commands {
-    type Reply = OutgoingMessage;
+    type Reply = CommandReply;
 
     async fn handle(
         &mut self,
         message: IncomingMessage,
         _: &mut Context<Self, Self::Reply>,
-    ) -> OutgoingMessage {
+    ) -> CommandReply {
         let matched = self
             .listeners
             .iter()
@@ -211,7 +219,15 @@ impl Message<IncomingMessage> for Commands {
                 answers = answers.len(),
                 "command answered"
             );
-            return OutgoingMessage::new(answers.join("\n\n"));
+            let message = OutgoingMessage::new(answers.join("\n\n"));
+            let confirmations = handlings
+                .into_iter()
+                .filter_map(Handling::confirmation)
+                .collect();
+            return CommandReply {
+                message,
+                confirmations,
+            };
         }
         let entries: Vec<Entry> = handlings
             .iter()
@@ -219,12 +235,17 @@ impl Message<IncomingMessage> for Commands {
             .filter(|entry| entry.section.shown_to(message.role))
             .copied()
             .collect();
-        if entries.is_empty() {
+        let markdown = if entries.is_empty() {
             tracing::info!(chat_user_id = message.sender.0, "command not recognized");
-            return OutgoingMessage::new(UNRECOGNIZED.to_owned());
+            UNRECOGNIZED.to_owned()
+        } else {
+            tracing::info!(chat_user_id = message.sender.0, "help contents sent");
+            contents(&entries)
+        };
+        CommandReply {
+            message: OutgoingMessage::new(markdown),
+            confirmations: Vec::new(),
         }
-        tracing::info!(chat_user_id = message.sender.0, "help contents sent");
-        OutgoingMessage::new(contents(&entries))
     }
 }
 
