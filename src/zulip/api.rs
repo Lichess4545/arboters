@@ -16,7 +16,7 @@ use super::{BotEmail, Config};
 
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(30);
 const LONG_POLL_TIMEOUT: Duration = Duration::from_secs(90);
-const EVENT_TYPES: &str = r#"["message","update_message","realm_user"]"#;
+const EVENT_TYPES: &str = r#"["message","update_message","realm_user","reaction"]"#;
 const FETCHED_EVENT_TYPES: &str = r#"["message","update_message"]"#;
 
 #[derive(Clone, Debug)]
@@ -84,6 +84,7 @@ pub enum Event {
     Message(Delivery),
     Edit(Edit),
     Joined(Person),
+    Reaction(Reaction),
 }
 
 #[derive(Debug, Deserialize)]
@@ -100,6 +101,49 @@ enum UserChange {
 pub struct Person {
     pub user_id: ChatUserId,
     pub delivery_email: Option<Email>,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct Reaction {
+    pub message_id: MessageId,
+    pub user_id: ChatUserId,
+    op: ReactionOp,
+    #[serde(rename = "reaction_type")]
+    kind: ReactionType,
+    emoji_code: Emoji,
+}
+
+impl Reaction {
+    pub const fn confirms(&self) -> bool {
+        matches!(
+            (&self.op, &self.kind, &self.emoji_code),
+            (ReactionOp::Add, ReactionType::Unicode, Emoji::ThumbsUp)
+        )
+    }
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "lowercase")]
+enum ReactionOp {
+    Add,
+    #[serde(other)]
+    Other,
+}
+
+#[derive(Debug, Deserialize)]
+enum ReactionType {
+    #[serde(rename = "unicode_emoji")]
+    Unicode,
+    #[serde(other)]
+    Other,
+}
+
+#[derive(Debug, Deserialize)]
+enum Emoji {
+    #[serde(rename = "1f44d")]
+    ThumbsUp,
+    #[serde(other)]
+    Other,
 }
 
 #[derive(Debug, Deserialize)]
@@ -194,6 +238,7 @@ enum EventKind {
     Message,
     UpdateMessage,
     RealmUser,
+    Reaction,
     #[serde(other)]
     Other,
 }
@@ -396,6 +441,7 @@ fn read_event(
         EventKind::Message => Some(Delivery::deserialize(event).map(Event::Message)),
         EventKind::UpdateMessage => Some(Edit::deserialize(event).map(Event::Edit)),
         EventKind::RealmUser => joined(event),
+        EventKind::Reaction => Some(Reaction::deserialize(event).map(Event::Reaction)),
         EventKind::Other => None,
     }
 }

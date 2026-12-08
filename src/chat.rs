@@ -1,3 +1,4 @@
+mod confirmation;
 mod conversation;
 mod email;
 mod incoming;
@@ -6,6 +7,7 @@ mod message;
 mod messenger;
 mod outgoing;
 
+pub use confirmation::{CommandReply, Confirmation};
 pub use conversation::{ChannelName, ChatUserId, Conversation, TopicName, TopicNameError};
 pub use email::Email;
 pub use incoming::{CommandText, IncomingMessage, Revision, Role};
