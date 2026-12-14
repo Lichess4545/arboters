@@ -4,6 +4,35 @@ Rendered by [git-cliff](https://git-cliff.org) from the conventional commits
 behind each tag. `release` rewrites this file in full on every release, so an
 edit made here is lost — edit the commit messages instead.
 
+## v0.2.0 — 2026-12-14
+
+### Features
+
+- build Lichess links from the configured site ([#13](https://github.com/Lichess4545/arboters/pull/13)) ([011dfb4](https://github.com/Lichess4545/arboters/commit/011dfb4bede510570f1302bf8a287429d1bc45e8))
+- check Postgres, Heltour, Lichess and Zulip from a HealthCheck actor ([677c4aa](https://github.com/Lichess4545/arboters/commit/677c4aaffe396af7d902952e7530c1b5fb7fa5fa))
+- report to heltour only when ARBOTERS_LEAGUE_GAMES__REPORT is true ([#16](https://github.com/Lichess4545/arboters/pull/16)) ([38a99a8](https://github.com/Lichess4545/arboters/commit/38a99a8459a8d9dfb80a870c590130c151ab52cd))
+- **breaking** — require Zulip settings to run ([#17](https://github.com/Lichess4545/arboters/pull/17)) ([7ab3820](https://github.com/Lichess4545/arboters/commit/7ab3820464e5a7eb6f5d38d3b430e04c4bf9a4f9))
+- **game_monitor**: watch fixtures and publish game events ([#25](https://github.com/Lichess4545/arboters/pull/25)) ([4beaae7](https://github.com/Lichess4545/arboters/commit/4beaae7a4b391f6dec9599f502a315c41ff6f2db))
+- link signups ([#31](https://github.com/Lichess4545/arboters/pull/31)) ([0e5be26](https://github.com/Lichess4545/arboters/commit/0e5be26cee16b6f8258d8c4ef8b3daf21b909b15))
+
+### Fixes
+
+- silent mentions in pairing format ([#10](https://github.com/Lichess4545/arboters/pull/10)) ([33adf5d](https://github.com/Lichess4545/arboters/commit/33adf5d9ec3d66467a3293f24d30c061330275e1))
+
+### Refactoring
+
+- rename chat NotificationTarget to Conversation and Notification to OutgoingMessage ([#14](https://github.com/Lichess4545/arboters/pull/14)) ([0d75fe5](https://github.com/Lichess4545/arboters/commit/0d75fe5fa709c26372012f1293345035f9903c4c))
+- **zulip**: move all zulip api usage nto zulip/api.rs (which ensures all calls are bound to timeouts), remove zulip-api dep ([#21](https://github.com/Lichess4545/arboters/pull/21)) ([aef340f](https://github.com/Lichess4545/arboters/commit/aef340fa65c323d0ea6b35cade1666dbabf3c425))
+- name every settings type Config in its module's config.rs ([#19](https://github.com/Lichess4545/arboters/pull/19)) ([f7c580f](https://github.com/Lichess4545/arboters/commit/f7c580f0b7c9bce04c57fd58a286bb6b50c478b5))
+- **subscriptions**: fewer queries, fewer dependencies, shorter tests ([#24](https://github.com/Lichess4545/arboters/pull/24)) ([3fcfbc8](https://github.com/Lichess4545/arboters/commit/3fcfbc8c9f8e5d0bf368af57a071b8860d3649a0))
+- **lichess**: ask Lichess only through lichess::Api ([#28](https://github.com/Lichess4545/arboters/pull/28)) ([63ac67e](https://github.com/Lichess4545/arboters/commit/63ac67efec5ce3c756ba94f280cc1cd38442ab12))
+- **commands**: route every command through one Commands actor, providing a central synchronous location for command parsing ([#30](https://github.com/Lichess4545/arboters/pull/30)) ([4c8227a](https://github.com/Lichess4545/arboters/commit/4c8227a0e484444c2137805db3787a27aa39752f))
+
+### Tests
+
+- use example.com Zulip hosts in tests ([#20](https://github.com/Lichess4545/arboters/pull/20)) ([c196ab1](https://github.com/Lichess4545/arboters/commit/c196ab1b40000f596d9bd0765422f5f4225b2b6f))
+- use wiremock for fake heltour, Lichess and Zulip servers ([#22](https://github.com/Lichess4545/arboters/pull/22)) ([e2d3d4a](https://github.com/Lichess4545/arboters/commit/e2d3d4a6e4b90c934f37a94368f9f05e3c7f6b6f))
+
 ## v0.1.0 — 2026-10-29
 
 ### Features
