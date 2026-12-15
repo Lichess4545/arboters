@@ -14,7 +14,7 @@ use tokio::net::TcpListener;
 use tokio::sync::{Mutex, mpsc};
 
 use super::*;
-use crate::chat::{ChannelName, Email, FullName, Role, TopicName};
+use crate::chat::{ChannelName, ChatUser, Email, FullName, Role, TopicName};
 use crate::zulip::BotEmail;
 
 const BOT: u64 = 99;
@@ -825,7 +825,10 @@ async fn a_user_who_joins_is_handed_out_with_their_real_email() {
     assert_eq!(
         within_a_while(joins.recv()).await,
         Joined {
-            user: ChatUserId(23),
+            user: ChatUser {
+                id: ChatUserId(23),
+                name: FullName::try_new("New Member").unwrap(),
+            },
             email: Some(Email::try_new("alice@example.com").unwrap()),
         }
     );
@@ -841,7 +844,10 @@ async fn a_user_who_joins_without_a_real_email_is_handed_out_without_one() {
     assert_eq!(
         within_a_while(joins.recv()).await,
         Joined {
-            user: ChatUserId(23),
+            user: ChatUser {
+                id: ChatUserId(23),
+                name: FullName::try_new("New Member").unwrap(),
+            },
             email: None,
         }
     );

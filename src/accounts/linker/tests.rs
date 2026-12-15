@@ -1,4 +1,5 @@
 use std::collections::BTreeMap;
+use std::time::Duration;
 
 use kameo::actor::Spawn;
 use secrecy::SecretString;
@@ -10,14 +11,20 @@ use wiremock::matchers::{method, path};
 use wiremock::{Mock, MockServer, ResponseTemplate};
 
 use super::*;
-use crate::accounts::{NamedLeague, PostgresAccounts};
+use crate::accounts::{NamedLeague, PageLinks, PostgresAccounts};
 use crate::chat::Email;
 use crate::game_monitor::http_client;
 use crate::heltour::{self, Heltour};
-use crate::testing::{Collector, league, linked_accounts, named_league, user_id};
+use crate::testing::{
+    Collector, chat_user, league, linked_accounts, named_league, page_owner, public_url, user_id,
+};
 use crate::zulip::{self, BotEmail, InboxConfig, ZulipMessenger};
 
 const NEWCOMER: ChatUserId = ChatUserId(23);
+
+fn newcomer() -> ChatUser {
+    chat_user(NEWCOMER, "New Member")
+}
 
 fn open_leagues() -> Vec<NamedLeague> {
     vec![
@@ -80,8 +87,11 @@ async fn join_while_open(
     open: fn() -> Vec<NamedLeague>,
 ) -> Vec<Form> {
     let zulip = zulip_accepting_messages().await;
+    let accounts = PostgresAccounts::new(pool.clone());
+    let links = PageLinks::new(accounts.clone(), public_url(), Duration::from_mins(15));
     let linker = Linker::new(
-        PostgresAccounts::new(pool.clone()),
+        accounts,
+        links,
         heltour_at(heltour),
         OpenLeagues::new(open),
         messenger_for(&zulip),
@@ -92,7 +102,7 @@ async fn join_while_open(
     watching.recv().await.unwrap();
     linker
         .ask(Joined {
-            user: NEWCOMER,
+            user: newcomer(),
             email: email.map(|email| Email::try_new(email).unwrap()),
         })
         .await
@@ -114,15 +124,15 @@ async fn sent_messages(zulip: &MockServer) -> Vec<Form> {
         .collect()
 }
 
-fn unidentified_welcome() -> Form {
-    [
-        ("type", "direct"),
-        ("to", "[23]"),
-        ("content", UNIDENTIFIED_WELCOME),
-    ]
-    .into_iter()
-    .map(|(key, value)| (key.to_owned(), value.to_owned()))
-    .collect()
+async fn assert_asked_to_link(pool: &PgPool, sent: &[Form]) {
+    let [welcome] = sent else {
+        panic!("expected one welcome, sent {sent:?}");
+    };
+    assert_eq!((&*welcome["type"], &*welcome["to"]), ("direct", "[23]"));
+    assert_eq!(
+        page_owner(pool, &welcome["content"]).await,
+        Some(newcomer())
+    );
 }
 
 async fn heltour_refusing(status: u16) -> MockServer {
@@ -156,7 +166,9 @@ async fn a_user_who_joins_with_a_players_email_is_linked_in_each_open_league_not
 }
 
 #[sqlx::test]
-async fn a_player_who_joins_while_no_league_is_open_is_asked_to_reach_the_moderators(pool: PgPool) {
+async fn a_player_who_joins_while_no_league_is_open_is_sent_a_link_to_link_their_account(
+    pool: PgPool,
+) {
     let heltour = heltour_answering(
         ResponseTemplate::new(200).set_body_json(json!({ "name": "Alice", "id": "alice" })),
     )
@@ -164,7 +176,7 @@ async fn a_player_who_joins_while_no_league_is_open_is_asked_to_reach_the_modera
 
     let sent = join_while_open(&pool, &heltour, Some("alice@example.com"), Vec::new).await;
 
-    assert_eq!(sent, [unidentified_welcome()]);
+    assert_asked_to_link(&pool, &sent).await;
 }
 
 #[sqlx::test]
@@ -188,34 +200,34 @@ async fn a_player_who_joins_already_linked_while_no_league_is_open_is_sent_nothi
 }
 
 #[sqlx::test]
-async fn a_user_who_joins_with_an_email_no_player_has_is_asked_to_reach_the_moderators(
+async fn a_user_who_joins_with_an_email_no_player_has_is_sent_a_link_to_link_their_account(
     pool: PgPool,
 ) {
     let heltour = heltour_refusing(404).await;
 
     let sent = join(&pool, &heltour, Some("nobody@example.com")).await;
 
-    assert_eq!(sent, [unidentified_welcome()]);
+    assert_asked_to_link(&pool, &sent).await;
 }
 
 #[sqlx::test]
-async fn a_user_who_joins_with_an_email_several_players_have_is_asked_to_reach_the_moderators(
+async fn a_user_who_joins_with_an_email_several_players_have_is_sent_a_link_to_link_their_account(
     pool: PgPool,
 ) {
     let heltour = heltour_refusing(409).await;
 
     let sent = join(&pool, &heltour, Some("shared@example.com")).await;
 
-    assert_eq!(sent, [unidentified_welcome()]);
+    assert_asked_to_link(&pool, &sent).await;
 }
 
 #[sqlx::test]
-async fn a_user_who_joins_without_a_real_email_is_asked_to_reach_the_moderators(pool: PgPool) {
+async fn a_user_who_joins_without_a_real_email_is_sent_a_link_to_link_their_account(pool: PgPool) {
     let heltour = heltour_refusing(404).await;
 
     let sent = join(&pool, &heltour, None).await;
 
-    assert_eq!(sent, [unidentified_welcome()]);
+    assert_asked_to_link(&pool, &sent).await;
 }
 
 #[sqlx::test]

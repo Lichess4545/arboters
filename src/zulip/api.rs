@@ -92,6 +92,7 @@ enum UserChange {
 #[derive(Debug, Deserialize)]
 pub struct Person {
     pub user_id: ChatUserId,
+    pub full_name: FullName,
     pub delivery_email: Option<Email>,
 }
 

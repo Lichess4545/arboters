@@ -370,7 +370,10 @@ async fn dispatch(
 
 async fn welcome(person: Person, arrived: &WeakRecipient<Arrived>) -> ControlFlow<()> {
     let joined = Joined {
-        user: person.user_id,
+        user: ChatUser {
+            id: person.user_id,
+            name: person.full_name,
+        },
         email: person.delivery_email,
     };
     pass_on(Arrived(joined), arrived).await

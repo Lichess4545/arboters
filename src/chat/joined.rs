@@ -1,11 +1,11 @@
 use kameo::actor::Recipient;
 
-use super::conversation::ChatUserId;
 use super::email::Email;
+use super::user::ChatUser;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Joined {
-    pub user: ChatUserId,
+    pub user: ChatUser,
     pub email: Option<Email>,
 }
 

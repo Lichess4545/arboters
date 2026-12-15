@@ -168,13 +168,20 @@ fn start_response_commands(
 fn start_link_commands(
     config: &Config,
     pool: &PgPool,
-) -> (ActorRef<LinkCommands<PostgresAccounts>>, Listener) {
-    LinkCommands::new(PageLinks::new(
+) -> (
+    (
+        ActorRef<LinkCommands<PostgresAccounts>>,
+        PageLinks<PostgresAccounts>,
+    ),
+    Listener,
+) {
+    let page_links = PageLinks::new(
         PostgresAccounts::new(pool.clone()),
         config.accounts.public_url.clone(),
         config.accounts.link_lifetime,
-    ))
-    .listen()
+    );
+    let (link_commands, listener) = LinkCommands::new(page_links.clone()).listen();
+    ((link_commands, page_links), listener)
 }
 
 fn open_for_linking(active_leagues: watch::Receiver<ActiveLeagues>) -> OpenLeagues {
@@ -406,7 +413,10 @@ struct Linking {
 
 impl Linking {
     fn start(
-        commands: ActorRef<LinkCommands<PostgresAccounts>>,
+        (commands, links): (
+            ActorRef<LinkCommands<PostgresAccounts>>,
+            PageLinks<PostgresAccounts>,
+        ),
         pool: &PgPool,
         (heltour, open_leagues): (&Heltour, OpenLeagues),
         messenger: &ZulipMessenger,
@@ -415,6 +425,7 @@ impl Linking {
         let linker = Linker::spawn((
             Linker::new(
                 PostgresAccounts::new(pool.clone()),
+                links,
                 heltour.clone(),
                 open_leagues,
                 messenger.clone(),
