@@ -124,6 +124,7 @@ pub enum Flag {
 pub struct Message {
     pub id: MessageId,
     pub sender_id: ChatUserId,
+    pub sender_full_name: FullName,
     pub content: String,
     #[serde(flatten)]
     pub place: Place,

@@ -2,7 +2,7 @@ use kameo::actor::Spawn;
 use tokio::sync::mpsc;
 
 use super::*;
-use crate::chat::{ChatUserId, CommandText, Conversation, MessageId, Revision, Role};
+use crate::chat::{ChatUserId, CommandText, Conversation, FullName, MessageId, Revision, Role};
 
 #[derive(Debug)]
 struct Word(&'static str);
@@ -47,6 +47,7 @@ fn message(text: &str) -> IncomingMessage {
         id: MessageId(1),
         revision: Revision::Original,
         sender: ChatUserId(10),
+        sender_name: FullName::try_new("Member").unwrap(),
         role: Role::Member,
         reply_to: Conversation::Direct {
             user_id: ChatUserId(10),

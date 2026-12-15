@@ -43,6 +43,7 @@ in
   env.ARBOTERS_TELEMETRY__LOG_FORMAT = "pretty";
   env.ARBOTERS_HELTOUR_SYNC__REFRESH_INTERVAL = "30s";
   env.ARBOTERS_STATUS__CHANNEL = "dev-website-and-candy";
+  env.ARBOTERS_ACCOUNTS__PUBLIC_URL = "http://localhost:8081/";
 
   scripts.db-migrate.exec = ''sqlx migrate run --source "$DEVENV_ROOT/migrations"'';
   scripts.db-new-migration.exec = ''sqlx migrate add --source "$DEVENV_ROOT/migrations" -r "$@"'';

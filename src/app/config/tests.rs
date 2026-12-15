@@ -27,6 +27,10 @@ fn load(jail: &mut Jail) -> Result<Config, Box<figment::Error>> {
         "arboters@chess.zulipchat.example.com",
     );
     jail.set_env("ARBOTERS_ZULIP__API_KEY", "secret");
+    jail.set_env(
+        "ARBOTERS_ACCOUNTS__PUBLIC_URL",
+        "https://arboters.example.com/",
+    );
     Config::from_env()
 }
 
@@ -41,6 +45,7 @@ fn with_only_the_required_variables_set_every_other_setting_takes_its_default() 
         assert_eq!(config.game_recheck.interval, Duration::from_mins(15));
         assert_eq!(config.telemetry.log_format, LogFormat::Json);
         assert!(!config.league_games.report);
+        assert_eq!(config.accounts.link_lifetime, Duration::from_mins(15));
     });
 }
 
@@ -48,6 +53,25 @@ fn with_only_the_required_variables_set_every_other_setting_takes_its_default() 
 fn heltour_has_no_default_location() {
     in_clean_environment(|jail| {
         jail.set_env("ARBOTERS_DATABASE__URL", "postgres://localhost/arboters");
+        jail.set_env(
+            "ARBOTERS_ZULIP__SITE",
+            "https://chess.zulipchat.example.com",
+        );
+        jail.set_env(
+            "ARBOTERS_ZULIP__EMAIL",
+            "arboters@chess.zulipchat.example.com",
+        );
+        jail.set_env("ARBOTERS_ZULIP__API_KEY", "secret");
+        assert!(Config::from_env().is_err());
+    });
+}
+
+#[test]
+fn account_pages_have_no_default_public_url() {
+    in_clean_environment(|jail| {
+        jail.set_env("ARBOTERS_DATABASE__URL", "postgres://localhost/arboters");
+        jail.set_env("ARBOTERS_HELTOUR__BASE_URL", "https://heltour.example/api/");
+        jail.set_env("ARBOTERS_HELTOUR__TOKEN", "secret");
         jail.set_env(
             "ARBOTERS_ZULIP__SITE",
             "https://chess.zulipchat.example.com",
@@ -86,6 +110,7 @@ fn a_misspelled_variable_in_any_section_is_rejected() {
         "ARBOTERS_HELTOUR_SYNC__REFRESH",
         "ARBOTERS_TELEMETRY__FORMAT",
         "ARBOTERS_STATUS__CHANEL",
+        "ARBOTERS_ACCOUNTS__LINK_LIFETIM",
     ] {
         in_clean_environment(|jail| {
             jail.set_env(misspelled, "1");

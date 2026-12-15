@@ -14,7 +14,7 @@ use tokio::net::TcpListener;
 use tokio::sync::{Mutex, mpsc};
 
 use super::*;
-use crate::chat::{ChannelName, Email, Role, TopicName};
+use crate::chat::{ChannelName, Email, FullName, Role, TopicName};
 use crate::zulip::BotEmail;
 
 const BOT: u64 = 99;
@@ -331,6 +331,7 @@ fn group_message(id: i64, sender: u64, recipients: &[u64], content: &str) -> Val
         "message": {
             "id": 1000 + id,
             "sender_id": sender,
+            "sender_full_name": full_name(sender),
             "content": content,
             "type": "private",
             "display_recipient": recipients,
@@ -347,6 +348,7 @@ fn channel_message(id: i64, sender: u64, content: &str, flags: &[&str]) -> Value
         "message": {
             "id": 1000 + id,
             "sender_id": sender,
+            "sender_full_name": full_name(sender),
             "content": content,
             "type": "stream",
             "display_recipient": "chess",
@@ -414,6 +416,10 @@ fn user_joined(id: i64, user_id: u64, delivery_email: Option<&str>) -> Value {
     })
 }
 
+fn full_name(user_id: u64) -> String {
+    format!("User {user_id}")
+}
+
 fn heard_from(
     event_id: u64,
     sender: u64,
@@ -425,6 +431,7 @@ fn heard_from(
         id: MessageId(1000 + event_id),
         revision: Revision::Original,
         sender: ChatUserId(sender),
+        sender_name: FullName::try_new(full_name(sender)).unwrap(),
         role,
         reply_to,
         text: CommandText::new(text),
@@ -657,6 +664,32 @@ async fn an_edit_of_an_answered_message_is_handed_out_again_and_edits_the_reply(
     assert_eq!(reply, 5000);
     assert_eq!(edited["content"], ANSWER);
     assert!(zulip.sent.try_recv().is_err());
+}
+
+#[tokio::test]
+async fn an_edit_by_someone_other_than_the_sender_is_not_handed_out() {
+    let (mut zulip, mut heard) = FakeZulip::start().await;
+    zulip.deliver(json!([channel_message(
+        1,
+        MEMBER,
+        "@**Arboters** help",
+        &["mentioned"]
+    )]));
+    within_a_while(heard.recv()).await;
+    within_a_while(zulip.sent.recv()).await;
+
+    zulip.deliver(json!([
+        channel_edit(2, 1001, MODERATOR, "@**Arboters** link", &["mentioned"]),
+        direct_message(3, MEMBER, "subscription list"),
+    ]));
+
+    assert_eq!(
+        within_a_while(heard.recv()).await.text.as_str(),
+        "subscription list"
+    );
+    assert!(heard.try_recv().is_err());
+    within_a_while(zulip.sent.recv()).await;
+    assert!(zulip.edits.try_recv().is_err());
 }
 
 #[tokio::test]

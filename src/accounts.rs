@@ -7,6 +7,7 @@ use crate::chat::{ChatUser, ChatUserId, WatchJoins};
 use crate::game_monitor::League;
 use crate::lichess;
 
+mod commands;
 mod config;
 mod league;
 mod linker;
@@ -14,6 +15,7 @@ mod page_link;
 mod players;
 mod postgres;
 
+pub use commands::{LinkCommand, LinkCommands};
 pub use config::{Config, PublicUrl};
 pub use league::{LeagueAccount, LeagueName, NamedLeague, OpenLeagues};
 pub use linker::Linker;
