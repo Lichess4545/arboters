@@ -90,6 +90,8 @@ fn the_variables_deployments_set_are_recognized() {
     in_clean_environment(|jail| {
         jail.set_env("ARBOTERS_HTTP__HOST", "0.0.0.0");
         jail.set_env("ARBOTERS_HTTP__PORT", "8080");
+        jail.set_env("ARBOTERS_ACCOUNTS__HOST", "0.0.0.0");
+        jail.set_env("ARBOTERS_ACCOUNTS__PORT", "8081");
         jail.set_env("ARBOTERS_TELEMETRY__LOG_FORMAT", "pretty");
         jail.set_env("ARBOTERS_LICHESS__TOKEN", "lip_secret");
         jail.set_env("ARBOTERS_STATUS__CHANNEL", "arboters-status");

@@ -13,7 +13,7 @@ use tokio::task::JoinHandle;
 use tokio_util::sync::CancellationToken;
 
 use crate::accounts::{
-    LeagueName, LinkCommands, Linker, NamedLeague, OpenLeagues, PageLinks, PostgresAccounts,
+    LeagueName, LinkCommands, Linker, NamedLeague, OpenLeagues, PageLinks, Pages, PostgresAccounts,
 };
 use crate::commands::{Commands, Listener};
 use crate::game_monitor::{
@@ -34,14 +34,10 @@ pub async fn run(config: Config) -> anyhow::Result<()> {
     let pool = database::connect(&config.database).await?;
     let http = http_client()?;
     let messenger = ZulipMessenger::new(http.clone(), &config.zulip);
-    let listener = http::bind(&config.http).await?;
+    let probes = http::bind(config.http.address()).await?;
+    let pages = http::bind(config.accounts.address()).await?;
     let subscriptions = PostgresSubscriptions::new(pool.clone());
-    let lichess_api = lichess::Api::new(
-        http.clone(),
-        http_client_without_redirects()?,
-        &config.lichess.base_url,
-        config.lichess.token.clone(),
-    );
+    let lichess_api = lichess_api(&config.lichess, &http)?;
     let heltour = Heltour::new(http.clone(), &config.heltour);
     let status = Status::new(messenger.clone(), config.status.clone())?;
     let lichess = &config.lichess.base_url;
@@ -76,6 +72,10 @@ pub async fn run(config: Config) -> anyhow::Result<()> {
     );
     let notifier = Notifier::new(subscriptions.clone(), messenger, lichess.clone());
     let subscribing = Subscribing::start(subscription_commands, notifier, monitor.events()).await;
+    let account_pages = Pages::new(
+        PostgresAccounts::new(pool.clone()),
+        open_for_linking(active_leagues.subscribe()),
+    );
     let mut games = Games::start(
         &config,
         heltour,
@@ -87,9 +87,11 @@ pub async fn run(config: Config) -> anyhow::Result<()> {
 
     let http_stopped = CancellationToken::new();
     let mut http_server = tokio::spawn(http::serve(
-        listener,
-        http::router(health),
-        http_stopped.clone().cancelled_owned(),
+        [
+            (probes, http::router(health)),
+            (pages, account_pages.router()),
+        ],
+        http_stopped.clone(),
     ));
     let mut http_server_running = true;
 
@@ -121,15 +123,25 @@ pub async fn run(config: Config) -> anyhow::Result<()> {
     post_shutdown(&status, &down).await;
     http_stopped.cancel();
     let http_exit = if http_server_running {
-        http_server
-            .await
-            .map_err(anyhow::Error::from)
-            .and_then(|served| Ok(served?))
+        http_stopped_with(http_server).await
     } else {
         Ok(())
     };
 
     exit_with(down, http_exit)
+}
+
+fn lichess_api(config: &lichess::Config, http: &reqwest::Client) -> reqwest::Result<lichess::Api> {
+    Ok(lichess::Api::new(
+        http.clone(),
+        http_client_without_redirects()?,
+        &config.base_url,
+        config.token.clone(),
+    ))
+}
+
+async fn http_stopped_with(server: JoinHandle<std::io::Result<()>>) -> anyhow::Result<()> {
+    Ok(server.await??)
 }
 
 fn start_subscription_commands(

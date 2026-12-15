@@ -1,3 +1,4 @@
+use std::net::{IpAddr, Ipv4Addr, SocketAddr};
 use std::time::Duration;
 
 use nutype::nutype;
@@ -54,7 +55,7 @@ impl PublicUrl {
     pub fn join(&self, path: &str) -> Url {
         self.as_ref()
             .join(path)
-            .expect("an http url ending in a slash joins any path")
+            .expect("an http url ending in a slash joins a relative path")
     }
 }
 
@@ -64,8 +65,27 @@ pub struct Config {
     pub public_url: PublicUrl,
     #[serde(default = "default_link_lifetime", with = "humantime_serde")]
     pub link_lifetime: Duration,
+    #[serde(default = "default_host")]
+    pub host: IpAddr,
+    #[serde(default = "default_port")]
+    pub port: u16,
+}
+
+impl Config {
+    #[must_use]
+    pub const fn address(&self) -> SocketAddr {
+        SocketAddr::new(self.host, self.port)
+    }
 }
 
 const fn default_link_lifetime() -> Duration {
     Duration::from_mins(15)
+}
+
+const fn default_host() -> IpAddr {
+    IpAddr::V4(Ipv4Addr::LOCALHOST)
+}
+
+const fn default_port() -> u16 {
+    8081
 }
