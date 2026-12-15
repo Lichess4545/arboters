@@ -8,7 +8,7 @@ use crate::chat::{ChatUser, ChatUserId, FullName};
 use crate::game_monitor::{League, league};
 use crate::lichess;
 
-use super::{Accounts, AccountsError, LeagueAccount, LeagueName, NamedLeague, PageToken};
+use super::{Accounts, AccountsError, LeagueAccount, LeagueName, Login, NamedLeague, PageToken};
 
 #[derive(Clone, Debug)]
 pub struct PostgresAccounts {
@@ -151,6 +151,59 @@ impl Accounts for PostgresAccounts {
         Ok(owner
             .map(|owner| stored_owner(owner.chat_user_id, owner.chat_user_name))
             .transpose()?)
+    }
+
+    async fn start_login(
+        &self,
+        state: &lichess::State,
+        login: &Login,
+        lifetime: Duration,
+    ) -> Result<(), AccountsError> {
+        let league = &login.league;
+        sqlx::query!(
+            r#"
+            WITH expired AS (DELETE FROM lichess_logins WHERE expires_at <= now())
+            INSERT INTO lichess_logins
+                (state, chat_user_id, chat_user_name, league_source, league_key, league_name,
+                code_verifier, expires_at)
+            VALUES ($1, $2, $3, $4, $5, $6, $7, now() + $8)
+            "#,
+            state.as_ref(),
+            stored_user_id(login.chat_user.id)?,
+            login.chat_user.name.as_str(),
+            league.league.source.as_str(),
+            league.league.key.as_str(),
+            league.name.as_str(),
+            login.verifier.as_ref(),
+            lifetime as Duration,
+        )
+        .execute(&self.pool)
+        .await?;
+        Ok(())
+    }
+
+    async fn take_login(&self, state: &lichess::State) -> Result<Option<Login>, AccountsError> {
+        let taken = sqlx::query!(
+            r#"
+            DELETE FROM lichess_logins WHERE state = $1
+            RETURNING chat_user_id, chat_user_name, league_source, league_key, league_name,
+                code_verifier, expires_at > now() AS "live!"
+            "#,
+            state.as_ref(),
+        )
+        .fetch_optional(&self.pool)
+        .await?;
+        let Some(taken) = taken.filter(|taken| taken.live) else {
+            return Ok(None);
+        };
+        Ok(Some(Login {
+            chat_user: stored_owner(taken.chat_user_id, taken.chat_user_name)?,
+            league: NamedLeague {
+                league: stored_league(taken.league_source, taken.league_key),
+                name: LeagueName::try_new(taken.league_name).map_err(undecodable)?,
+            },
+            verifier: lichess::CodeVerifier::new(taken.code_verifier),
+        }))
     }
 }
 

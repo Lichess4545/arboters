@@ -95,3 +95,67 @@ async fn opening_a_page_removes_the_expired_ones(pool: PgPool) {
     assert_eq!(pages, 1);
     assert_eq!(accounts.page_owner(&live).await.unwrap(), Some(alice()));
 }
+
+#[sqlx::test]
+async fn a_login_is_taken_once(pool: PgPool) {
+    let accounts = PostgresAccounts::new(pool);
+    let state = lichess::State::new("s1");
+    let login = Login {
+        chat_user: alice(),
+        league: named_league("heltour", "team4545", "Team 4545"),
+        verifier: lichess::CodeVerifier::new("v1"),
+    };
+    accounts
+        .start_login(&state, &login, Duration::from_mins(15))
+        .await
+        .unwrap();
+
+    let first = accounts.take_login(&state).await.unwrap();
+    let second = accounts.take_login(&state).await.unwrap();
+
+    assert_eq!((first, second), (Some(login), None));
+}
+
+#[sqlx::test]
+async fn an_expired_login_is_not_taken(pool: PgPool) {
+    let accounts = PostgresAccounts::new(pool);
+    let state = lichess::State::new("s1");
+    let login = Login {
+        chat_user: alice(),
+        league: named_league("heltour", "team4545", "Team 4545"),
+        verifier: lichess::CodeVerifier::new("v1"),
+    };
+    accounts
+        .start_login(&state, &login, Duration::ZERO)
+        .await
+        .unwrap();
+
+    assert_eq!(accounts.take_login(&state).await.unwrap(), None);
+}
+
+#[sqlx::test]
+async fn starting_a_login_removes_the_expired_ones(pool: PgPool) {
+    let accounts = PostgresAccounts::new(pool.clone());
+    let login = Login {
+        chat_user: alice(),
+        league: named_league("heltour", "team4545", "Team 4545"),
+        verifier: lichess::CodeVerifier::new("v1"),
+    };
+    accounts
+        .start_login(&lichess::State::new("s1"), &login, Duration::ZERO)
+        .await
+        .unwrap();
+    let live = lichess::State::new("s2");
+
+    accounts
+        .start_login(&live, &login, Duration::from_mins(15))
+        .await
+        .unwrap();
+
+    let logins: i64 = sqlx::query_scalar("SELECT count(*) FROM lichess_logins")
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    assert_eq!(logins, 1);
+    assert_eq!(accounts.take_login(&live).await.unwrap(), Some(login));
+}

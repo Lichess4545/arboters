@@ -11,6 +11,7 @@ mod commands;
 mod config;
 mod league;
 mod linker;
+mod login;
 mod page;
 mod page_link;
 mod players;
@@ -20,6 +21,7 @@ pub use commands::{LinkCommand, LinkCommands};
 pub use config::{Config, PublicUrl};
 pub use league::{LeagueAccount, LeagueName, NamedLeague, OpenLeagues};
 pub use linker::Linker;
+pub use login::Login;
 pub use page::Pages;
 pub use page_link::{PageLink, PageLinks, PageToken};
 pub use players::{EmailMatch, Players};
@@ -53,6 +55,18 @@ pub trait Accounts: Clone + Send + Sync + 'static {
         &self,
         token: &PageToken,
     ) -> impl Future<Output = Result<Option<ChatUser>, AccountsError>> + Send;
+
+    fn start_login(
+        &self,
+        state: &lichess::State,
+        login: &Login,
+        lifetime: Duration,
+    ) -> impl Future<Output = Result<(), AccountsError>> + Send;
+
+    fn take_login(
+        &self,
+        state: &lichess::State,
+    ) -> impl Future<Output = Result<Option<Login>, AccountsError>> + Send;
 }
 
 #[derive(Debug, thiserror::Error)]
