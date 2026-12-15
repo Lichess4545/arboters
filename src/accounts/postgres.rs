@@ -1,12 +1,14 @@
 use std::collections::BTreeMap;
+use std::time::Duration;
 
+use sha2::{Digest, Sha256};
 use sqlx::PgPool;
 
-use crate::chat::ChatUserId;
+use crate::chat::{ChatUser, ChatUserId, FullName};
 use crate::game_monitor::{League, league};
 use crate::lichess;
 
-use super::{Accounts, AccountsError, LeagueAccount, LeagueName, NamedLeague};
+use super::{Accounts, AccountsError, LeagueAccount, LeagueName, NamedLeague, PageToken};
 
 #[derive(Clone, Debug)]
 pub struct PostgresAccounts {
@@ -22,6 +24,21 @@ impl PostgresAccounts {
 
 fn stored_user_id(user_id: ChatUserId) -> Result<i64, sqlx::Error> {
     i64::try_from(user_id.0).map_err(|error| sqlx::Error::Encode(Box::new(error)))
+}
+
+fn stored_chat_user(user_id: i64) -> Result<ChatUserId, sqlx::Error> {
+    Ok(ChatUserId(u64::try_from(user_id).map_err(undecodable)?))
+}
+
+fn stored_owner(user_id: i64, name: String) -> Result<ChatUser, sqlx::Error> {
+    Ok(ChatUser {
+        id: stored_chat_user(user_id)?,
+        name: FullName::try_new(name).map_err(undecodable)?,
+    })
+}
+
+fn stored_token(token: &PageToken) -> Vec<u8> {
+    Sha256::digest(token.as_ref()).to_vec()
 }
 
 fn undecodable(error: impl std::error::Error + Send + Sync + 'static) -> sqlx::Error {
@@ -97,6 +114,43 @@ impl Accounts for PostgresAccounts {
             })
             .collect::<Result<_, sqlx::Error>>()?;
         Ok(linked)
+    }
+
+    async fn open_page(
+        &self,
+        owner: &ChatUser,
+        token: &PageToken,
+        lifetime: Duration,
+    ) -> Result<(), AccountsError> {
+        sqlx::query!(
+            r#"
+            WITH expired AS (DELETE FROM account_pages WHERE expires_at <= now())
+            INSERT INTO account_pages (token_sha256, chat_user_id, chat_user_name, expires_at)
+            VALUES ($1, $2, $3, now() + $4)
+            "#,
+            stored_token(token),
+            stored_user_id(owner.id)?,
+            owner.name.as_str(),
+            lifetime as Duration,
+        )
+        .execute(&self.pool)
+        .await?;
+        Ok(())
+    }
+
+    async fn page_owner(&self, token: &PageToken) -> Result<Option<ChatUser>, AccountsError> {
+        let owner = sqlx::query!(
+            r#"
+            SELECT chat_user_id, chat_user_name FROM account_pages
+            WHERE token_sha256 = $1 AND expires_at > now()
+            "#,
+            stored_token(token),
+        )
+        .fetch_optional(&self.pool)
+        .await?;
+        Ok(owner
+            .map(|owner| stored_owner(owner.chat_user_id, owner.chat_user_name))
+            .transpose()?)
     }
 }
 

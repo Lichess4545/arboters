@@ -1,18 +1,23 @@
 use std::collections::BTreeMap;
+use std::time::Duration;
 
 use kameo::error::SendError;
 
-use crate::chat::{ChatUserId, WatchJoins};
+use crate::chat::{ChatUser, ChatUserId, WatchJoins};
 use crate::game_monitor::League;
 use crate::lichess;
 
+mod config;
 mod league;
 mod linker;
+mod page_link;
 mod players;
 mod postgres;
 
+pub use config::{Config, PublicUrl};
 pub use league::{LeagueAccount, LeagueName, NamedLeague, OpenLeagues};
 pub use linker::Linker;
+pub use page_link::{PageLink, PageLinks, PageToken};
 pub use players::{EmailMatch, Players};
 pub use postgres::PostgresAccounts;
 
@@ -32,6 +37,18 @@ pub trait Accounts: Clone + Send + Sync + 'static {
         &self,
         chat_user: ChatUserId,
     ) -> impl Future<Output = Result<BTreeMap<League, LeagueAccount>, AccountsError>> + Send;
+
+    fn open_page(
+        &self,
+        owner: &ChatUser,
+        token: &PageToken,
+        lifetime: Duration,
+    ) -> impl Future<Output = Result<(), AccountsError>> + Send;
+
+    fn page_owner(
+        &self,
+        token: &PageToken,
+    ) -> impl Future<Output = Result<Option<ChatUser>, AccountsError>> + Send;
 }
 
 #[derive(Debug, thiserror::Error)]

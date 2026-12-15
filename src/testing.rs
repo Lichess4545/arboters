@@ -5,9 +5,10 @@ use kameo::actor::ActorRef;
 use kameo::message::{Context, Message};
 use sqlx::PgPool;
 use tokio::sync::mpsc;
+use url::Url;
 
-use crate::accounts::{Accounts, LeagueName, NamedLeague, PostgresAccounts};
-use crate::chat::ChatUserId;
+use crate::accounts::{Accounts, LeagueName, NamedLeague, PageToken, PostgresAccounts, PublicUrl};
+use crate::chat::{ChatUser, ChatUserId, FullName};
 use crate::game_monitor::{self, Fixture, League};
 use crate::heltour::league;
 use crate::lichess::{
@@ -122,4 +123,28 @@ pub async fn linked_accounts(pool: &PgPool, chat_user: ChatUserId) -> BTreeMap<L
         .into_iter()
         .map(|(league, linked)| (league, linked.account))
         .collect()
+}
+
+pub fn public_url() -> PublicUrl {
+    PublicUrl::try_new(Url::parse("https://arboters.example.com/bot/").unwrap()).unwrap()
+}
+
+pub fn chat_user(id: ChatUserId, name: &str) -> ChatUser {
+    ChatUser {
+        id,
+        name: FullName::try_new(name).unwrap(),
+    }
+}
+
+pub async fn page_owner(pool: &PgPool, text: &str) -> Option<ChatUser> {
+    let pages = public_url().join("accounts/");
+    let (_, after) = text.split_once(pages.as_str())?;
+    let token: String = after
+        .chars()
+        .take_while(|c| c.is_ascii_alphanumeric() || *c == '-' || *c == '_')
+        .collect();
+    PostgresAccounts::new(pool.clone())
+        .page_owner(&PageToken::new(token))
+        .await
+        .unwrap()
 }

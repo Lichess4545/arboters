@@ -8,8 +8,8 @@ use serde::de::{DeserializeOwned, IgnoredAny};
 use url::Url;
 
 use crate::chat::{
-    ChannelName, ChatUserId, Conversation, Email, MessageId, MessageText, OutgoingMessage, Role,
-    TopicName,
+    ChannelName, ChatUserId, Conversation, Email, FullName, MessageId, MessageText,
+    OutgoingMessage, Role, TopicName,
 };
 
 use super::{BotEmail, Config};
@@ -42,13 +42,6 @@ pub enum ApiError {
     #[error("zulip rejected the request ({status}): {reason}")]
     Rejected { status: StatusCode, reason: String },
 }
-
-#[nutype(
-    sanitize(trim),
-    validate(not_empty),
-    derive(Debug, Clone, PartialEq, Eq, Deref, Deserialize)
-)]
-pub struct FullName(String);
 
 #[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
 pub struct Bot {
