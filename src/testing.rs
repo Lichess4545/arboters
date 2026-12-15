@@ -1,4 +1,6 @@
 use std::collections::BTreeMap;
+use std::net::Ipv4Addr;
+use std::time::Duration;
 
 use kameo::Actor;
 use kameo::actor::ActorRef;
@@ -7,12 +9,14 @@ use sqlx::PgPool;
 use tokio::sync::mpsc;
 use url::Url;
 
-use crate::accounts::{Accounts, LeagueName, NamedLeague, PageToken, PostgresAccounts, PublicUrl};
+use crate::accounts::{
+    self, Accounts, LeagueName, NamedLeague, PageToken, PostgresAccounts, PublicUrl,
+};
 use crate::chat::{ChatUser, ChatUserId, FullName};
 use crate::game_monitor::{self, Fixture, League};
 use crate::heltour::league;
 use crate::lichess::{
-    Clock, Color, Game, GameId, GameState, GameStatus, Player, Speed, UserId, Variant,
+    self, Clock, Color, Game, GameId, GameState, GameStatus, Player, Speed, UserId, Variant,
 };
 
 pub const CLASSICAL_CLOCK: Clock = Clock {
@@ -127,6 +131,16 @@ pub async fn linked_accounts(pool: &PgPool, chat_user: ChatUserId) -> BTreeMap<L
 
 pub fn public_url() -> PublicUrl {
     PublicUrl::try_new(Url::parse("https://arboters.example.com/bot/").unwrap()).unwrap()
+}
+
+pub fn accounts_config(lifetime: Duration) -> accounts::Config {
+    accounts::Config {
+        public_url: public_url(),
+        lichess_client_id: lichess::ClientId::try_new("arboters.example.com").unwrap(),
+        link_lifetime: lifetime,
+        host: Ipv4Addr::LOCALHOST.into(),
+        port: 0,
+    }
 }
 
 pub fn chat_user(id: ChatUserId, name: &str) -> ChatUser {

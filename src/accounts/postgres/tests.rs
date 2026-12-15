@@ -4,6 +4,7 @@ use super::*;
 use crate::testing::{chat_user, league, linked_accounts, named_league, user_id};
 
 const ALICE: ChatUserId = ChatUserId(23);
+const BOB: ChatUserId = ChatUserId(24);
 
 fn alice() -> ChatUser {
     chat_user(ALICE, "Alice")
@@ -158,4 +159,34 @@ async fn starting_a_login_removes_the_expired_ones(pool: PgPool) {
         .unwrap();
     assert_eq!(logins, 1);
     assert_eq!(accounts.take_login(&live).await.unwrap(), Some(login));
+}
+
+#[sqlx::test]
+async fn unlinking_empties_only_that_users_slot_in_that_league(pool: PgPool) {
+    let accounts = PostgresAccounts::new(pool.clone());
+    let leagues = [
+        named_league("heltour", "team4545", "Team 4545"),
+        named_league("heltour", "lonewolf", "Lone Wolf"),
+    ];
+    accounts
+        .fill(ALICE, &leagues, &user_id("alice"))
+        .await
+        .unwrap();
+    accounts.fill(BOB, &leagues, &user_id("bob")).await.unwrap();
+
+    accounts
+        .unlink(ALICE, &league("heltour", "team4545"))
+        .await
+        .unwrap();
+
+    assert_eq!(
+        (
+            linked_accounts(&pool, ALICE).await,
+            linked_accounts(&pool, BOB).await.len()
+        ),
+        (
+            BTreeMap::from([(league("heltour", "lonewolf"), user_id("alice"))]),
+            2
+        )
+    );
 }

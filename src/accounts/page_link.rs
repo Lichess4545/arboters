@@ -61,9 +61,14 @@ impl<A: Accounts> PageLinks<A> {
             .open_page(owner, &token, self.lifetime)
             .await?;
         Ok(PageLink {
-            url: self.public_url.join(&format!("{PAGES_PATH}{token}")),
+            url: self.url(&token),
             lifetime: self.lifetime,
         })
+    }
+
+    #[must_use]
+    pub fn url(&self, token: &PageToken) -> Url {
+        self.public_url.join(&format!("{PAGES_PATH}{token}"))
     }
 }
 

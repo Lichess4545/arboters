@@ -3,6 +3,7 @@ mod database;
 mod http;
 pub mod telemetry;
 
+use axum::Router;
 use kameo::actor::{ActorRef, Spawn};
 use rand::SeedableRng;
 use rand::rngs::StdRng;
@@ -72,10 +73,7 @@ pub async fn run(config: Config) -> anyhow::Result<()> {
     );
     let notifier = Notifier::new(subscriptions.clone(), messenger, lichess.clone());
     let subscribing = Subscribing::start(subscription_commands, notifier, monitor.events()).await;
-    let account_pages = Pages::new(
-        PostgresAccounts::new(pool.clone()),
-        open_for_linking(active_leagues.subscribe()),
-    );
+    let account_pages = account_pages(&config, &pool, &lichess_api, &active_leagues);
     let mut games = Games::start(
         &config,
         heltour,
@@ -87,10 +85,7 @@ pub async fn run(config: Config) -> anyhow::Result<()> {
 
     let http_stopped = CancellationToken::new();
     let mut http_server = tokio::spawn(http::serve(
-        [
-            (probes, http::router(health)),
-            (pages, account_pages.router()),
-        ],
+        [(probes, http::router(health)), (pages, account_pages)],
         http_stopped.clone(),
     ));
     let mut http_server_running = true;
@@ -210,6 +205,21 @@ fn open_for_linking(active_leagues: watch::Receiver<ActiveLeagues>) -> OpenLeagu
             })
             .collect()
     })
+}
+
+fn account_pages(
+    config: &Config,
+    pool: &PgPool,
+    lichess: &lichess::Api,
+    active_leagues: &watch::Sender<ActiveLeagues>,
+) -> Router {
+    Pages::new(
+        PostgresAccounts::new(pool.clone()),
+        lichess.clone(),
+        &config.accounts,
+        open_for_linking(active_leagues.subscribe()),
+    )
+    .router()
 }
 
 fn start_health(

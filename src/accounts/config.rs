@@ -5,6 +5,8 @@ use nutype::nutype;
 use serde::Deserialize;
 use url::{Host, Url};
 
+use crate::lichess;
+
 /// ```
 /// use arboters::accounts::PublicUrl;
 /// use url::Url;
@@ -63,6 +65,7 @@ impl PublicUrl {
 #[serde(deny_unknown_fields)]
 pub struct Config {
     pub public_url: PublicUrl,
+    pub lichess_client_id: lichess::ClientId,
     #[serde(default = "default_link_lifetime", with = "humantime_serde")]
     pub link_lifetime: Duration,
     #[serde(default = "default_host")]

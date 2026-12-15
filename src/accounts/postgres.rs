@@ -205,6 +205,21 @@ impl Accounts for PostgresAccounts {
             verifier: lichess::CodeVerifier::new(taken.code_verifier),
         }))
     }
+
+    async fn unlink(&self, chat_user: ChatUserId, league: &League) -> Result<(), AccountsError> {
+        sqlx::query!(
+            r#"
+            DELETE FROM league_accounts
+            WHERE chat_user_id = $1 AND league_source = $2 AND league_key = $3
+            "#,
+            stored_user_id(chat_user)?,
+            league.source.as_str(),
+            league.key.as_str(),
+        )
+        .execute(&self.pool)
+        .await?;
+        Ok(())
+    }
 }
 
 #[cfg(test)]

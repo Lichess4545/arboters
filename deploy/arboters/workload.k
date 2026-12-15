@@ -13,6 +13,7 @@ schema Release:
     image_version: str
     heltour_base_url: str
     accounts_public_url: str
+    lichess_client_id: str
     secret_name: str = "arboters"
 
     check:
@@ -37,6 +38,7 @@ resources = lambda release: Release -> [apps.Deployment] {
     _settings = [
         core.EnvVar {name = "ARBOTERS_HELTOUR__BASE_URL", value = release.heltour_base_url}
         core.EnvVar {name = "ARBOTERS_ACCOUNTS__PUBLIC_URL", value = release.accounts_public_url}
+        core.EnvVar {name = "ARBOTERS_ACCOUNTS__LICHESS_CLIENT_ID", value = release.lichess_client_id}
     ]
     _hardened = core.SecurityContext {
         allowPrivilegeEscalation = False

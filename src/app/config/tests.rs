@@ -31,6 +31,10 @@ fn load(jail: &mut Jail) -> Result<Config, Box<figment::Error>> {
         "ARBOTERS_ACCOUNTS__PUBLIC_URL",
         "https://arboters.example.com/",
     );
+    jail.set_env(
+        "ARBOTERS_ACCOUNTS__LICHESS_CLIENT_ID",
+        "arboters.example.com",
+    );
     Config::from_env()
 }
 
@@ -67,22 +71,34 @@ fn heltour_has_no_default_location() {
 }
 
 #[test]
-fn account_pages_have_no_default_public_url() {
-    in_clean_environment(|jail| {
-        jail.set_env("ARBOTERS_DATABASE__URL", "postgres://localhost/arboters");
-        jail.set_env("ARBOTERS_HELTOUR__BASE_URL", "https://heltour.example/api/");
-        jail.set_env("ARBOTERS_HELTOUR__TOKEN", "secret");
-        jail.set_env(
-            "ARBOTERS_ZULIP__SITE",
-            "https://chess.zulipchat.example.com",
-        );
-        jail.set_env(
-            "ARBOTERS_ZULIP__EMAIL",
-            "arboters@chess.zulipchat.example.com",
-        );
-        jail.set_env("ARBOTERS_ZULIP__API_KEY", "secret");
-        assert!(Config::from_env().is_err());
-    });
+fn account_pages_have_no_default_public_url_or_lichess_client_id() {
+    for (set, value) in [
+        (
+            "ARBOTERS_ACCOUNTS__PUBLIC_URL",
+            "https://arboters.example.com/",
+        ),
+        (
+            "ARBOTERS_ACCOUNTS__LICHESS_CLIENT_ID",
+            "arboters.example.com",
+        ),
+    ] {
+        in_clean_environment(|jail| {
+            jail.set_env("ARBOTERS_DATABASE__URL", "postgres://localhost/arboters");
+            jail.set_env("ARBOTERS_HELTOUR__BASE_URL", "https://heltour.example/api/");
+            jail.set_env("ARBOTERS_HELTOUR__TOKEN", "secret");
+            jail.set_env(
+                "ARBOTERS_ZULIP__SITE",
+                "https://chess.zulipchat.example.com",
+            );
+            jail.set_env(
+                "ARBOTERS_ZULIP__EMAIL",
+                "arboters@chess.zulipchat.example.com",
+            );
+            jail.set_env("ARBOTERS_ZULIP__API_KEY", "secret");
+            jail.set_env(set, value);
+            assert!(Config::from_env().is_err(), "only {set} was enough");
+        });
+    }
 }
 
 #[test]

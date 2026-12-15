@@ -2,10 +2,32 @@ use std::fmt;
 
 use nutype::nutype;
 
-#[nutype(derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash, Deref, Display))]
+#[nutype(derive(
+    Debug,
+    Clone,
+    PartialEq,
+    Eq,
+    PartialOrd,
+    Ord,
+    Hash,
+    Deref,
+    Display,
+    Deserialize
+))]
 pub struct Source(String);
 
-#[nutype(derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash, Deref, Display))]
+#[nutype(derive(
+    Debug,
+    Clone,
+    PartialEq,
+    Eq,
+    PartialOrd,
+    Ord,
+    Hash,
+    Deref,
+    Display,
+    Deserialize
+))]
 pub struct Key(String);
 
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]

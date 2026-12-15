@@ -1,12 +1,15 @@
 use maud::{DOCTYPE, Markup, html};
 
-use super::Row;
+use super::{Outcome, Row};
+use crate::accounts::{PageLink, PageToken};
 use crate::chat::ChatUser;
+use crate::game_monitor::League;
 
 const BASECOAT: &str = "https://cdn.jsdelivr.net/npm/basecoat-css@1.1.0/dist/basecoat.cdn.min.css";
 const BASECOAT_INTEGRITY: &str =
     "sha384-pGk605ml41MkC5v6mwKQprSH7YgU5ZhqFrTH+liRoLfHsuOg7bGreN2+Dcb63/Ur";
-const NOT_LINKED: &str = "Not linked";
+const SIGN_IN: &str = "Sign in with Lichess";
+const UNLINK: &str = "Unlink";
 
 fn page(title: &str, body: &Markup) -> Markup {
     html! {
@@ -33,32 +36,81 @@ fn page(title: &str, body: &Markup) -> Markup {
     }
 }
 
-pub fn accounts(owner: &ChatUser, rows: &[Row]) -> Markup {
+pub fn accounts(owner: &ChatUser, token: &PageToken, rows: &[Row]) -> Markup {
     page(
         &format!("Lichess accounts of {}", owner.name),
         &html! {
-            p { "The Lichess account " strong { (owner.name) } " plays each league with." }
-            p { "If you are not " (owner.name) ", close this page." }
+            p { "Every Lichess account you link here is linked to " strong { (owner.name) } ". If you are not " (owner.name) ", close this page." }
+            p { "Link a Lichess account to each league by signing in with Lichess. To change one, unlink it first." }
             table class="table" {
                 thead {
                     tr {
                         th { "League" }
                         th { "Lichess account" }
+                        th {}
                     }
                 }
                 tbody {
                     @for row in rows {
                         tr {
                             td { (row.name) }
-                            td {
-                                @match &row.account {
-                                    Some(account) => (account),
-                                    None => (NOT_LINKED),
+                            @match &row.account {
+                                Some(account) => {
+                                    td { (account) }
+                                    td { (unlink(token, &row.league)) }
+                                }
+                                None => {
+                                    td { (sign_in(&row.league)) }
+                                    td {}
                                 }
                             }
                         }
                     }
                 }
+            }
+        },
+    )
+}
+
+fn league_fields(league: &League) -> Markup {
+    html! {
+        input type="hidden" name="source" value=(league.source);
+        input type="hidden" name="key" value=(league.key);
+    }
+}
+
+fn sign_in(league: &League) -> Markup {
+    html! {
+        form method="post" {
+            (league_fields(league))
+            button class="btn" type="submit" { (SIGN_IN) }
+        }
+    }
+}
+
+fn unlink(token: &PageToken, league: &League) -> Markup {
+    html! {
+        form method="post" action=(format!("{token}/unlink")) {
+            (league_fields(league))
+            button class="btn" data-variant="outline" type="submit" { (UNLINK) }
+        }
+    }
+}
+
+pub fn outcome(outcome: &Outcome, owner: &ChatUser, back: Option<&PageLink>) -> Markup {
+    let (title, explanation) = match outcome {
+        Outcome::Linked(account) => ("Account linked", format!("Your Lichess account {account} is linked to {}.", owner.name)),
+        Outcome::AlreadyLinked => ("Already linked", "That league already has a Lichess account linked, so nothing changed. To change it, unlink it first.".to_owned()),
+        Outcome::NotSignedIn => ("Not signed in", "You didn't sign in with Lichess, so nothing changed.".to_owned()),
+        Outcome::LichessFailed => ("Something went wrong", "Lichess didn't tell us which account you signed in with, so nothing changed. Please try again.".to_owned()),
+    };
+    page(
+        title,
+        &html! {
+            p { (explanation) }
+            @match back {
+                Some(back) => a class="btn" href=(back.url) { "Back to your accounts" },
+                None => p { "To see your accounts, send the bot " code { "link" } " in a direct message." },
             }
         },
     )

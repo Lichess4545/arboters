@@ -67,6 +67,12 @@ pub trait Accounts: Clone + Send + Sync + 'static {
         &self,
         state: &lichess::State,
     ) -> impl Future<Output = Result<Option<Login>, AccountsError>> + Send;
+
+    fn unlink(
+        &self,
+        chat_user: ChatUserId,
+        league: &League,
+    ) -> impl Future<Output = Result<(), AccountsError>> + Send;
 }
 
 #[derive(Debug, thiserror::Error)]
