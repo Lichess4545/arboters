@@ -10,6 +10,7 @@ use axum::response::{IntoResponse, Redirect, Response};
 use axum::routing::{get, post};
 use axum::{Form, Router};
 use serde::Deserialize;
+use url::Url;
 
 use crate::chat::ChatUser;
 use crate::game_monitor::{League, league};
@@ -41,7 +42,13 @@ pub struct Pages<A> {
 struct Row {
     league: League,
     name: LeagueName,
-    account: Option<lichess::UserId>,
+    profile: Option<Profile>,
+}
+
+#[derive(Debug)]
+struct Profile {
+    account: lichess::UserId,
+    url: Url,
 }
 
 #[derive(Debug, Deserialize)]
@@ -145,7 +152,9 @@ impl<A: Accounts> Pages<A> {
             .now()
             .into_iter()
             .map(|open| Row {
-                account: linked.remove(&open.league).map(|linked| linked.account),
+                profile: linked
+                    .remove(&open.league)
+                    .map(|linked| self.profile(linked.account)),
                 league: open.league,
                 name: open.name,
             })
@@ -156,10 +165,17 @@ impl<A: Accounts> Pages<A> {
                 .map(|(league, LeagueAccount { name, account })| Row {
                     league,
                     name,
-                    account: Some(account),
+                    profile: Some(self.profile(account)),
                 }),
         );
         Ok(html::accounts(&owner, token, &rows, &accounts).into_response())
+    }
+
+    fn profile(&self, account: lichess::UserId) -> Profile {
+        Profile {
+            url: self.lichess.profile(&account),
+            account,
+        }
     }
 
     fn open_league(&self, league: &League) -> Option<NamedLeague> {

@@ -74,6 +74,7 @@ struct Site {
     pool: PgPool,
     lichess: MockServer,
     lifetime: Duration,
+    open_leagues: Vec<NamedLeague>,
 }
 
 impl Site {
@@ -82,6 +83,7 @@ impl Site {
             pool: pool.clone(),
             lichess: lichess_signing_in("alice").await,
             lifetime: LIFETIME,
+            open_leagues: vec![team4545()],
         }
     }
 
@@ -96,7 +98,10 @@ impl Site {
             PostgresAccounts::new(self.pool.clone()),
             lichess,
             &accounts_config(self.lifetime),
-            OpenLeagues::new(|| vec![team4545()]),
+            OpenLeagues::new({
+                let open_leagues = self.open_leagues.clone();
+                move || open_leagues.clone()
+            }),
         )
         .router()
     }
@@ -241,14 +246,11 @@ async fn a_page_shows_every_open_league_and_every_linked_one_by_the_name_it_was_
     assert_eq!(page.status, StatusCode::OK);
     let body = page.body;
     assert!(
-        body.contains("<h2>Lichess accounts of Alice</h2>"),
+        body.contains("<h1>Lichess accounts of Alice</h1>"),
         "{body}"
     );
     assert!(body.contains("<td>Team 4545</td>"), "{body}");
-    assert!(
-        body.contains("<td>Summer Swiss</td><td>alice</td>"),
-        "{body}"
-    );
+    assert!(body.contains("<td>Summer Swiss</td><td><a href="), "{body}");
 }
 
 #[sqlx::test]
@@ -513,7 +515,7 @@ async fn neither_an_expired_page_nor_another_users_page_unlinks_an_account(pool:
 
 fn use_form(token: &PageToken, key: &str, account: &str) -> String {
     format!(
-        r#"<form method="post" action="{token}/use"><input type="hidden" name="source" value="heltour"><input type="hidden" name="key" value="{key}"><input type="hidden" name="account" value="{account}"><button class="btn" data-variant="outline" type="submit">Use {account}</button></form>"#
+        r#"<form method="post" action="{token}/use"><input type="hidden" name="source" value="heltour"><input type="hidden" name="key" value="{key}"><input type="hidden" name="account" value="{account}"><button class="btn" data-variant="primary" type="submit">Use {account}</button></form>"#
     )
 }
 
@@ -548,7 +550,7 @@ async fn an_empty_open_league_offers_each_account_its_user_has_linked_once(pool:
     assert_eq!(body.matches("/use\"").count(), 2, "{body}");
     assert!(
         body.contains(
-            r#"<button class="btn" type="submit">Sign in with another Lichess account</button>"#
+            r#"<button class="btn" data-variant="outline" type="submit">Sign in with another Lichess account</button>"#
         ),
         "{body}"
     );
@@ -578,7 +580,7 @@ async fn a_user_with_no_linked_account_is_offered_none_to_use(pool: PgPool) {
 
     assert!(!body.contains("/use\""), "{body}");
     assert!(
-        body.contains(r#"<button class="btn" type="submit">Sign in with Lichess</button>"#),
+        body.contains(r#"<button class="btn" data-variant="primary" type="submit">Sign in with Lichess</button>"#),
         "{body}"
     );
 }
@@ -681,4 +683,35 @@ async fn a_filled_league_keeps_its_account_when_another_is_used(pool: PgPool) {
             (league("spreadsheet", "summer"), user_id("alice")),
         ])
     );
+}
+
+#[sqlx::test]
+async fn a_linked_account_links_to_its_profile_on_the_configured_lichess_site(pool: PgPool) {
+    let site = Site::new(&pool).await;
+    link(&pool, ALICE, team4545(), "alice").await;
+    let token = site.open_page().await;
+
+    let body = site.get(&format!("/accounts/{token}")).await.body;
+
+    let profile = format!(r#"<a href="{}/@/alice">alice</a>"#, site.lichess.uri());
+    assert!(body.contains(&profile), "{body}");
+}
+
+#[sqlx::test]
+async fn a_user_with_no_open_league_and_nothing_linked_is_told_so_instead_of_shown_a_table(
+    pool: PgPool,
+) {
+    let site = Site {
+        open_leagues: Vec::new(),
+        ..Site::new(&pool).await
+    };
+    let token = site.open_page().await;
+
+    let body = site.get(&format!("/accounts/{token}")).await.body;
+
+    assert!(
+        body.contains("No league is open for linking right now"),
+        "{body}"
+    );
+    assert!(!body.contains("<table"), "{body}");
 }

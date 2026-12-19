@@ -1,6 +1,7 @@
 mod account;
 mod games;
 mod oauth;
+mod profile;
 mod stream;
 mod token;
 
