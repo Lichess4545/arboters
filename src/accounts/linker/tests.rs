@@ -10,14 +10,21 @@ use wiremock::matchers::{method, path};
 use wiremock::{Mock, MockServer, ResponseTemplate};
 
 use super::*;
-use crate::accounts::PostgresAccounts;
+use crate::accounts::{NamedLeague, PostgresAccounts};
 use crate::chat::Email;
 use crate::game_monitor::http_client;
-use crate::heltour;
-use crate::testing::{Collector, linked_account};
+use crate::heltour::{self, Heltour};
+use crate::testing::{Collector, league, linked_accounts, named_league, user_id};
 use crate::zulip::{self, BotEmail, InboxConfig, ZulipMessenger};
 
 const NEWCOMER: ChatUserId = ChatUserId(23);
+
+fn open_leagues() -> Vec<NamedLeague> {
+    vec![
+        named_league("heltour", "team4545", "Team 4545"),
+        named_league("heltour", "lonewolf", "Lone Wolf"),
+    ]
+}
 
 type Form = BTreeMap<String, String>;
 
@@ -63,10 +70,20 @@ fn heltour_at(server: &MockServer) -> Heltour {
 }
 
 async fn join(pool: &PgPool, heltour: &MockServer, email: Option<&str>) -> Vec<Form> {
+    join_while_open(pool, heltour, email, open_leagues).await
+}
+
+async fn join_while_open(
+    pool: &PgPool,
+    heltour: &MockServer,
+    email: Option<&str>,
+    open: fn() -> Vec<NamedLeague>,
+) -> Vec<Form> {
     let zulip = zulip_accepting_messages().await;
     let linker = Linker::new(
         PostgresAccounts::new(pool.clone()),
         heltour_at(heltour),
+        OpenLeagues::new(open),
         messenger_for(&zulip),
     );
     let (watches, mut watching) = mpsc::unbounded_channel();
@@ -114,15 +131,60 @@ async fn heltour_refusing(status: u16) -> MockServer {
 }
 
 #[sqlx::test]
-async fn a_user_who_joins_with_a_players_email_is_linked_to_their_lichess_account(pool: PgPool) {
+async fn a_user_who_joins_with_a_players_email_is_linked_in_each_open_league_not_yet_linked(
+    pool: PgPool,
+) {
+    let heltour = heltour_answering(
+        ResponseTemplate::new(200).set_body_json(json!({ "name": "Alice", "id": "alice" })),
+    )
+    .await;
+    let lonewolf = named_league("heltour", "lonewolf", "Lone Wolf");
+    PostgresAccounts::new(pool.clone())
+        .fill(NEWCOMER, &[lonewolf], &user_id("alice_alt"))
+        .await
+        .unwrap();
+
+    join(&pool, &heltour, Some("alice@example.com")).await;
+
+    assert_eq!(
+        linked_accounts(&pool, NEWCOMER).await,
+        BTreeMap::from([
+            (league("heltour", "team4545"), user_id("alice")),
+            (league("heltour", "lonewolf"), user_id("alice_alt")),
+        ])
+    );
+}
+
+#[sqlx::test]
+async fn a_player_who_joins_while_no_league_is_open_is_asked_to_reach_the_moderators(pool: PgPool) {
     let heltour = heltour_answering(
         ResponseTemplate::new(200).set_body_json(json!({ "name": "Alice", "id": "alice" })),
     )
     .await;
 
-    join(&pool, &heltour, Some("alice@example.com")).await;
+    let sent = join_while_open(&pool, &heltour, Some("alice@example.com"), Vec::new).await;
 
-    assert_eq!(linked_account(&pool, NEWCOMER).await, ["alice"]);
+    assert_eq!(sent, [unidentified_welcome()]);
+}
+
+#[sqlx::test]
+async fn a_player_who_joins_already_linked_while_no_league_is_open_is_sent_nothing(pool: PgPool) {
+    let heltour = heltour_answering(
+        ResponseTemplate::new(200).set_body_json(json!({ "name": "Alice", "id": "alice" })),
+    )
+    .await;
+    PostgresAccounts::new(pool.clone())
+        .fill(
+            NEWCOMER,
+            &[named_league("heltour", "lonewolf", "Lone Wolf")],
+            &user_id("alice"),
+        )
+        .await
+        .unwrap();
+
+    let sent = join_while_open(&pool, &heltour, Some("alice@example.com"), Vec::new).await;
+
+    assert_eq!(sent, Vec::<Form>::new());
 }
 
 #[sqlx::test]

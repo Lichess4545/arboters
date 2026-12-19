@@ -1,6 +1,4 @@
-mod league_lookup;
 mod parsing;
-mod spelling;
 
 use std::collections::HashMap;
 use std::convert::Infallible;
@@ -11,6 +9,7 @@ use kameo::message::{Context, Message};
 use tokio::sync::watch;
 use url::Url;
 
+use crate::chat::spelling::Found;
 use crate::chat::{
     ChannelName, ChatUserId, Conversation, IncomingMessage, MessageId, OutgoingMessage, Revision,
     Role, TopicName,
@@ -22,7 +21,6 @@ use crate::heltour::{ActiveLeagues, League, league};
 use super::model::{NewSubscription, Remover, SubscriptionId, SubscriptionSource};
 use super::{Subscriptions, SubscriptionsError};
 use parsing::{Audience, Draft, IS_OVER, Mistake, Problem, STARTS, Tell, parse};
-use spelling::Found;
 
 #[derive(Debug)]
 pub struct SubscriptionCommands<R> {
@@ -133,7 +131,7 @@ impl<R: Subscriptions> SubscriptionCommands<R> {
     }
 
     fn request(&self, asker: &Asker, tell: Tell) -> Result<NewSubscription, String> {
-        let league = match league_lookup::find(&self.active, &tell.league) {
+        let league = match self.active.find(&tell.league) {
             Found::One(league) => league.tag.clone(),
             found => return Err(self.unknown_league(asker, &Draft::from(tell), &found)),
         };
@@ -355,7 +353,7 @@ impl<R: Subscriptions> SubscriptionCommands<R> {
         let league = match draft
             .league
             .as_ref()
-            .map(|written| league_lookup::find(&self.active, written))
+            .map(|written| self.active.find(written))
         {
             Some(Found::One(league)) => Some(league),
             Some(Found::Several(_) | Found::Nothing) | None => None,
