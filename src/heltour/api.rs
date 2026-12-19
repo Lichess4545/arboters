@@ -5,6 +5,7 @@ use reqwest::{Method, RequestBuilder, Response, StatusCode};
 use secrecy::{ExposeSecret, SecretString};
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
+use time::{OffsetDateTime, UtcOffset};
 use url::Url;
 
 use crate::chat::Email;
@@ -13,7 +14,7 @@ use crate::lichess;
 use super::Config;
 use super::active_leagues::ActiveLeagues;
 use super::league::{self, League};
-use super::pairing::{Pairing, Round, RoundId};
+use super::pairing::{CurrentRound, Pairing, Round, RoundId};
 
 const LEAGUES_PATH: &str = "v2/leagues/";
 const ONLY_ACTIVE: [(&str, &str); 1] = [("active", "true")];
@@ -44,6 +45,14 @@ pub struct PairingUpdate {
     pub black: lichess::UserId,
     pub game_link: Url,
     pub result: Option<PairingResult>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct PairingSchedule {
+    pub league: league::Tag,
+    pub white: lichess::UserId,
+    pub black: lichess::UserId,
+    pub at: OffsetDateTime,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize)]
@@ -93,6 +102,21 @@ struct UpdatePairingForm<'a> {
     #[serde(skip_serializing_if = "Option::is_none")]
     result: Option<PairingResult>,
     strict: bool,
+}
+
+#[derive(Serialize)]
+struct SchedulePairingForm<'a> {
+    league: &'a str,
+    white: &'a str,
+    black: &'a str,
+    datetime: String,
+}
+
+#[derive(Deserialize)]
+#[serde(untagged)]
+enum SchedulePairingAnswer {
+    Refused { error: Refusal },
+    Scheduled { reversed: bool },
 }
 
 #[derive(Deserialize)]
@@ -193,7 +217,26 @@ impl Heltour {
         })
     }
 
-    pub(super) async fn active_rounds(
+    pub async fn current_rounds(
+        &self,
+        league: &league::Tag,
+        now: OffsetDateTime,
+        timeout: Duration,
+    ) -> Result<Vec<CurrentRound>, ReadError> {
+        let mut current = Vec::new();
+        for round in self.active_rounds(league, timeout).await? {
+            if round.has_ended_by(now) {
+                continue;
+            }
+            current.push(CurrentRound {
+                round,
+                pairings: self.pairings(league, round.id, timeout).await?,
+            });
+        }
+        Ok(current)
+    }
+
+    async fn active_rounds(
         &self,
         league: &league::Tag,
         timeout: Duration,
@@ -204,7 +247,7 @@ impl Heltour {
         Ok(answer.rounds)
     }
 
-    pub(super) async fn pairings(
+    async fn pairings(
         &self,
         league: &league::Tag,
         round: RoundId,
@@ -257,6 +300,51 @@ impl Heltour {
             .error
             .map_or(Ok(()), |refusal| Err(UpdatePairingError::Refused(refusal)))
     }
+
+    pub async fn schedule_pairing(
+        &self,
+        schedule: &PairingSchedule,
+    ) -> Result<Pairing, UpdatePairingError> {
+        let form = SchedulePairingForm {
+            league: schedule.league.as_str(),
+            white: schedule.white.as_str(),
+            black: schedule.black.as_str(),
+            datetime: iso_8601(schedule.at),
+        };
+        let request = self
+            .request(Method::POST, UPDATE_PAIRING_PATH)
+            .form(&form)
+            .timeout(UPDATE_PAIRING_TIMEOUT);
+        match answer(request).await? {
+            SchedulePairingAnswer::Refused { error } => Err(UpdatePairingError::Refused(error)),
+            SchedulePairingAnswer::Scheduled { reversed } => Ok(oriented(schedule, reversed)),
+        }
+    }
+}
+
+fn oriented(schedule: &PairingSchedule, reversed: bool) -> Pairing {
+    let (white, black) = if reversed {
+        (&schedule.black, &schedule.white)
+    } else {
+        (&schedule.white, &schedule.black)
+    };
+    Pairing {
+        white: white.clone(),
+        black: black.clone(),
+    }
+}
+
+fn iso_8601(at: OffsetDateTime) -> String {
+    let at = at.to_offset(UtcOffset::UTC);
+    format!(
+        "{:04}-{:02}-{:02}T{:02}:{:02}:{:02}+00:00",
+        at.year(),
+        u8::from(at.month()),
+        at.day(),
+        at.hour(),
+        at.minute(),
+        at.second()
+    )
 }
 
 async fn send(request: RequestBuilder) -> reqwest::Result<Response> {

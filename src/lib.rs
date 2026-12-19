@@ -5,9 +5,11 @@ pub mod commands;
 pub mod game_monitor;
 pub mod health;
 pub mod heltour;
+pub mod league_channels;
 pub mod league_games;
 pub mod lichess;
 pub mod responses;
+pub mod scheduling;
 pub mod status;
 pub mod subscriptions;
 #[cfg(test)]

@@ -1,0 +1,43 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "\n            INSERT INTO league_channels\n                (league_source, league_key, intent, channel, topic, registered_by_user_id)\n            VALUES ($1, $2, $3, $4, $5, $6)\n            ON CONFLICT (league_source, league_key, intent, lower(channel), lower(topic))\n            DO UPDATE SET\n                channel = EXCLUDED.channel,\n                topic = EXCLUDED.topic,\n                registered_by_user_id = EXCLUDED.registered_by_user_id\n            RETURNING id\n            ",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "id",
+        "type_info": "Int8",
+        "origin": {
+          "Table": {
+            "table": "league_channels",
+            "name": "id"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Text",
+        "Text",
+        {
+          "Custom": {
+            "name": "league_channel_intent",
+            "kind": {
+              "Enum": [
+                "games",
+                "scheduling"
+              ]
+            }
+          }
+        },
+        "Text",
+        "Text",
+        "Int8"
+      ]
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "5eb1b35f897c58cd93c40ae03dc270b185ef42d7a99518fa38254988135bc8dd"
+}

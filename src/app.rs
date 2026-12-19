@@ -4,10 +4,11 @@ mod http;
 pub mod telemetry;
 
 use axum::Router;
-use kameo::actor::{ActorRef, Spawn};
+use kameo::actor::{ActorRef, PreparedActor, Spawn};
 use rand::SeedableRng;
 use rand::rngs::StdRng;
 use sqlx::PgPool;
+use tokio::net::TcpListener;
 use tokio::signal::unix::{SignalKind, signal};
 use tokio::sync::{broadcast, watch};
 use tokio::task::JoinHandle;
@@ -23,9 +24,11 @@ use crate::game_monitor::{
 };
 use crate::health::{Health, HealthCheck};
 use crate::heltour::{self, ActiveLeagues, Heltour};
+use crate::league_channels::{LeagueChannelCommands, PostgresLeagueChannels};
 use crate::league_games::Reporter;
 use crate::lichess;
 use crate::responses::{PostgresResponses, Responder, ResponseCommands};
+use crate::scheduling::Scheduler;
 use crate::status::{Shutdown, Signal, Status};
 use crate::subscriptions::{Notifier, PostgresSubscriptions, SubscriptionCommands};
 use crate::zulip::{self, Inbox, ZulipMessageReader, ZulipMessenger};
@@ -45,6 +48,8 @@ pub async fn run(config: Config) -> anyhow::Result<()> {
     let active_leagues = watch::Sender::new(ActiveLeagues::default());
     let (subscription_commands, subscriptions_listener) =
         start_subscription_commands(&config, &subscriptions, &active_leagues);
+    let (scheduler, scheduling_listener) = Scheduling::prepare();
+    let (registering, registrations_listener) = Registering::start(&pool, &active_leagues);
     let (response_commands, responses_listener) = start_response_commands(&config, &http, &pool);
     let (link_commands, link_listener) = start_link_commands(&config, &pool);
     let (health_check, health) = start_health(&config, &http, &pool, heltour.clone(), &lichess_api);
@@ -53,7 +58,13 @@ pub async fn run(config: Config) -> anyhow::Result<()> {
         &http,
         &config.zulip,
         &messenger,
-        vec![subscriptions_listener, responses_listener, link_listener],
+        vec![
+            subscriptions_listener,
+            scheduling_listener,
+            registrations_listener,
+            responses_listener,
+            link_listener,
+        ],
     );
     let responding = Responding::start(
         response_commands,
@@ -64,6 +75,15 @@ pub async fn run(config: Config) -> anyhow::Result<()> {
     );
     let joins = (&heltour, open_for_linking(active_leagues.subscribe()));
     let linking = Linking::start(link_commands, &pool, joins, &messenger, &conversations);
+    let scheduling = Scheduling::start(
+        scheduler,
+        &conversations,
+        &pool,
+        &heltour,
+        &messenger,
+        &active_leagues,
+    )
+    .await;
     let monitor = GameMonitor::new(
         lichess_api.clone(),
         config.lichess.clone(),
@@ -83,23 +103,12 @@ pub async fn run(config: Config) -> anyhow::Result<()> {
     )
     .await;
 
-    let http_stopped = CancellationToken::new();
-    let mut http_server = tokio::spawn(http::serve(
-        [(probes, http::router(health)), (pages, account_pages)],
-        http_stopped.clone(),
-    ));
-    let mut http_server_running = true;
+    let mut http_server =
+        HttpServer::start([(probes, http::router(health)), (pages, account_pages)]);
 
     let down: anyhow::Result<Signal> = tokio::select! {
         signal = shutdown_requested() => Ok(signal),
-        exit = &mut http_server => {
-            http_server_running = false;
-            match exit {
-                Ok(Ok(())) => Err(anyhow::anyhow!("http server stopped unexpectedly")),
-                Ok(Err(error)) => Err(error.into()),
-                Err(error) => Err(error.into()),
-            }
-        }
+        error = http_server.stopped() => Err(error),
         () = status.wait_for_shutdown() => Err(anyhow::anyhow!("status stopped unexpectedly")),
         error = HealthCheck::stopped(&health_check) => Err(error),
         error = games.stopped() => Err(error),
@@ -107,6 +116,8 @@ pub async fn run(config: Config) -> anyhow::Result<()> {
         error = responding.stopped() => Err(error),
         error = subscribing.stopped() => Err(error),
         error = linking.stopped() => Err(error),
+        error = registering.stopped() => Err(error),
+        error = scheduling.stopped() => Err(error),
     };
 
     games.stop().await;
@@ -114,14 +125,11 @@ pub async fn run(config: Config) -> anyhow::Result<()> {
     conversations.stop().await;
     responding.stop().await;
     subscribing.stop().await;
+    registering.stop().await;
+    scheduling.stop().await;
     stop(&health_check).await;
     post_shutdown(&status, &down).await;
-    http_stopped.cancel();
-    let http_exit = if http_server_running {
-        http_stopped_with(http_server).await
-    } else {
-        Ok(())
-    };
+    let http_exit = http_server.stop().await;
 
     exit_with(down, http_exit)
 }
@@ -133,10 +141,6 @@ fn lichess_api(config: &lichess::Config, http: &reqwest::Client) -> reqwest::Res
         &config.base_url,
         config.token.clone(),
     ))
-}
-
-async fn http_stopped_with(server: JoinHandle<std::io::Result<()>>) -> anyhow::Result<()> {
-    Ok(server.await??)
 }
 
 fn start_subscription_commands(
@@ -384,6 +388,113 @@ impl Conversations {
     async fn stop(&self) {
         stop(&self.inbox).await;
         stop(&self.commands).await;
+    }
+}
+
+struct HttpServer {
+    stopped: CancellationToken,
+    serving: Option<JoinHandle<std::io::Result<()>>>,
+}
+
+impl HttpServer {
+    fn start(servers: [(TcpListener, Router); 2]) -> Self {
+        let stopped = CancellationToken::new();
+        let serving = tokio::spawn(http::serve(servers, stopped.clone()));
+        Self {
+            stopped,
+            serving: Some(serving),
+        }
+    }
+
+    async fn stopped(&mut self) -> anyhow::Error {
+        let Some(serving) = &mut self.serving else {
+            return std::future::pending().await;
+        };
+        let exit = serving.await;
+        self.serving = None;
+        match exit {
+            Ok(Ok(())) => anyhow::anyhow!("http server stopped unexpectedly"),
+            Ok(Err(error)) => error.into(),
+            Err(error) => error.into(),
+        }
+    }
+
+    async fn stop(self) -> anyhow::Result<()> {
+        self.stopped.cancel();
+        let Some(serving) = self.serving else {
+            return Ok(());
+        };
+        Ok(serving.await??)
+    }
+}
+
+struct Registering {
+    commands: ActorRef<LeagueChannelCommands<PostgresLeagueChannels>>,
+}
+
+impl Registering {
+    fn start(pool: &PgPool, active_leagues: &watch::Sender<ActiveLeagues>) -> (Self, Listener) {
+        let (commands, listener) = LeagueChannelCommands::new(
+            PostgresLeagueChannels::new(pool.clone()),
+            active_leagues.subscribe(),
+        )
+        .listen();
+        (Self { commands }, listener)
+    }
+
+    async fn stopped(&self) -> anyhow::Error {
+        self.commands.wait_for_shutdown().await;
+        anyhow::anyhow!("league channel commands stopped unexpectedly")
+    }
+
+    async fn stop(&self) {
+        stop(&self.commands).await;
+    }
+}
+
+struct Scheduling {
+    scheduler: ActorRef<Scheduler<PostgresLeagueChannels, Heltour, ZulipMessenger>>,
+}
+
+impl Scheduling {
+    fn prepare() -> (
+        PreparedActor<Scheduler<PostgresLeagueChannels, Heltour, ZulipMessenger>>,
+        Listener,
+    ) {
+        let scheduler = Scheduler::prepare();
+        let listener = Scheduler::listener(scheduler.actor_ref().clone());
+        (scheduler, listener)
+    }
+
+    async fn start(
+        prepared: PreparedActor<Scheduler<PostgresLeagueChannels, Heltour, ZulipMessenger>>,
+        conversations: &Conversations,
+        pool: &PgPool,
+        heltour: &Heltour,
+        messenger: &ZulipMessenger,
+        active_leagues: &watch::Sender<ActiveLeagues>,
+    ) -> Self {
+        let scheduler = prepared.actor_ref().clone();
+        prepared.spawn((
+            Scheduler::new(
+                PostgresLeagueChannels::new(pool.clone()),
+                heltour.clone(),
+                messenger.clone(),
+                active_leagues.subscribe(),
+            ),
+            conversations.inbox.clone().recipient(),
+        ));
+        scheduler.wait_for_startup().await;
+        Self { scheduler }
+    }
+
+    async fn stopped(&self) -> anyhow::Error {
+        self.scheduler.wait_for_shutdown().await;
+        anyhow::anyhow!("scheduler stopped unexpectedly")
+    }
+
+    async fn stop(&self) {
+        stop(&self.scheduler).await;
     }
 }
 

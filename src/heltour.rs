@@ -6,6 +6,7 @@ mod config;
 pub mod league;
 mod pairing;
 mod players;
+mod rounds;
 pub mod sync;
 pub mod team;
 
@@ -15,3 +16,4 @@ pub use api::{
 };
 pub use config::Config;
 pub use league::League;
+pub use rounds::RoundsError;
