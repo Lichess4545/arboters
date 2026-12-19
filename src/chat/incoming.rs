@@ -2,6 +2,7 @@ use nutype::nutype;
 
 use super::conversation::{ChatUserId, Conversation};
 use super::message::MessageId;
+use super::user::FullName;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Role {
@@ -47,6 +48,7 @@ pub struct IncomingMessage {
     pub id: MessageId,
     pub revision: Revision,
     pub sender: ChatUserId,
+    pub sender_name: FullName,
     pub role: Role,
     pub reply_to: Conversation,
     pub text: CommandText,

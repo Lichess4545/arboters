@@ -1,3 +1,4 @@
+use std::collections::BTreeMap;
 use std::time::Duration;
 
 use reqwest::header::{ACCEPT, AUTHORIZATION, CONTENT_TYPE, USER_AGENT};
@@ -6,8 +7,10 @@ use wiremock::matchers::{body_string, header, method, path, query_param};
 use wiremock::{Mock, MockBuilder, MockServer, ResponseTemplate};
 
 use super::*;
-use crate::game_monitor::http_client;
-use crate::lichess::GameState;
+use crate::game_monitor::{http_client, http_client_without_redirects};
+use crate::lichess::{
+    AccessToken, Account, AuthorizationCode, ClientId, CodeVerifier, GameState, OAuthClient,
+};
 use crate::testing::{alice_beat_bob, user_id, user_ids};
 
 const GAME_LINE: &str = r#"{"id":"g1","rated":true,"variant":"standard","speed":"classical","status":20,"statusName":"started","players":{"white":{"userId":"alice"},"black":{"userId":"bob"}}}"#;
@@ -21,7 +24,15 @@ async fn lichess_answering(request: Mock, token: Option<&str>) -> (MockServer, A
     request.mount(&server).await;
     let site = Url::parse(&server.uri()).unwrap();
     let token = token.map(SecretString::from);
-    (server, Api::new(http_client().unwrap(), &site, token))
+    (
+        server,
+        Api::new(
+            http_client().unwrap(),
+            http_client_without_redirects().unwrap(),
+            &site,
+            token,
+        ),
+    )
 }
 
 fn our_user_agent() -> String {
@@ -239,4 +250,162 @@ async fn without_a_token_nothing_is_tested() {
     let (_server, lichess) = lichess_answering(request, None).await;
 
     assert_eq!(lichess.token_test().await.unwrap(), []);
+}
+
+fn oauth_client() -> OAuthClient {
+    OAuthClient {
+        id: ClientId::try_new("arboters.example.com").unwrap(),
+        redirect_uri: Url::parse("https://arboters.example.com/lichess/signed-in").unwrap(),
+    }
+}
+
+fn form(body: &[u8]) -> BTreeMap<String, String> {
+    url::form_urlencoded::parse(body).into_owned().collect()
+}
+
+fn pairs(entries: &[(&str, &str)]) -> BTreeMap<String, String> {
+    entries
+        .iter()
+        .map(|(name, value)| ((*name).to_owned(), (*value).to_owned()))
+        .collect()
+}
+
+#[test]
+fn signing_in_sends_the_user_to_lichess_as_the_client_with_a_challenge_and_the_state() {
+    let lichess = Api::new(
+        http_client().unwrap(),
+        http_client_without_redirects().unwrap(),
+        &Url::parse("https://lichess.example.com").unwrap(),
+        None,
+    );
+
+    let authorization = lichess.oauth(&oauth_client());
+
+    let mut sent = form(authorization.url.query().unwrap().as_bytes());
+    let challenge = sent.remove("code_challenge");
+    assert_eq!(
+        authorization.url.origin().ascii_serialization() + authorization.url.path(),
+        "https://lichess.example.com/oauth"
+    );
+    assert!(challenge.is_some_and(|challenge| !challenge.is_empty()));
+    assert_eq!(
+        sent,
+        pairs(&[
+            ("response_type", "code"),
+            ("client_id", "arboters.example.com"),
+            (
+                "redirect_uri",
+                "https://arboters.example.com/lichess/signed-in"
+            ),
+            ("code_challenge_method", "S256"),
+            ("state", authorization.state.as_ref()),
+        ])
+    );
+}
+
+#[tokio::test]
+async fn a_code_exchange_does_not_follow_a_redirect() {
+    let server = MockServer::start().await;
+    Mock::given(method("POST"))
+        .and(path("/api/token"))
+        .respond_with(ResponseTemplate::new(307).insert_header("Location", "/elsewhere"))
+        .mount(&server)
+        .await;
+    Mock::given(method("POST"))
+        .and(path("/elsewhere"))
+        .respond_with(ResponseTemplate::new(200).set_body_raw(
+            r#"{"token_type": "Bearer", "access_token": "lio_user", "expires_in": 31536000}"#,
+            "application/json",
+        ))
+        .expect(0)
+        .mount(&server)
+        .await;
+    let site = Url::parse(&server.uri()).unwrap();
+    let lichess = Api::new(
+        http_client().unwrap(),
+        http_client_without_redirects().unwrap(),
+        &site,
+        None,
+    );
+
+    let token = lichess
+        .token(
+            &oauth_client(),
+            &AuthorizationCode::new("liu_code"),
+            &CodeVerifier::new("v1"),
+        )
+        .await;
+
+    assert!(token.is_err());
+}
+
+#[tokio::test]
+async fn a_code_is_exchanged_with_its_verifier_for_the_token_that_reads_the_account() {
+    let server = MockServer::start().await;
+    let expected = pairs(&[
+        ("grant_type", "authorization_code"),
+        ("code", "liu_code"),
+        ("code_verifier", "v1"),
+        (
+            "redirect_uri",
+            "https://arboters.example.com/lichess/signed-in",
+        ),
+        ("client_id", "arboters.example.com"),
+    ]);
+    Mock::given(method("POST"))
+        .and(path("/api/token"))
+        .and(header(USER_AGENT, our_user_agent()))
+        .and(move |request: &wiremock::Request| form(&request.body) == expected)
+        .respond_with(ResponseTemplate::new(200).set_body_raw(
+            r#"{"token_type": "Bearer", "access_token": "lio_user", "expires_in": 31536000}"#,
+            "application/json",
+        ))
+        .mount(&server)
+        .await;
+    Mock::given(method("GET"))
+        .and(path("/api/account"))
+        .and(header(AUTHORIZATION, "Bearer lio_user"))
+        .respond_with(
+            ResponseTemplate::new(200).set_body_string(r#"{"id": "alice", "username": "Alice"}"#),
+        )
+        .mount(&server)
+        .await;
+    let site = Url::parse(&server.uri()).unwrap();
+    let lichess = Api::new(
+        http_client().unwrap(),
+        http_client_without_redirects().unwrap(),
+        &site,
+        Some("lip_bot".into()),
+    );
+
+    let token = lichess
+        .token(
+            &oauth_client(),
+            &AuthorizationCode::new("liu_code"),
+            &CodeVerifier::new("v1"),
+        )
+        .await
+        .unwrap();
+
+    assert_eq!(
+        lichess.account(&token).await.unwrap(),
+        Account {
+            id: user_id("alice")
+        }
+    );
+}
+
+#[tokio::test]
+async fn a_token_is_revoked_by_deleting_it_with_itself() {
+    let request = Mock::given(method("DELETE"))
+        .and(path("/api/token"))
+        .and(header(AUTHORIZATION, "Bearer lio_user"))
+        .respond_with(ResponseTemplate::new(204))
+        .expect(1);
+    let (_server, lichess) = lichess_answering(request, Some("lip_bot")).await;
+    let token = AccessToken {
+        secret: SecretString::from("lio_user"),
+    };
+
+    lichess.delete_token(&token).await.unwrap();
 }

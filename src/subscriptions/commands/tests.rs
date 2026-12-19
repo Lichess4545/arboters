@@ -2,7 +2,7 @@ use kameo::actor::Spawn;
 use sqlx::PgPool;
 
 use super::*;
-use crate::chat::{ChannelName, CommandText, TopicName};
+use crate::chat::{ChannelName, CommandText, FullName, TopicName};
 use crate::commands::{Commands, UNRECOGNIZED};
 use crate::heltour::league;
 use crate::lichess::{self, Clock, Variant};
@@ -57,6 +57,7 @@ fn message(sender: ChatUserId, reply_to: Conversation, text: &str) -> IncomingMe
         id: MessageId(1),
         revision: Revision::Original,
         sender,
+        sender_name: FullName::try_new(format!("User {}", sender.0)).unwrap(),
         role: if sender == MODERATOR {
             Role::Moderator
         } else {

@@ -3,6 +3,7 @@ mod database;
 mod http;
 pub mod telemetry;
 
+use axum::Router;
 use kameo::actor::{ActorRef, Spawn};
 use rand::SeedableRng;
 use rand::rngs::StdRng;
@@ -12,10 +13,13 @@ use tokio::sync::{broadcast, watch};
 use tokio::task::JoinHandle;
 use tokio_util::sync::CancellationToken;
 
-use crate::accounts::{LeagueName, Linker, NamedLeague, OpenLeagues, PostgresAccounts};
+use crate::accounts::{
+    LeagueName, LinkCommands, Linker, NamedLeague, OpenLeagues, PageLinks, Pages, PostgresAccounts,
+};
 use crate::commands::{Commands, Listener};
 use crate::game_monitor::{
     self, GameEvent, GameMonitor, PostgresFixturesStore, PostgresPublishedEventsStore, http_client,
+    http_client_without_redirects,
 };
 use crate::health::{Health, HealthCheck};
 use crate::heltour::{self, ActiveLeagues, Heltour};
@@ -31,13 +35,10 @@ pub async fn run(config: Config) -> anyhow::Result<()> {
     let pool = database::connect(&config.database).await?;
     let http = http_client()?;
     let messenger = ZulipMessenger::new(http.clone(), &config.zulip);
-    let listener = http::bind(&config.http).await?;
+    let probes = http::bind(config.http.address()).await?;
+    let pages = http::bind(config.accounts.address()).await?;
     let subscriptions = PostgresSubscriptions::new(pool.clone());
-    let lichess_api = lichess::Api::new(
-        http.clone(),
-        &config.lichess.base_url,
-        config.lichess.token.clone(),
-    );
+    let lichess_api = lichess_api(&config.lichess, &http)?;
     let heltour = Heltour::new(http.clone(), &config.heltour);
     let status = Status::new(messenger.clone(), config.status.clone())?;
     let lichess = &config.lichess.base_url;
@@ -45,14 +46,14 @@ pub async fn run(config: Config) -> anyhow::Result<()> {
     let (subscription_commands, subscriptions_listener) =
         start_subscription_commands(&config, &subscriptions, &active_leagues);
     let (response_commands, responses_listener) = start_response_commands(&config, &http, &pool);
-
+    let (link_commands, link_listener) = start_link_commands(&config, &pool);
     let (health_check, health) = start_health(&config, &http, &pool, heltour.clone(), &lichess_api);
     let status = Status::spawn((status, health.clone()));
     let conversations = Conversations::spawn(
         &http,
         &config.zulip,
         &messenger,
-        vec![subscriptions_listener, responses_listener],
+        vec![subscriptions_listener, responses_listener, link_listener],
     );
     let responding = Responding::start(
         response_commands,
@@ -61,8 +62,8 @@ pub async fn run(config: Config) -> anyhow::Result<()> {
         &pool,
         &messenger,
     );
-    let open_leagues = open_for_linking(active_leagues.subscribe());
-    let linker = start_linker(&pool, &heltour, &open_leagues, &messenger, &conversations);
+    let joins = (&heltour, open_for_linking(active_leagues.subscribe()));
+    let linking = Linking::start(link_commands, &pool, joins, &messenger, &conversations);
     let monitor = GameMonitor::new(
         lichess_api.clone(),
         config.lichess.clone(),
@@ -72,6 +73,7 @@ pub async fn run(config: Config) -> anyhow::Result<()> {
     );
     let notifier = Notifier::new(subscriptions.clone(), messenger, lichess.clone());
     let subscribing = Subscribing::start(subscription_commands, notifier, monitor.events()).await;
+    let account_pages = account_pages(&config, &pool, &lichess_api, &active_leagues);
     let mut games = Games::start(
         &config,
         heltour,
@@ -83,9 +85,8 @@ pub async fn run(config: Config) -> anyhow::Result<()> {
 
     let http_stopped = CancellationToken::new();
     let mut http_server = tokio::spawn(http::serve(
-        listener,
-        http::router(health),
-        http_stopped.clone().cancelled_owned(),
+        [(probes, http::router(health)), (pages, account_pages)],
+        http_stopped.clone(),
     ));
     let mut http_server_running = true;
 
@@ -105,11 +106,11 @@ pub async fn run(config: Config) -> anyhow::Result<()> {
         error = conversations.stopped() => Err(error),
         error = responding.stopped() => Err(error),
         error = subscribing.stopped() => Err(error),
-        () = linker.wait_for_shutdown() => Err(anyhow::anyhow!("linker stopped unexpectedly")),
+        error = linking.stopped() => Err(error),
     };
 
     games.stop().await;
-    stop(&linker).await;
+    linking.stop().await;
     conversations.stop().await;
     responding.stop().await;
     subscribing.stop().await;
@@ -117,15 +118,25 @@ pub async fn run(config: Config) -> anyhow::Result<()> {
     post_shutdown(&status, &down).await;
     http_stopped.cancel();
     let http_exit = if http_server_running {
-        http_server
-            .await
-            .map_err(anyhow::Error::from)
-            .and_then(|served| Ok(served?))
+        http_stopped_with(http_server).await
     } else {
         Ok(())
     };
 
     exit_with(down, http_exit)
+}
+
+fn lichess_api(config: &lichess::Config, http: &reqwest::Client) -> reqwest::Result<lichess::Api> {
+    Ok(lichess::Api::new(
+        http.clone(),
+        http_client_without_redirects()?,
+        &config.base_url,
+        config.token.clone(),
+    ))
+}
+
+async fn http_stopped_with(server: JoinHandle<std::io::Result<()>>) -> anyhow::Result<()> {
+    Ok(server.await??)
 }
 
 fn start_subscription_commands(
@@ -161,6 +172,25 @@ fn start_response_commands(
     .listen()
 }
 
+fn start_link_commands(
+    config: &Config,
+    pool: &PgPool,
+) -> (
+    (
+        ActorRef<LinkCommands<PostgresAccounts>>,
+        PageLinks<PostgresAccounts>,
+    ),
+    Listener,
+) {
+    let page_links = PageLinks::new(
+        PostgresAccounts::new(pool.clone()),
+        config.accounts.public_url.clone(),
+        config.accounts.link_lifetime,
+    );
+    let (link_commands, listener) = LinkCommands::new(page_links.clone()).listen();
+    ((link_commands, page_links), listener)
+}
+
 fn open_for_linking(active_leagues: watch::Receiver<ActiveLeagues>) -> OpenLeagues {
     OpenLeagues::new(move || {
         active_leagues
@@ -177,22 +207,19 @@ fn open_for_linking(active_leagues: watch::Receiver<ActiveLeagues>) -> OpenLeagu
     })
 }
 
-fn start_linker(
+fn account_pages(
+    config: &Config,
     pool: &PgPool,
-    heltour: &Heltour,
-    open_leagues: &OpenLeagues,
-    messenger: &ZulipMessenger,
-    conversations: &Conversations,
-) -> ActorRef<Linker<PostgresAccounts, Heltour, ZulipMessenger>> {
-    Linker::spawn((
-        Linker::new(
-            PostgresAccounts::new(pool.clone()),
-            heltour.clone(),
-            open_leagues.clone(),
-            messenger.clone(),
-        ),
-        conversations.inbox.clone().recipient(),
-    ))
+    lichess: &lichess::Api,
+    active_leagues: &watch::Sender<ActiveLeagues>,
+) -> Router {
+    Pages::new(
+        PostgresAccounts::new(pool.clone()),
+        lichess.clone(),
+        &config.accounts,
+        open_for_linking(active_leagues.subscribe()),
+    )
+    .router()
 }
 
 fn start_health(
@@ -397,6 +424,48 @@ impl Responding {
 
     async fn stop(&self) {
         stop(&self.responder).await;
+        stop(&self.commands).await;
+    }
+}
+
+struct Linking {
+    commands: ActorRef<LinkCommands<PostgresAccounts>>,
+    linker: ActorRef<Linker<PostgresAccounts, Heltour, ZulipMessenger>>,
+}
+
+impl Linking {
+    fn start(
+        (commands, links): (
+            ActorRef<LinkCommands<PostgresAccounts>>,
+            PageLinks<PostgresAccounts>,
+        ),
+        pool: &PgPool,
+        (heltour, open_leagues): (&Heltour, OpenLeagues),
+        messenger: &ZulipMessenger,
+        conversations: &Conversations,
+    ) -> Self {
+        let linker = Linker::spawn((
+            Linker::new(
+                PostgresAccounts::new(pool.clone()),
+                links,
+                heltour.clone(),
+                open_leagues,
+                messenger.clone(),
+            ),
+            conversations.inbox.clone().recipient(),
+        ));
+        Self { commands, linker }
+    }
+
+    async fn stopped(&self) -> anyhow::Error {
+        tokio::select! {
+            () = self.commands.wait_for_shutdown() => anyhow::anyhow!("link commands stopped unexpectedly"),
+            () = self.linker.wait_for_shutdown() => anyhow::anyhow!("linker stopped unexpectedly"),
+        }
+    }
+
+    async fn stop(&self) {
+        stop(&self.linker).await;
         stop(&self.commands).await;
     }
 }

@@ -9,7 +9,7 @@ use wiremock::matchers::{method, path, query_param};
 use wiremock::{Mock, MockBuilder, MockServer, Request, Respond, ResponseTemplate};
 
 use super::*;
-use crate::game_monitor::{FixturesId, Period, http_client};
+use crate::game_monitor::{FixturesId, Period, http_client, http_client_without_redirects};
 use crate::lichess::GameState;
 use crate::testing::{Collector, alice_beat_bob, fixture, league};
 
@@ -41,7 +41,12 @@ fn start_rechecking(
     let (_, active) = watch::channel(active);
     let (handed, games) = mpsc::unbounded_channel();
     tokio::spawn(keep_rechecking(
-        lichess::Api::new(http_client().unwrap(), &site, None),
+        lichess::Api::new(
+            http_client().unwrap(),
+            http_client_without_redirects().unwrap(),
+            &site,
+            None,
+        ),
         active,
         Collector::spawn(Collector(handed)).recipient(),
         recheck_config(),

@@ -3,7 +3,9 @@ use figment::providers::Env;
 use serde::Deserialize;
 
 use super::{database, http, telemetry};
-use crate::{game_monitor, health, heltour, league_games, lichess, responses, status, zulip};
+use crate::{
+    accounts, game_monitor, health, heltour, league_games, lichess, responses, status, zulip,
+};
 
 pub const ENV_PREFIX: &str = "ARBOTERS_";
 pub const ENV_NESTING_SEPARATOR: &str = "__";
@@ -22,6 +24,7 @@ pub struct Config {
     #[serde(default)]
     pub league_games: league_games::Config,
     pub zulip: zulip::Config,
+    pub accounts: accounts::Config,
     pub status: Option<status::Config>,
     #[serde(default)]
     pub responses: responses::Config,

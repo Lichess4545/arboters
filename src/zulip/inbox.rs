@@ -9,8 +9,8 @@ use kameo::message::{Context, Message};
 use tokio::task::JoinHandle;
 
 use crate::chat::{
-    ChatUserId, CommandText, Conversation, IncomingMessage, Joined, MessageId, MessageText,
-    OutgoingMessage, Overhear, OverheardMessage, Revision, Role, WatchJoins,
+    ChatUser, ChatUserId, CommandText, Conversation, FullName, IncomingMessage, Joined, MessageId,
+    MessageText, OutgoingMessage, Overhear, OverheardMessage, Revision, Role, WatchJoins,
 };
 
 use super::api::{Api, ApiError, Bot, Delivery, Edit, Event, Flag, Person, Place};
@@ -31,6 +31,7 @@ pub struct Inbox {
 
 #[derive(Debug)]
 struct Exchange {
+    sender: ChatUser,
     reply_to: Conversation,
     reply: Option<MessageId>,
 }
@@ -113,6 +114,10 @@ impl Inbox {
         self.exchanges.insert(
             message.id,
             Exchange {
+                sender: ChatUser {
+                    id: message.sender,
+                    name: message.sender_name,
+                },
                 reply_to: message.reply_to,
                 reply,
             },
@@ -201,13 +206,18 @@ impl Message<Received> for Inbox {
         let message = match received {
             Received::Sent(message) => message,
             Received::Edited(edited) => {
-                let Some(exchange) = self.exchanges.get(&edited.id) else {
+                let Some(exchange) = self
+                    .exchanges
+                    .get(&edited.id)
+                    .filter(|exchange| exchange.sender.id == edited.sender)
+                else {
                     return;
                 };
                 IncomingMessage {
                     id: edited.id,
                     revision: Revision::Edited,
                     sender: edited.sender,
+                    sender_name: exchange.sender.name.clone(),
                     role: edited.role,
                     reply_to: exchange.reply_to.clone(),
                     text: edited.text,
@@ -291,6 +301,7 @@ enum Addressed {
     Sent {
         id: MessageId,
         sender: ChatUserId,
+        sender_name: FullName,
         reply_to: Conversation,
         text: CommandText,
     },
@@ -319,12 +330,14 @@ impl Addressed {
             Self::Sent {
                 id,
                 sender,
+                sender_name,
                 reply_to,
                 text,
             } => Received::Sent(IncomingMessage {
                 id,
                 revision: Revision::Original,
                 sender,
+                sender_name,
                 role,
                 reply_to,
                 text,
@@ -357,7 +370,10 @@ async fn dispatch(
 
 async fn welcome(person: Person, arrived: &WeakRecipient<Arrived>) -> ControlFlow<()> {
     let joined = Joined {
-        user: person.user_id,
+        user: ChatUser {
+            id: person.user_id,
+            name: person.full_name,
+        },
         email: person.delivery_email,
     };
     pass_on(Arrived(joined), arrived).await
@@ -419,6 +435,7 @@ fn addressed(bot: &Bot, Delivery { message, flags }: Delivery) -> Option<Address
     let sent = |reply_to, text| Addressed::Sent {
         id: message.id,
         sender,
+        sender_name: message.sender_full_name.clone(),
         reply_to,
         text,
     };

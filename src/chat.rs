@@ -6,6 +6,7 @@ mod message;
 mod messenger;
 mod outgoing;
 pub(crate) mod spelling;
+mod user;
 
 pub use conversation::{ChannelName, ChatUserId, Conversation, TopicName, TopicNameError};
 pub use email::Email;
@@ -14,3 +15,4 @@ pub use joined::{Joined, WatchJoins};
 pub use message::{MessageId, MessageText, Overhear, OverheardMessage};
 pub use messenger::{DeliveryError, Messenger};
 pub use outgoing::OutgoingMessage;
+pub use user::{ChatUser, FullName};
