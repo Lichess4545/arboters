@@ -2,17 +2,16 @@ use url::Url;
 
 use crate::chat::spelling::{Found, closest, matches};
 use crate::chat::{ChannelName, ChatUserId, TopicName};
-use crate::game_monitor::GameEventKind;
 use crate::heltour::league::WrittenLeague;
 use crate::lichess;
-use crate::subscriptions::SubscriptionId;
+use crate::subscriptions::{Event, SubscriptionId};
 
 use super::Action;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Tell {
     pub audience: Audience,
-    pub event: GameEventKind,
+    pub event: Event,
     pub league: WrittenLeague,
     pub player: Option<lichess::UserId>,
 }
@@ -20,7 +19,7 @@ pub struct Tell {
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Draft {
     pub audience: Option<Audience>,
-    pub event: Option<GameEventKind>,
+    pub event: Option<Event>,
     pub league: Option<WrittenLeague>,
     pub player: Option<lichess::UserId>,
 }
@@ -67,24 +66,37 @@ pub enum Mistake {
 
 pub const STARTS: &str = "a-game-starts";
 pub const IS_OVER: &str = "a-game-is-over";
+pub const IS_SCHEDULED: &str = "a-game-is-scheduled";
 const TOPIC_LINK: &str = "#**";
 const MENTION: &str = "@**";
 const SILENT_MENTION: &str = "@_**";
 
 const ARTICLES: [&str; 2] = ["a", "the"];
-const EVENT_WORDS: [&str; 7] = ["game", "starts", "begins", "is", "over", "ends", "finishes"];
-const EVENTS: [(&[&str], GameEventKind); 11] = [
-    (&["game", "starts"], GameEventKind::GameStarted),
-    (&["starts"], GameEventKind::GameStarted),
-    (&["game", "begins"], GameEventKind::GameStarted),
-    (&["begins"], GameEventKind::GameStarted),
-    (&["game", "is", "over"], GameEventKind::GameFinished),
-    (&["is", "over"], GameEventKind::GameFinished),
-    (&["game", "over"], GameEventKind::GameFinished),
-    (&["game", "ends"], GameEventKind::GameFinished),
-    (&["ends"], GameEventKind::GameFinished),
-    (&["game", "finishes"], GameEventKind::GameFinished),
-    (&["finishes"], GameEventKind::GameFinished),
+const EVENT_WORDS: [&str; 8] = [
+    "game",
+    "starts",
+    "begins",
+    "is",
+    "over",
+    "ends",
+    "finishes",
+    "scheduled",
+];
+const EVENTS: [(&[&str], Event); 14] = [
+    (&["game", "starts"], Event::Started),
+    (&["starts"], Event::Started),
+    (&["game", "begins"], Event::Started),
+    (&["begins"], Event::Started),
+    (&["game", "is", "over"], Event::Finished),
+    (&["is", "over"], Event::Finished),
+    (&["game", "over"], Event::Finished),
+    (&["game", "ends"], Event::Finished),
+    (&["ends"], Event::Finished),
+    (&["game", "finishes"], Event::Finished),
+    (&["finishes"], Event::Finished),
+    (&["game", "is", "scheduled"], Event::Scheduled),
+    (&["is", "scheduled"], Event::Scheduled),
+    (&["game", "scheduled"], Event::Scheduled),
 ];
 
 #[derive(Clone, Copy)]
@@ -284,14 +296,14 @@ fn take_audience<'a>(
     }
 }
 
-fn take_event<'a>(words: &'a [&'a str]) -> Option<(GameEventKind, &'a [&'a str])> {
+fn take_event<'a>(words: &'a [&'a str]) -> Option<(Event, &'a [&'a str])> {
     (1..=words.len()).rev().find_map(|length| {
         let (phrase, rest) = words.split_at_checked(length)?;
         event(phrase).map(|event| (event, rest))
     })
 }
 
-fn event(phrase: &[&str]) -> Option<GameEventKind> {
+fn event(phrase: &[&str]) -> Option<Event> {
     let words: Vec<&str> = phrase
         .iter()
         .flat_map(|word| word.split('-'))

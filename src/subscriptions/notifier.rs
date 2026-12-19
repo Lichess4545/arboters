@@ -8,12 +8,14 @@ use kameo::message::{Context, Message, StreamMessage};
 use tokio::sync::broadcast;
 use url::Url;
 
-use crate::chat::Messenger;
+use crate::chat::{Messenger, OutgoingMessage};
 use crate::game_monitor::{self, GameEvent};
 use crate::heltour::league;
+use crate::lichess;
+use crate::scheduling::GameScheduled;
 
-use super::Subscriptions;
-use rendering::render;
+use super::{Event, Subscriptions};
+use rendering::{render, render_scheduled};
 
 #[derive(Debug)]
 pub struct Notifier<R, M> {
@@ -33,7 +35,6 @@ impl<R: Subscriptions, M: Messenger> Notifier<R, M> {
     }
 
     async fn notify(&self, event: &GameEvent) {
-        let game = event.game();
         let tags: Vec<_> = event
             .leagues()
             .into_iter()
@@ -43,25 +44,59 @@ impl<R: Subscriptions, M: Messenger> Notifier<R, M> {
             return;
         }
         let leagues: Vec<_> = tags.iter().collect();
+        let notification = render(&event.change, &self.lichess);
+        self.tell_subscribers(
+            &leagues,
+            event.kind().into(),
+            event.game().user_ids(),
+            &notification,
+        )
+        .await;
+    }
+
+    async fn notify_scheduled(&self, scheduled: &GameScheduled) {
+        let Some(tag) = league::Tag::of_monitored(&scheduled.league) else {
+            return;
+        };
+        let players = [&scheduled.pairing.white, &scheduled.pairing.black];
+        self.tell_subscribers(
+            &[&tag],
+            Event::Scheduled,
+            players,
+            &render_scheduled(scheduled),
+        )
+        .await;
+    }
+
+    async fn tell_subscribers(
+        &self,
+        leagues: &[&league::Tag],
+        event: Event,
+        [white, black]: [&lichess::UserId; 2],
+        notification: &OutgoingMessage,
+    ) {
         let targets = match self
             .subscriptions
-            .targets_for(&leagues, event.kind(), game.user_ids())
+            .targets_for(leagues, event, [white, black])
             .await
         {
             Ok(targets) => targets,
             Err(error) => {
-                tracing::error!(error = %error, game_id = %game.id, "could not look up notification targets");
+                tracing::error!(error = %error, ?event, %white, %black, "could not look up notification targets");
                 return;
             }
         };
-        let notification = render(&event.change, &self.lichess);
         for target in &targets {
-            match self.messenger.send(target, &notification).await {
-                Ok(()) => tracing::debug!(game_id = %game.id, ?target, "notification delivered"),
+            match self.messenger.send(target, notification).await {
+                Ok(()) => {
+                    tracing::debug!(?event, %white, %black, ?target, "notification delivered");
+                }
                 Err(error) => tracing::warn!(
                     error = %error,
                     cause = %error.cause,
-                    game_id = %game.id,
+                    ?event,
+                    %white,
+                    %black,
                     ?target,
                     "notification delivery failed"
                 ),
@@ -94,6 +129,14 @@ impl<R: Subscriptions, M: Messenger> Message<StreamMessage<GameEvent, (), ()>> f
         if let StreamMessage::Next(event) = message {
             self.notify(&event).await;
         }
+    }
+}
+
+impl<R: Subscriptions, M: Messenger> Message<GameScheduled> for Notifier<R, M> {
+    type Reply = ();
+
+    async fn handle(&mut self, scheduled: GameScheduled, _: &mut Context<Self, Self::Reply>) {
+        self.notify_scheduled(&scheduled).await;
     }
 }
 

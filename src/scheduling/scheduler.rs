@@ -18,7 +18,7 @@ use super::league_choice;
 use super::players::{self, LeagueRounds, Match, Search};
 use super::replies::{self, Asked};
 use super::words::words_of;
-use super::{InboxUnavailable, Pairing, Round, Rounds, Scheduled};
+use super::{GameScheduled, InboxUnavailable, Pairing, Round, Rounds, Scheduled};
 
 const COMMANDS: [&str; 2] = ["schedule", "reschedule"];
 
@@ -28,6 +28,7 @@ pub struct Scheduler<C, R, M> {
     rounds: R,
     messenger: M,
     active_leagues: watch::Receiver<ActiveLeagues>,
+    scheduled: Recipient<GameScheduled>,
 }
 
 #[derive(Debug)]
@@ -71,12 +72,14 @@ impl<C: LeagueChannels, R: Rounds, M: Messenger> Scheduler<C, R, M> {
         rounds: R,
         messenger: M,
         active_leagues: watch::Receiver<ActiveLeagues>,
+        scheduled: Recipient<GameScheduled>,
     ) -> Self {
         Self {
             channels,
             rounds,
             messenger,
             active_leagues,
+            scheduled,
         }
     }
 
@@ -258,7 +261,14 @@ impl<C: LeagueChannels, R: Rounds, M: Messenger> Scheduler<C, R, M> {
         match self.rounds.schedule(&league, found.pairing, at).await {
             Ok(Scheduled::As(pairing)) => {
                 tracing::info!(%league, white = %pairing.white, black = %pairing.black, at = %at, "game scheduled");
-                replies::scheduled(&pairing, found.league, at, attempt.text)
+                let reply = replies::scheduled(&pairing, found.league, at, attempt.text);
+                self.announce(GameScheduled {
+                    league,
+                    pairing,
+                    at,
+                })
+                .await;
+                reply
             }
             Ok(Scheduled::Refused(refusal)) => {
                 tracing::info!(%league, ?refusal, "the league declined the schedule");
@@ -268,6 +278,12 @@ impl<C: LeagueChannels, R: Rounds, M: Messenger> Scheduler<C, R, M> {
                 tracing::warn!(error = %error, cause = ?std::error::Error::source(&error), %league, "could not schedule the game");
                 replies::NOT_UPDATED.to_owned()
             }
+        }
+    }
+
+    async fn announce(&self, scheduled: GameScheduled) {
+        if let Err(error) = self.scheduled.tell(scheduled).await {
+            tracing::warn!(error = ?error, "could not announce a scheduled game");
         }
     }
 }

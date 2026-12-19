@@ -75,15 +75,6 @@ pub async fn run(config: Config) -> anyhow::Result<()> {
     );
     let joins = (&heltour, open_for_linking(active_leagues.subscribe()));
     let linking = Linking::start(link_commands, &pool, joins, &messenger, &conversations);
-    let scheduling = Scheduling::start(
-        scheduler,
-        &conversations,
-        &pool,
-        &heltour,
-        &messenger,
-        &active_leagues,
-    )
-    .await;
     let monitor = GameMonitor::new(
         lichess_api.clone(),
         config.lichess.clone(),
@@ -91,8 +82,17 @@ pub async fn run(config: Config) -> anyhow::Result<()> {
         PostgresPublishedEventsStore::new(pool.clone()),
         status.clone().recipient(),
     );
-    let notifier = Notifier::new(subscriptions.clone(), messenger, lichess.clone());
+    let notifier = Notifier::new(subscriptions.clone(), messenger.clone(), lichess.clone());
     let subscribing = Subscribing::start(subscription_commands, notifier, monitor.events()).await;
+    let scheduling = Scheduling::start(
+        scheduler,
+        (&conversations, &subscribing),
+        &pool,
+        &heltour,
+        &messenger,
+        &active_leagues,
+    )
+    .await;
     let account_pages = account_pages(&config, &pool, &lichess_api, &active_leagues);
     let mut games = Games::start(
         &config,
@@ -468,7 +468,7 @@ impl Scheduling {
 
     async fn start(
         prepared: PreparedActor<Scheduler<PostgresLeagueChannels, Heltour, ZulipMessenger>>,
-        conversations: &Conversations,
+        (conversations, subscribing): (&Conversations, &Subscribing),
         pool: &PgPool,
         heltour: &Heltour,
         messenger: &ZulipMessenger,
@@ -481,6 +481,7 @@ impl Scheduling {
                 heltour.clone(),
                 messenger.clone(),
                 active_leagues.subscribe(),
+                subscribing.notifier.clone().recipient(),
             ),
             conversations.inbox.clone().recipient(),
         ));

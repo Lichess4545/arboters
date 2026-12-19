@@ -1,5 +1,6 @@
-use time::{OffsetDateTime, UtcOffset};
+use time::OffsetDateTime;
 
+use crate::chat::global_time;
 use crate::heltour::League;
 
 use super::date_time::Window;
@@ -26,19 +27,6 @@ pub const NOT_ALLOWED: &str = "Only the players of a game or a moderator can sch
 pub const NOT_UPDATED: &str = "Sorry, I couldn't update the schedule. Try again later, or ask a moderator to make the update by hand.";
 pub const UNREADABLE_PAIRINGS: &str =
     "Sorry, I couldn't read the pairings from heltour. Try again later.";
-
-pub fn global_time(at: OffsetDateTime) -> String {
-    let at = at.to_offset(UtcOffset::UTC);
-    format!(
-        "<time:{:04}-{:02}-{:02}T{:02}:{:02}:{:02}+00:00>",
-        at.year(),
-        u8::from(at.month()),
-        at.day(),
-        at.hour(),
-        at.minute(),
-        at.second()
-    )
-}
 
 pub fn quoted(text: &str) -> String {
     text.lines()

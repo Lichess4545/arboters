@@ -1,7 +1,6 @@
 use std::collections::BTreeSet;
 
 use crate::chat::Conversation;
-use crate::game_monitor::GameEventKind;
 use crate::heltour::league;
 use crate::lichess;
 
@@ -11,7 +10,9 @@ mod notifier;
 mod postgres;
 
 pub use commands::SubscriptionCommands;
-pub use model::{NewSubscription, Remover, Subscription, SubscriptionId, SubscriptionSource};
+pub use model::{
+    Event, NewSubscription, Remover, Subscription, SubscriptionId, SubscriptionSource,
+};
 pub use notifier::Notifier;
 pub use postgres::PostgresSubscriptions;
 
@@ -28,7 +29,7 @@ pub trait Subscriptions: Clone + Send + Sync + 'static {
     fn targets_for(
         &self,
         leagues: &[&league::Tag],
-        event: GameEventKind,
+        event: Event,
         players: [&lichess::UserId; 2],
     ) -> impl Future<Output = Result<BTreeSet<Conversation>, SubscriptionsError>> + Send;
 
