@@ -1,14 +1,18 @@
+use std::collections::BTreeSet;
+
 use maud::{DOCTYPE, Markup, html};
 
 use super::{Outcome, Row};
 use crate::accounts::{PageLink, PageToken};
 use crate::chat::ChatUser;
 use crate::game_monitor::League;
+use crate::lichess;
 
 const BASECOAT: &str = "https://cdn.jsdelivr.net/npm/basecoat-css@1.1.0/dist/basecoat.cdn.min.css";
 const BASECOAT_INTEGRITY: &str =
     "sha384-pGk605ml41MkC5v6mwKQprSH7YgU5ZhqFrTH+liRoLfHsuOg7bGreN2+Dcb63/Ur";
 const SIGN_IN: &str = "Sign in with Lichess";
+const SIGN_IN_WITH_ANOTHER: &str = "Sign in with another Lichess account";
 const UNLINK: &str = "Unlink";
 
 fn page(title: &str, body: &Markup) -> Markup {
@@ -36,12 +40,17 @@ fn page(title: &str, body: &Markup) -> Markup {
     }
 }
 
-pub fn accounts(owner: &ChatUser, token: &PageToken, rows: &[Row]) -> Markup {
+pub fn accounts(
+    owner: &ChatUser,
+    token: &PageToken,
+    rows: &[Row],
+    linked: &BTreeSet<lichess::UserId>,
+) -> Markup {
     page(
         &format!("Lichess accounts of {}", owner.name),
         &html! {
             p { "Every Lichess account you link here is linked to " strong { (owner.name) } ". If you are not " (owner.name) ", close this page." }
-            p { "Link a Lichess account to each league by signing in with Lichess. To change one, unlink it first." }
+            p { "Link a Lichess account to each league by signing in with Lichess, or with an account you have already linked. To change one, unlink it first." }
             table class="table" {
                 thead {
                     tr {
@@ -60,8 +69,12 @@ pub fn accounts(owner: &ChatUser, token: &PageToken, rows: &[Row]) -> Markup {
                                     td { (unlink(token, &row.league)) }
                                 }
                                 None => {
-                                    td { (sign_in(&row.league)) }
-                                    td {}
+                                    td { (sign_in(&row.league, sign_in_label(linked))) }
+                                    td {
+                                        @for account in linked {
+                                            (use_account(token, &row.league, account))
+                                        }
+                                    }
                                 }
                             }
                         }
@@ -79,11 +92,29 @@ fn league_fields(league: &League) -> Markup {
     }
 }
 
-fn sign_in(league: &League) -> Markup {
+fn sign_in_label(linked: &BTreeSet<lichess::UserId>) -> &'static str {
+    if linked.is_empty() {
+        SIGN_IN
+    } else {
+        SIGN_IN_WITH_ANOTHER
+    }
+}
+
+fn sign_in(league: &League, label: &str) -> Markup {
     html! {
         form method="post" {
             (league_fields(league))
-            button class="btn" type="submit" { (SIGN_IN) }
+            button class="btn" type="submit" { (label) }
+        }
+    }
+}
+
+fn use_account(token: &PageToken, league: &League, account: &lichess::UserId) -> Markup {
+    html! {
+        form method="post" action=(format!("{token}/use")) {
+            (league_fields(league))
+            input type="hidden" name="account" value=(account);
+            button class="btn" data-variant="outline" type="submit" { "Use " (account) }
         }
     }
 }

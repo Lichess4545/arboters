@@ -150,6 +150,10 @@ impl Site {
         self.post(&format!("/accounts/{token}/unlink"), form).await
     }
 
+    async fn use_account(&self, token: &PageToken, form: &str) -> Answer {
+        self.post(&format!("/accounts/{token}/use"), form).await
+    }
+
     async fn start_sign_in(&self, form: &str) -> SignIn {
         let token = self.open_page().await;
         let answer = self.sign_in(&token, form).await;
@@ -263,7 +267,8 @@ async fn a_page_offers_a_sign_in_for_each_empty_open_league_and_an_unlink_for_ea
 
     let body = site.get(&format!("/accounts/{token}")).await.body;
 
-    assert_eq!(body.matches("<form").count(), 2, "{body}");
+    assert_eq!(body.matches(r#"<form method="post">"#).count(), 1, "{body}");
+    assert_eq!(body.matches("/unlink\"").count(), 1, "{body}");
     assert!(
         body.contains(r#"<form method="post"><input type="hidden" name="source" value="heltour"><input type="hidden" name="key" value="team4545">"#),
         "{body}"
@@ -503,5 +508,177 @@ async fn neither_an_expired_page_nor_another_users_page_unlinks_an_account(pool:
     assert_eq!(
         linked_accounts(&pool, ALICE).await,
         BTreeMap::from([(league("heltour", "team4545"), user_id("alice"))])
+    );
+}
+
+fn use_form(token: &PageToken, key: &str, account: &str) -> String {
+    format!(
+        r#"<form method="post" action="{token}/use"><input type="hidden" name="source" value="heltour"><input type="hidden" name="key" value="{key}"><input type="hidden" name="account" value="{account}"><button class="btn" data-variant="outline" type="submit">Use {account}</button></form>"#
+    )
+}
+
+#[sqlx::test]
+async fn an_empty_open_league_offers_each_account_its_user_has_linked_once(pool: PgPool) {
+    let site = Site::new(&pool).await;
+    link(
+        &pool,
+        ALICE,
+        named_league("spreadsheet", "summer", "Summer Swiss"),
+        "alice",
+    )
+    .await;
+    link(
+        &pool,
+        ALICE,
+        named_league("spreadsheet", "winter", "Winter Swiss"),
+        "alice",
+    )
+    .await;
+    link(
+        &pool,
+        ALICE,
+        named_league("heltour", "lonewolf", "Lone Wolf"),
+        "alicealt",
+    )
+    .await;
+    let token = site.open_page().await;
+
+    let body = site.get(&format!("/accounts/{token}")).await.body;
+
+    assert_eq!(body.matches("/use\"").count(), 2, "{body}");
+    assert!(
+        body.contains(
+            r#"<button class="btn" type="submit">Sign in with another Lichess account</button>"#
+        ),
+        "{body}"
+    );
+    assert!(
+        body.contains(&use_form(&token, "team4545", "alice")),
+        "{body}"
+    );
+    assert!(
+        body.contains(&use_form(&token, "team4545", "alicealt")),
+        "{body}"
+    );
+}
+
+#[sqlx::test]
+async fn a_user_with_no_linked_account_is_offered_none_to_use(pool: PgPool) {
+    let site = Site::new(&pool).await;
+    link(
+        &pool,
+        BOB,
+        named_league("spreadsheet", "summer", "Summer Swiss"),
+        "bob",
+    )
+    .await;
+    let token = site.open_page().await;
+
+    let body = site.get(&format!("/accounts/{token}")).await.body;
+
+    assert!(!body.contains("/use\""), "{body}");
+    assert!(
+        body.contains(r#"<button class="btn" type="submit">Sign in with Lichess</button>"#),
+        "{body}"
+    );
+}
+
+#[sqlx::test]
+async fn using_an_account_already_linked_links_it_to_an_open_league(pool: PgPool) {
+    let site = Site::new(&pool).await;
+    link(
+        &pool,
+        ALICE,
+        named_league("spreadsheet", "summer", "Summer Swiss"),
+        "alice",
+    )
+    .await;
+    let token = site.open_page().await;
+
+    let answer = site
+        .use_account(&token, &format!("{TEAM4545}&account=alice"))
+        .await;
+
+    assert_eq!(
+        (answer.status, answer.location),
+        (
+            StatusCode::SEE_OTHER,
+            Some(public_url().join(&format!("accounts/{token}")))
+        )
+    );
+    assert_eq!(
+        linked_accounts(&pool, ALICE).await,
+        BTreeMap::from([
+            (league("heltour", "team4545"), user_id("alice")),
+            (league("spreadsheet", "summer"), user_id("alice")),
+        ])
+    );
+}
+
+#[sqlx::test]
+async fn an_account_linked_only_to_another_user_cannot_be_used(pool: PgPool) {
+    let site = Site::new(&pool).await;
+    link(
+        &pool,
+        BOB,
+        named_league("spreadsheet", "summer", "Summer Swiss"),
+        "bob",
+    )
+    .await;
+    let token = site.open_page().await;
+
+    let answer = site
+        .use_account(&token, &format!("{TEAM4545}&account=bob"))
+        .await;
+
+    assert_eq!(answer.status, StatusCode::NOT_FOUND);
+    assert_eq!(linked_accounts(&pool, ALICE).await, BTreeMap::new());
+}
+
+#[sqlx::test]
+async fn an_account_cannot_be_used_for_a_league_that_is_not_open(pool: PgPool) {
+    let site = Site::new(&pool).await;
+    link(
+        &pool,
+        ALICE,
+        named_league("spreadsheet", "summer", "Summer Swiss"),
+        "alice",
+    )
+    .await;
+    let token = site.open_page().await;
+
+    let answer = site
+        .use_account(&token, "source=heltour&key=lonewolf&account=alice")
+        .await;
+
+    assert_eq!(answer.status, StatusCode::NOT_FOUND);
+    assert_eq!(
+        linked_accounts(&pool, ALICE).await,
+        BTreeMap::from([(league("spreadsheet", "summer"), user_id("alice"))])
+    );
+}
+
+#[sqlx::test]
+async fn a_filled_league_keeps_its_account_when_another_is_used(pool: PgPool) {
+    let site = Site::new(&pool).await;
+    link(&pool, ALICE, team4545(), "bob").await;
+    link(
+        &pool,
+        ALICE,
+        named_league("spreadsheet", "summer", "Summer Swiss"),
+        "alice",
+    )
+    .await;
+    let token = site.open_page().await;
+
+    site.use_account(&token, &format!("{TEAM4545}&account=alice"))
+        .await;
+
+    assert_eq!(
+        linked_accounts(&pool, ALICE).await,
+        BTreeMap::from([
+            (league("heltour", "team4545"), user_id("bob")),
+            (league("spreadsheet", "summer"), user_id("alice")),
+        ])
     );
 }
