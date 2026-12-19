@@ -11,12 +11,12 @@ use wiremock::matchers::{method, path};
 use wiremock::{Mock, MockServer, ResponseTemplate};
 
 use super::*;
-use crate::accounts::{NamedLeague, PostgresAccounts};
+use crate::accounts::{NamedLeague, PostgresAccounts, Rule, Sharing, Unlinking};
 use crate::chat::ChatUserId;
 use crate::game_monitor::{http_client, http_client_without_redirects};
 use crate::testing::{
     accounts_config, chat_user, league, linked_accounts, named_league, page_owner, public_url,
-    user_id,
+    set_rule, user_id,
 };
 
 const ALICE: ChatUserId = ChatUserId(23);
@@ -27,6 +27,7 @@ fn alice() -> ChatUser {
 }
 const LIFETIME: Duration = Duration::from_mins(15);
 const TEAM4545: &str = "source=heltour&key=team4545";
+const SEPARATE: Rule = Rule::Accounts(Sharing::Separate);
 
 fn team4545() -> NamedLeague {
     named_league("heltour", "team4545", "Team 4545")
@@ -258,6 +259,7 @@ async fn a_page_offers_a_sign_in_for_each_empty_open_league_and_an_unlink_for_ea
     pool: PgPool,
 ) {
     let site = Site::new(&pool).await;
+    set_rule(&pool, &league("spreadsheet", "summer"), SEPARATE).await;
     link(
         &pool,
         ALICE,
@@ -271,6 +273,10 @@ async fn a_page_offers_a_sign_in_for_each_empty_open_league_and_an_unlink_for_ea
 
     assert_eq!(body.matches(r#"<form method="post">"#).count(), 1, "{body}");
     assert_eq!(body.matches("/unlink\"").count(), 1, "{body}");
+    assert!(
+        body.contains("To change an account, unlink it first."),
+        "{body}"
+    );
     assert!(
         body.contains(r#"<form method="post"><input type="hidden" name="source" value="heltour"><input type="hidden" name="key" value="team4545">"#),
         "{body}"
@@ -520,8 +526,10 @@ fn use_form(token: &PageToken, key: &str, account: &str) -> String {
 }
 
 #[sqlx::test]
-async fn an_empty_open_league_offers_each_account_its_user_has_linked_once(pool: PgPool) {
+async fn an_empty_separate_league_offers_each_account_its_user_has_linked_once(pool: PgPool) {
     let site = Site::new(&pool).await;
+    set_rule(&pool, &league("heltour", "team4545"), SEPARATE).await;
+    set_rule(&pool, &league("heltour", "lonewolf"), SEPARATE).await;
     link(
         &pool,
         ALICE,
@@ -663,6 +671,7 @@ async fn an_account_cannot_be_used_for_a_league_that_is_not_open(pool: PgPool) {
 #[sqlx::test]
 async fn a_filled_league_keeps_its_account_when_another_is_used(pool: PgPool) {
     let site = Site::new(&pool).await;
+    set_rule(&pool, &league("heltour", "team4545"), SEPARATE).await;
     link(&pool, ALICE, team4545(), "bob").await;
     link(
         &pool,
@@ -714,4 +723,155 @@ async fn a_user_with_no_open_league_and_nothing_linked_is_told_so_instead_of_sho
         "{body}"
     );
     assert!(!body.contains("<table"), "{body}");
+}
+
+fn sign_in_button(label: &str) -> String {
+    format!(r#"type="submit">{label}</button>"#)
+}
+
+#[sqlx::test]
+async fn an_empty_shared_league_offers_only_the_account_its_user_shares(pool: PgPool) {
+    let site = Site::new(&pool).await;
+    set_rule(&pool, &league("heltour", "blindfold"), SEPARATE).await;
+    link(
+        &pool,
+        ALICE,
+        named_league("heltour", "lonewolf", "Lone Wolf"),
+        "alice",
+    )
+    .await;
+    link(
+        &pool,
+        ALICE,
+        named_league("heltour", "blindfold", "Blindfold"),
+        "alice_blind",
+    )
+    .await;
+    let token = site.open_page().await;
+
+    let body = site.get(&format!("/accounts/{token}")).await.body;
+
+    assert_eq!(body.matches("/use\"").count(), 1, "{body}");
+    assert!(
+        body.contains(&use_form(&token, "team4545", "alice")),
+        "{body}"
+    );
+    assert!(!body.contains("Sign in with"), "{body}");
+}
+
+#[sqlx::test]
+async fn an_empty_shared_league_of_a_user_who_shares_no_account_offers_every_account_and_a_sign_in(
+    pool: PgPool,
+) {
+    let site = Site::new(&pool).await;
+    set_rule(&pool, &league("heltour", "blindfold"), SEPARATE).await;
+    link(
+        &pool,
+        ALICE,
+        named_league("heltour", "blindfold", "Blindfold"),
+        "alice_blind",
+    )
+    .await;
+    let token = site.open_page().await;
+
+    let body = site.get(&format!("/accounts/{token}")).await.body;
+
+    assert!(
+        body.contains(&use_form(&token, "team4545", "alice_blind")),
+        "{body}"
+    );
+    assert!(
+        body.contains(&sign_in_button("Sign in with another Lichess account")),
+        "{body}"
+    );
+}
+
+#[sqlx::test]
+async fn an_account_the_user_does_not_share_cannot_be_used_for_a_shared_league(pool: PgPool) {
+    let site = Site::new(&pool).await;
+    set_rule(&pool, &league("heltour", "blindfold"), SEPARATE).await;
+    link(
+        &pool,
+        ALICE,
+        named_league("heltour", "lonewolf", "Lone Wolf"),
+        "alice",
+    )
+    .await;
+    link(
+        &pool,
+        ALICE,
+        named_league("heltour", "blindfold", "Blindfold"),
+        "alice_blind",
+    )
+    .await;
+    let token = site.open_page().await;
+
+    site.use_account(&token, &format!("{TEAM4545}&account=alice_blind"))
+        .await;
+
+    assert!(
+        !linked_accounts(&pool, ALICE)
+            .await
+            .contains_key(&league("heltour", "team4545"))
+    );
+}
+
+#[sqlx::test]
+async fn signing_in_with_an_account_the_user_does_not_share_is_explained_and_links_nothing(
+    pool: PgPool,
+) {
+    let site = Site {
+        lichess: lichess_signing_in("alice_alt").await,
+        ..Site::new(&pool).await
+    };
+    link(
+        &pool,
+        ALICE,
+        named_league("heltour", "lonewolf", "Lone Wolf"),
+        "alice",
+    )
+    .await;
+    let sign_in = site.start_sign_in(TEAM4545).await;
+
+    let finished = site.finish(&sign_in).await;
+
+    assert!(
+        finished.body.contains(
+            "Team 4545 uses the same Lichess account as your other leagues: alice. You signed in as alice_alt, so it was not linked."
+        ),
+        "{}",
+        finished.body
+    );
+    assert_eq!(
+        linked_accounts(&pool, ALICE).await,
+        BTreeMap::from([(league("heltour", "lonewolf"), user_id("alice"))])
+    );
+}
+
+#[sqlx::test]
+async fn a_league_that_forbids_unlinking_shows_no_unlink_and_refuses_one(pool: PgPool) {
+    let site = Site::new(&pool).await;
+    set_rule(
+        &pool,
+        &league("heltour", "team4545"),
+        Rule::Unlinking(Unlinking::Forbidden),
+    )
+    .await;
+    link(&pool, ALICE, team4545(), "alice").await;
+    let token = site.open_page().await;
+
+    let body = site.get(&format!("/accounts/{token}")).await.body;
+    let answer = site.unlink(&token, TEAM4545).await;
+
+    assert!(!body.contains("/unlink\""), "{body}");
+    assert!(!body.contains("unlink it first"), "{body}");
+    assert!(
+        body.contains("This league does not allow unlinking."),
+        "{body}"
+    );
+    assert_eq!(answer.status, StatusCode::FORBIDDEN);
+    assert_eq!(
+        linked_accounts(&pool, ALICE).await,
+        BTreeMap::from([(league("heltour", "team4545"), user_id("alice"))])
+    );
 }

@@ -16,6 +16,8 @@ mod page;
 mod page_link;
 mod players;
 mod postgres;
+mod rule_commands;
+mod rules;
 
 pub use commands::{LinkCommand, LinkCommands};
 pub use config::{Config, PublicUrl};
@@ -26,6 +28,8 @@ pub use page::Pages;
 pub use page_link::{PageLink, PageLinks, PageToken};
 pub use players::{EmailMatch, Players};
 pub use postgres::PostgresAccounts;
+pub use rule_commands::{RuleCommand, RuleCommands};
+pub use rules::{LeagueRules, Rule, Rules, Sharing, Unlinking};
 
 #[derive(Debug, thiserror::Error)]
 #[error("accounts query failed")]
@@ -72,7 +76,15 @@ pub trait Accounts: Clone + Send + Sync + 'static {
         &self,
         chat_user: ChatUserId,
         league: &League,
-    ) -> impl Future<Output = Result<(), AccountsError>> + Send;
+    ) -> impl Future<Output = Result<Unlinking, AccountsError>> + Send;
+
+    fn rules(&self) -> impl Future<Output = Result<LeagueRules, AccountsError>> + Send;
+
+    fn set_rule(
+        &self,
+        league: &League,
+        rule: Rule,
+    ) -> impl Future<Output = Result<Rules, AccountsError>> + Send;
 }
 
 #[derive(Debug, thiserror::Error)]

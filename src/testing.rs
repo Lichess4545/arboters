@@ -10,7 +10,7 @@ use tokio::sync::mpsc;
 use url::Url;
 
 use crate::accounts::{
-    self, Accounts, LeagueName, NamedLeague, PageToken, PostgresAccounts, PublicUrl,
+    self, Accounts, LeagueName, NamedLeague, PageToken, PostgresAccounts, PublicUrl, Rule,
 };
 use crate::chat::{ChatUser, ChatUserId, FullName};
 use crate::game_monitor::{self, Fixture, League};
@@ -127,6 +127,13 @@ pub async fn linked_accounts(pool: &PgPool, chat_user: ChatUserId) -> BTreeMap<L
         .into_iter()
         .map(|(league, linked)| (league, linked.account))
         .collect()
+}
+
+pub async fn set_rule(pool: &PgPool, league: &League, rule: Rule) {
+    PostgresAccounts::new(pool.clone())
+        .set_rule(league, rule)
+        .await
+        .unwrap();
 }
 
 pub fn public_url() -> PublicUrl {

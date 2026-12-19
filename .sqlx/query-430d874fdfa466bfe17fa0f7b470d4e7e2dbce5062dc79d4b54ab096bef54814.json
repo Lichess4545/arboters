@@ -1,0 +1,83 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "\n            INSERT INTO league_account_rules (league_source, league_key, accounts, unlinking)\n            VALUES ($1, $2, COALESCE($3, 'shared'::league_account_sharing),\n                COALESCE($4, 'allowed'::league_unlinking))\n            ON CONFLICT (league_source, league_key) DO UPDATE SET\n                accounts = COALESCE($3, league_account_rules.accounts),\n                unlinking = COALESCE($4, league_account_rules.unlinking)\n            RETURNING accounts AS \"accounts: StoredSharing\", unlinking AS \"unlinking: StoredUnlinking\"\n            ",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "accounts: StoredSharing",
+        "type_info": {
+          "Custom": {
+            "name": "league_account_sharing",
+            "kind": {
+              "Enum": [
+                "shared",
+                "separate"
+              ]
+            }
+          }
+        },
+        "origin": {
+          "Table": {
+            "table": "league_account_rules",
+            "name": "accounts"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "unlinking: StoredUnlinking",
+        "type_info": {
+          "Custom": {
+            "name": "league_unlinking",
+            "kind": {
+              "Enum": [
+                "allowed",
+                "forbidden"
+              ]
+            }
+          }
+        },
+        "origin": {
+          "Table": {
+            "table": "league_account_rules",
+            "name": "unlinking"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Text",
+        "Text",
+        {
+          "Custom": {
+            "name": "league_account_sharing",
+            "kind": {
+              "Enum": [
+                "shared",
+                "separate"
+              ]
+            }
+          }
+        },
+        {
+          "Custom": {
+            "name": "league_unlinking",
+            "kind": {
+              "Enum": [
+                "allowed",
+                "forbidden"
+              ]
+            }
+          }
+        }
+      ]
+    },
+    "nullable": [
+      false,
+      false
+    ]
+  },
+  "hash": "430d874fdfa466bfe17fa0f7b470d4e7e2dbce5062dc79d4b54ab096bef54814"
+}

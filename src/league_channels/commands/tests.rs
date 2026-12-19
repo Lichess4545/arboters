@@ -4,7 +4,7 @@ use sqlx::PgPool;
 use super::*;
 use crate::chat::{ChannelName, CommandText, FullName, Revision, Role, TopicName};
 use crate::commands::{Commands, UNRECOGNIZED};
-use crate::heltour::league;
+use crate::heltour::{League, league};
 use crate::league_channels::PostgresLeagueChannels;
 use crate::lichess::Variant;
 use crate::testing::tag;

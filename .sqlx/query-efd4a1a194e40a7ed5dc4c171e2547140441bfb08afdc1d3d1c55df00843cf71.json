@@ -1,0 +1,35 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "\n            WITH rule AS (\n                SELECT COALESCE(\n                    (SELECT unlinking FROM league_account_rules\n                    WHERE league_source = $2 AND league_key = $3),\n                    'allowed'\n                ) AS unlinking\n            ),\n            unlinked AS (\n                DELETE FROM league_accounts\n                WHERE chat_user_id = $1 AND league_source = $2 AND league_key = $3\n                    AND (SELECT unlinking FROM rule) = 'allowed'\n            )\n            SELECT unlinking AS \"unlinking!: StoredUnlinking\" FROM rule\n            ",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "unlinking!: StoredUnlinking",
+        "type_info": {
+          "Custom": {
+            "name": "league_unlinking",
+            "kind": {
+              "Enum": [
+                "allowed",
+                "forbidden"
+              ]
+            }
+          }
+        },
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Int8",
+        "Text",
+        "Text"
+      ]
+    },
+    "nullable": [
+      null
+    ]
+  },
+  "hash": "efd4a1a194e40a7ed5dc4c171e2547140441bfb08afdc1d3d1c55df00843cf71"
+}

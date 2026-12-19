@@ -1,0 +1,18 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "\n            WITH shared AS (\n                SELECT linked.lichess_user_id\n                FROM league_accounts AS linked\n                LEFT JOIN league_account_rules AS rules\n                    ON rules.league_source = linked.league_source\n                    AND rules.league_key = linked.league_key\n                WHERE linked.chat_user_id = $1\n                    AND COALESCE(rules.accounts, 'shared') = 'shared'\n            )\n            INSERT INTO league_accounts (chat_user_id, league_source, league_key, league_name, lichess_user_id)\n            SELECT $1, league.source, league.key, league.name, $5\n            FROM UNNEST($2::TEXT[], $3::TEXT[], $4::TEXT[]) AS league (source, key, name)\n            LEFT JOIN league_account_rules AS rules\n                ON rules.league_source = league.source AND rules.league_key = league.key\n            WHERE rules.accounts = 'separate'\n                OR NOT EXISTS (SELECT FROM shared)\n                OR $5 IN (SELECT lichess_user_id FROM shared)\n            ON CONFLICT (chat_user_id, league_source, league_key) DO NOTHING\n            ",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Int8",
+        "TextArray",
+        "TextArray",
+        "TextArray",
+        "Text"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "53851ad3f1db997fae56df29d32ff3b7c78238affa78086f6c59838e5dee83ea"
+}

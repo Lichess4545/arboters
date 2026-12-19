@@ -11,6 +11,7 @@ pub mod sync;
 pub mod team;
 
 pub use active_leagues::ActiveLeagues;
+pub(crate) use active_leagues::quoted_tags;
 pub use api::{
     FindPlayerError, Heltour, PairingResult, PairingUpdate, ReadError, Refusal, UpdatePairingError,
 };

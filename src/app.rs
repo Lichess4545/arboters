@@ -16,6 +16,7 @@ use tokio_util::sync::CancellationToken;
 
 use crate::accounts::{
     LeagueName, LinkCommands, Linker, NamedLeague, OpenLeagues, PageLinks, Pages, PostgresAccounts,
+    RuleCommands,
 };
 use crate::commands::{Commands, Listener};
 use crate::game_monitor::{
@@ -52,6 +53,7 @@ pub async fn run(config: Config) -> anyhow::Result<()> {
     let (registering, registrations_listener) = Registering::start(&pool, &active_leagues);
     let (response_commands, responses_listener) = start_response_commands(&config, &http, &pool);
     let (link_commands, link_listener) = start_link_commands(&config, &pool);
+    let (ruling, rules_listener) = Ruling::start(&pool, &active_leagues);
     let (health_check, health) = start_health(&config, &http, &pool, heltour.clone(), &lichess_api);
     let status = Status::spawn((status, health.clone()));
     let conversations = Conversations::spawn(
@@ -64,6 +66,7 @@ pub async fn run(config: Config) -> anyhow::Result<()> {
             registrations_listener,
             responses_listener,
             link_listener,
+            rules_listener,
         ],
     );
     let responding = Responding::start(
@@ -117,6 +120,7 @@ pub async fn run(config: Config) -> anyhow::Result<()> {
         error = subscribing.stopped() => Err(error),
         error = linking.stopped() => Err(error),
         error = registering.stopped() => Err(error),
+        error = ruling.stopped() => Err(error),
         error = scheduling.stopped() => Err(error),
     };
 
@@ -126,6 +130,7 @@ pub async fn run(config: Config) -> anyhow::Result<()> {
     responding.stop().await;
     subscribing.stop().await;
     registering.stop().await;
+    ruling.stop().await;
     scheduling.stop().await;
     stop(&health_check).await;
     post_shutdown(&status, &down).await;
@@ -445,6 +450,30 @@ impl Registering {
     async fn stopped(&self) -> anyhow::Error {
         self.commands.wait_for_shutdown().await;
         anyhow::anyhow!("league channel commands stopped unexpectedly")
+    }
+
+    async fn stop(&self) {
+        stop(&self.commands).await;
+    }
+}
+
+struct Ruling {
+    commands: ActorRef<RuleCommands<PostgresAccounts>>,
+}
+
+impl Ruling {
+    fn start(pool: &PgPool, active_leagues: &watch::Sender<ActiveLeagues>) -> (Self, Listener) {
+        let (commands, listener) = RuleCommands::new(
+            PostgresAccounts::new(pool.clone()),
+            active_leagues.subscribe(),
+        )
+        .listen();
+        (Self { commands }, listener)
+    }
+
+    async fn stopped(&self) -> anyhow::Error {
+        self.commands.wait_for_shutdown().await;
+        anyhow::anyhow!("league rule commands stopped unexpectedly")
     }
 
     async fn stop(&self) {

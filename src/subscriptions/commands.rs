@@ -15,7 +15,7 @@ use crate::chat::{
     Role, TopicName,
 };
 use crate::commands::{Handling, Listener};
-use crate::heltour::{ActiveLeagues, League, league};
+use crate::heltour::{ActiveLeagues, League, league, quoted_tags};
 
 use super::model::{Event, NewSubscription, Remover, SubscriptionId, SubscriptionSource};
 use super::{Subscriptions, SubscriptionsError};
@@ -279,20 +279,6 @@ impl<R: Subscriptions> SubscriptionCommands<R> {
         }
     }
 
-    fn active_leagues(&self) -> String {
-        let tags: Vec<String> = self
-            .active
-            .leagues
-            .iter()
-            .map(|league| format!("`{}`", league.tag))
-            .collect();
-        if tags.is_empty() {
-            "No league is active right now.".to_owned()
-        } else {
-            format!("The active leagues are {}.", tags.join(", "))
-        }
-    }
-
     fn example(&self) -> String {
         self.active
             .leagues
@@ -320,7 +306,7 @@ impl<R: Subscriptions> SubscriptionCommands<R> {
              Subscriptions that post in a topic belong to everyone in that topic: anyone can list or remove them by sending the command there.\n\
              `<event>` is `{STARTS}`, `{IS_OVER}`, or `{IS_SCHEDULED}`, and plain words such as `a game ends` work too. `<league>` is a league's tag, name, or time control. {}{}\n\
              {}",
-            self.active_leagues(),
+            self.active.listed(),
             self.example(),
             Self::permissions(asker)
         )
@@ -347,7 +333,7 @@ impl<R: Subscriptions> SubscriptionCommands<R> {
             }
             Problem::League => format!(
                 "`<league>` is a league's tag, name, or time control. {}",
-                self.active_leagues()
+                self.active.listed()
             ),
             Problem::Player => "That is not a Lichess username.".to_owned(),
         };
@@ -373,10 +359,7 @@ impl<R: Subscriptions> SubscriptionCommands<R> {
             .unwrap_or_default();
         match found {
             Found::Several(leagues) => {
-                let tags: Vec<String> = leagues
-                    .iter()
-                    .map(|league| format!("`{}`", league.tag))
-                    .collect();
+                let tags = quoted_tags(leagues.iter().copied());
                 let tries: Vec<String> = leagues
                     .iter()
                     .map(|league| {
@@ -392,10 +375,7 @@ impl<R: Subscriptions> SubscriptionCommands<R> {
                     tries.join(" or ")
                 )
             }
-            Found::One(_) | Found::Nothing => format!(
-                "`{written}` is not an active league. {}",
-                self.active_leagues()
-            ),
+            Found::One(_) | Found::Nothing => self.active.not_active(&written),
         }
     }
 }
