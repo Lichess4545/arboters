@@ -155,6 +155,14 @@ impl Links {
     }
 
     #[must_use]
+    pub fn plays(&self, league: &League, rules: &LeagueRules) -> Option<&lichess::UserId> {
+        match rules.of(league).accounts {
+            Sharing::Shared => self.shared.as_ref(),
+            Sharing::Separate => self.separate.get(league).map(|linked| &linked.account),
+        }
+    }
+
+    #[must_use]
     pub fn unlink(&self, slot: &Slot, rules: &LeagueRules, open: &[NamedLeague]) -> UnlinkOutcome {
         match self.row(slot, rules, open).as_ref().map(Row::holding) {
             Some(Holding::Linked {

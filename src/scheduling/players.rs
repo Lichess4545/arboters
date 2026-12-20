@@ -23,7 +23,8 @@ pub enum Search<'a> {
     One(Match<'a>),
     Several(Vec<Match<'a>>),
     Unpaired,
-    Nobody,
+    OnePlayer,
+    NoPlayer,
 }
 
 pub fn search<'a>(words: &[String], leagues: &'a [LeagueRounds<'a>]) -> Search<'a> {
@@ -42,11 +43,18 @@ pub fn search<'a>(words: &[String], leagues: &'a [LeagueRounds<'a>]) -> Search<'
         }
     }
     match (matches.len(), players.len()) {
-        (0, 0 | 1) => Search::Nobody,
+        (0, 0) => Search::NoPlayer,
+        (0, 1) => Search::OnePlayer,
         (0, _) => Search::Unpaired,
-        (1, _) => matches.pop().map_or(Search::Nobody, Search::One),
+        (1, _) => matches.pop().map_or(Search::NoPlayer, Search::One),
         _ => Search::Several(matches),
     }
+}
+
+pub fn pairings_of<'a>(player: &UserId, leagues: &'a [LeagueRounds<'a>]) -> Vec<Match<'a>> {
+    every_pairing(leagues)
+        .filter(|match_| plays_in(match_.pairing)(player))
+        .collect()
 }
 
 fn every_pairing<'a>(leagues: &'a [LeagueRounds<'a>]) -> impl Iterator<Item = Match<'a>> {

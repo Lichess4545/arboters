@@ -17,6 +17,7 @@ mod login;
 mod page;
 mod page_link;
 mod players;
+mod players_of;
 mod postgres;
 mod rule_commands;
 mod rules;

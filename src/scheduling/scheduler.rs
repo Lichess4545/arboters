@@ -19,7 +19,7 @@ use super::league_choice;
 use super::players::{self, LeagueRounds, Match, Search};
 use super::replies::{self, Asked};
 use super::words::words_of;
-use super::{GameScheduled, InboxUnavailable, Pairing, Round, Rounds, Scheduled};
+use super::{GameScheduled, InboxUnavailable, Pairing, PlayersOf, Round, Rounds, Scheduled};
 
 const COMMANDS: [&str; 2] = ["schedule", "reschedule"];
 const HELP_PAGES: [(&str, ()); 2] = [("schedule", ()), ("reschedule", ())];
@@ -30,9 +30,10 @@ const CONTENTS: [Entry; 1] = [Entry {
 }];
 
 #[derive(Debug)]
-pub struct Scheduler<C, R, M> {
+pub struct Scheduler<C, R, P, M> {
     channels: C,
     rounds: R,
+    players: P,
     messenger: M,
     active_leagues: watch::Receiver<ActiveLeagues>,
     scheduled: Recipient<GameScheduled>,
@@ -74,11 +75,12 @@ struct Attempt<'a> {
     words: Vec<String>,
 }
 
-impl<C: LeagueChannels, R: Rounds, M: Messenger> Scheduler<C, R, M> {
+impl<C: LeagueChannels, R: Rounds, P: PlayersOf, M: Messenger> Scheduler<C, R, P, M> {
     #[must_use]
     pub const fn new(
         channels: C,
         rounds: R,
+        players: P,
         messenger: M,
         active_leagues: watch::Receiver<ActiveLeagues>,
         scheduled: Recipient<GameScheduled>,
@@ -86,6 +88,7 @@ impl<C: LeagueChannels, R: Rounds, M: Messenger> Scheduler<C, R, M> {
         Self {
             channels,
             rounds,
+            players,
             messenger,
             active_leagues,
             scheduled,
@@ -226,7 +229,58 @@ impl<C: LeagueChannels, R: Rounds, M: Messenger> Scheduler<C, R, M> {
                 (attempt.asked == Asked::Directly || reads_a_time_in_any(&others, &rounds, now))
                     .then(|| replies::missing_pairing(leagues, attempt.asked))
             }
-            Search::Nobody => directly(attempt, replies::missing_pairing(leagues, attempt.asked)),
+            Search::OnePlayer => {
+                directly(attempt, replies::missing_pairing(leagues, attempt.asked))
+            }
+            Search::NoPlayer => self.schedule_own(attempt, &rounds, rest, now).await,
+        }
+    }
+
+    async fn schedule_own(
+        &self,
+        attempt: &Attempt<'_>,
+        rounds: &[LeagueRounds<'_>],
+        rest: &[String],
+        now: OffsetDateTime,
+    ) -> Option<String> {
+        let leagues: Vec<&League> = rounds.iter().map(|league| league.league).collect();
+        let time: Vec<&str> = rest.iter().map(String::as_str).collect();
+        if !reads_a_time_in_any(&time, rounds, now) {
+            return directly(attempt, replies::missing_pairing(&leagues, attempt.asked));
+        }
+        match leagues.as_slice() {
+            [league] => {
+                self.schedule_pairing_of_speaker(attempt, league, rounds, rest, now)
+                    .await
+            }
+            _ => Some(replies::several_leagues(&leagues, attempt.asked, rest)),
+        }
+    }
+
+    async fn schedule_pairing_of_speaker(
+        &self,
+        attempt: &Attempt<'_>,
+        league: &League,
+        rounds: &[LeagueRounds<'_>],
+        rest: &[String],
+        now: OffsetDateTime,
+    ) -> Option<String> {
+        let player = match self
+            .players
+            .player(attempt.speaker, &league.tag.monitored())
+            .await
+        {
+            Ok(Some(player)) => player,
+            Ok(None) => return Some(replies::no_account(league, attempt.asked)),
+            Err(error) => {
+                tracing::error!(error = %error, cause = ?std::error::Error::source(&error), league = %league.tag, "could not look up the Lichess account of the sender");
+                return Some(replies::FAILURE.to_owned());
+            }
+        };
+        match players::pairings_of(&player, rounds).as_slice() {
+            [found] => self.schedule_found(attempt, *found, rest, now).await,
+            [] => Some(replies::no_own_pairing(&player, league)),
+            found => Some(replies::several_pairings(found, attempt.asked, rest)),
         }
     }
 
@@ -356,7 +410,7 @@ fn reads_a_time_in_any(time: &[&str], rounds: &[LeagueRounds<'_>], now: OffsetDa
         .any(|window| date_time::read(time, window, now).is_some())
 }
 
-impl<C: LeagueChannels, R: Rounds, M: Messenger> Scheduler<C, R, M> {
+impl<C: LeagueChannels, R: Rounds, P: PlayersOf, M: Messenger> Scheduler<C, R, P, M> {
     #[must_use]
     pub fn listener(scheduler: ActorRef<Self>) -> Listener {
         Listener::new(
@@ -366,7 +420,7 @@ impl<C: LeagueChannels, R: Rounds, M: Messenger> Scheduler<C, R, M> {
     }
 }
 
-impl<C: LeagueChannels, R: Rounds, M: Messenger> Actor for Scheduler<C, R, M> {
+impl<C: LeagueChannels, R: Rounds, P: PlayersOf, M: Messenger> Actor for Scheduler<C, R, P, M> {
     type Args = (Self, Recipient<Overhear>);
     type Error = InboxUnavailable;
 
@@ -385,7 +439,9 @@ impl<C: LeagueChannels, R: Rounds, M: Messenger> Actor for Scheduler<C, R, M> {
     }
 }
 
-impl<C: LeagueChannels, R: Rounds, M: Messenger> Message<ScheduleCommand> for Scheduler<C, R, M> {
+impl<C: LeagueChannels, R: Rounds, P: PlayersOf, M: Messenger> Message<ScheduleCommand>
+    for Scheduler<C, R, P, M>
+{
     type Reply = Handling;
 
     async fn handle(
@@ -397,7 +453,9 @@ impl<C: LeagueChannels, R: Rounds, M: Messenger> Message<ScheduleCommand> for Sc
     }
 }
 
-impl<C: LeagueChannels, R: Rounds, M: Messenger> Message<OverheardMessage> for Scheduler<C, R, M> {
+impl<C: LeagueChannels, R: Rounds, P: PlayersOf, M: Messenger> Message<OverheardMessage>
+    for Scheduler<C, R, P, M>
+{
     type Reply = ();
 
     async fn handle(&mut self, message: OverheardMessage, _: &mut Context<Self, Self::Reply>) {

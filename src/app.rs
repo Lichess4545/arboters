@@ -487,12 +487,13 @@ impl Ruling {
 }
 
 struct Scheduling {
-    scheduler: ActorRef<Scheduler<PostgresLeagueChannels, Heltour, ZulipMessenger>>,
+    scheduler:
+        ActorRef<Scheduler<PostgresLeagueChannels, Heltour, PostgresAccounts, ZulipMessenger>>,
 }
 
 impl Scheduling {
     fn prepare() -> (
-        PreparedActor<Scheduler<PostgresLeagueChannels, Heltour, ZulipMessenger>>,
+        PreparedActor<Scheduler<PostgresLeagueChannels, Heltour, PostgresAccounts, ZulipMessenger>>,
         Listener,
     ) {
         let scheduler = Scheduler::prepare();
@@ -501,7 +502,9 @@ impl Scheduling {
     }
 
     async fn start(
-        prepared: PreparedActor<Scheduler<PostgresLeagueChannels, Heltour, ZulipMessenger>>,
+        prepared: PreparedActor<
+            Scheduler<PostgresLeagueChannels, Heltour, PostgresAccounts, ZulipMessenger>,
+        >,
         (conversations, subscribing): (&Conversations, &Subscribing),
         pool: &PgPool,
         heltour: &Heltour,
@@ -513,6 +516,7 @@ impl Scheduling {
             Scheduler::new(
                 PostgresLeagueChannels::new(pool.clone()),
                 heltour.clone(),
+                PostgresAccounts::new(pool.clone()),
                 messenger.clone(),
                 active_leagues.subscribe(),
                 subscribing.notifier.clone().recipient(),

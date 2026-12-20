@@ -510,6 +510,34 @@ fn a_named_month_and_day_outside_the_round_is_read_as_outside_it() {
 }
 
 #[test]
+fn schedule_scheduled_and_reschedule_wording_only_sets_the_time() {
+    let wednesday = datetime!(2026-11-11 18:00 UTC);
+    within(
+        NOVEMBER,
+        NOVEMBER_10,
+        &[
+            (
+                "alice v bob scheduled for wed 18:00",
+                ["alice", "bob"],
+                wednesday,
+            ),
+            (
+                "alice v bob schedule: wed 18:00",
+                ["alice", "bob"],
+                wednesday,
+            ),
+            (
+                "alice v bob rescheduled to wed 18:00",
+                ["alice", "bob"],
+                wednesday,
+            ),
+            ("reschedule wed 18:00", ["alice", "bob"], wednesday),
+            ("wed 18:00", ["alice", "bob"], wednesday),
+        ],
+    );
+}
+
+#[test]
 fn messages_without_a_date_and_a_time_or_with_other_words_are_not_read() {
     for message in [
         "alice v bob",
