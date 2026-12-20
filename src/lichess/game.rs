@@ -177,6 +177,18 @@ impl GameStatus {
             (status, winner) => Err(ImpossibleStatus { status, winner }),
         }
     }
+
+    /// ```
+    /// use arboters::lichess::{Color, GameStatus};
+    ///
+    /// assert!(!GameStatus::Started.has_ended());
+    /// assert!(GameStatus::Aborted.has_ended());
+    /// assert!(GameStatus::Mate { winner: Color::White }.has_ended());
+    /// ```
+    #[must_use]
+    pub const fn has_ended(self) -> bool {
+        !matches!(self, Self::Created | Self::Started)
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Deserialize)]

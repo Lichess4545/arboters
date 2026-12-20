@@ -1,0 +1,18 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "\n            INSERT INTO rechecks (league_id, white, black, resume_from)\n            SELECT id, $3, $4, $5 FROM leagues WHERE source = $1 AND key = $2\n            ON CONFLICT (league_id, white, black) DO UPDATE SET resume_from = EXCLUDED.resume_from\n            ",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Text",
+        "Text",
+        "Text",
+        "Text",
+        "Timestamptz"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "77bd84b727965857efee4f354909f38778bbb0b761a6bd4f0fa50f5bdb80e71d"
+}

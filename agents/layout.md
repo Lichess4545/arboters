@@ -8,7 +8,7 @@ It contains: one line per module with what it depends on, and the flow of messag
 | `src/chat/` | Chat concepts independent of Zulip: users, conversations, incoming, overheard and outgoing messages, joins, the `Messenger` port, and `spelling` | nothing |
 | `src/lichess/` | Lichess data types, `lichess::Config`, and `lichess::Api`, every request to Lichess, including the OAuth sign-in | nothing |
 | `src/commands/` | The `Commands` actor and `Listener`, which send each command to the domains that parse it, and the proposals of its replies, kept through `Confirmations` and `PostgresConfirmations` until their sender confirms them | `chat` |
-| `src/game_monitor/` | Fixtures in, game events out: `League`, `Fixtures`, the `GameMonitor` actor, its stores, the finished games recheck, and the shared HTTP clients | `lichess`, `health` |
+| `src/game_monitor/` | Fixtures in, game events out: `League`, `Fixtures`, the `GameMonitor` actor, its stores, the `Rechecker` actor, which asks Lichess for each fixture's games since its last answer, one request at a time and paced, and the shared HTTP clients | `lichess`, `health` |
 | `src/health/` | The `HealthCheck` actor, which checks Postgres, heltour, Lichess, and Zulip and publishes `Health` | `heltour`, `lichess`, `zulip` |
 | `src/heltour/` | Heltour's league concepts, `ActiveLeagues`, the `Heltour` client, its implementations of `Rounds`, `Players`, and `ChatAccounts`, and the heltour sync | `chat`, `game_monitor`, `lichess`, and the ports it implements in `accounts` and `scheduling` |
 | `src/subscriptions/` | Who wants to be told what: `Subscriptions` and its Postgres implementation, the `Notifier`, and `SubscriptionCommands` | `chat`, `commands`, `game_monitor`, `heltour`, `league_games`, `lichess`, `scheduling` |
@@ -30,9 +30,9 @@ It contains: one line per module with what it depends on, and the flow of messag
 ## Who sends what
 
 - The heltour sync publishes `ActiveLeagues` on a `watch` channel to `SubscriptionCommands`, `LeagueChannelCommands`, `RuleCommands`, the `Scheduler`, and the `OpenLeagues` that `app` builds for linking. It sends each league's fixtures to the `GameMonitor` as `SubmitFixtures`.
-- The `GameMonitor` publishes each `GameEvent` on a `broadcast` channel to the `Notifier` and the `Reporter`, its active fixtures on a `watch` channel to the finished games recheck, and `StreamConnected` to `Status`.
+- The `GameMonitor` publishes each `GameEvent` on a `broadcast` channel to the `Notifier` and the `Reporter`, its active fixtures on a `watch` channel to the `Rechecker`, and `StreamConnected` to `Status`.
 - The `Reporter` publishes each `GameReport` on a `broadcast` channel to the `Notifier`, which tells a warning to the league's subscribers to started games and an outcome to its subscribers to finished games.
-- The finished games recheck sends the games it finds to the `GameMonitor`, as the Lichess stream does, and so does `GameLinks` with each linked game it reads from Lichess.
+- The `Rechecker` sends the ended games it finds to the `GameMonitor`, as the Lichess stream does, and so does `GameLinks` with each linked game it reads from Lichess.
 - `HealthCheck` publishes `Health` on a `watch` channel to `/readyz`, the `GameMonitor`, and `Status`.
 - The `Inbox` hands each command to `Commands` and posts its answer, each other channel message to the actors that sent it `Overhear` (the `Responder`, the `Scheduler`, and `GameLinks`), and each user who joins to the actors that sent it `WatchJoins` (the `Linker`).
 - After posting or editing a reply, the `Inbox` sends it to `Commands` as `Replied`, with what it proposes. It sends each thumbs-up added to a message to `Commands` as `Confirm`, and edits the message with the answer.

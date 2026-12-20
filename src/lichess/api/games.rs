@@ -27,7 +27,7 @@ impl GamesUserQuery {
             ("vs", self.vs.to_string()),
             ("since", epoch_millis(self.since).to_string()),
             ("finished", true.to_string()),
-            ("ongoing", false.to_string()),
+            ("ongoing", true.to_string()),
             ("moves", false.to_string()),
         ]
     }

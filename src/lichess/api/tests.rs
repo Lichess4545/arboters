@@ -168,12 +168,12 @@ async fn games_of_alice_against_bob(lichess: &Api) -> Result<Vec<GameState>, Gam
 }
 
 #[tokio::test]
-async fn a_users_finished_games_against_another_are_asked_for() {
+async fn a_users_finished_and_ongoing_games_against_another_are_asked_for() {
     let request = games_of_alice()
         .and(query_param("vs", "bob"))
         .and(query_param("since", "1793642400123"))
         .and(query_param("finished", "true"))
-        .and(query_param("ongoing", "false"))
+        .and(query_param("ongoing", "true"))
         .and(query_param("moves", "false"))
         .and(header(ACCEPT, "application/x-ndjson"))
         .and(header(AUTHORIZATION, "Bearer lip_secret"))
