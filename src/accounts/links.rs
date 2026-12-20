@@ -85,11 +85,13 @@ pub enum LinkOutcome {
     AlreadyLinked,
     NotOffered,
     OwnedByAnother,
+    OwnedByAnotherOnLeagueSite(lichess::UserId),
+    LeagueSiteUnavailable,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub enum UnlinkOutcome {
-    Unlinked,
+    Unlinked { freed: Option<lichess::UserId> },
     Forbidden,
     NotLinked,
 }
@@ -138,9 +140,11 @@ impl Links {
     pub fn unlink(&self, slot: &Slot, rules: &LeagueRules, open: &[NamedLeague]) -> UnlinkOutcome {
         match self.row(slot, rules, open).as_ref().map(Row::holding) {
             Some(Holding::Linked {
+                account,
                 unlinking: Unlinking::Allowed,
-                ..
-            }) => UnlinkOutcome::Unlinked,
+            }) => UnlinkOutcome::Unlinked {
+                freed: self.freed_by_unlinking(account),
+            },
             Some(Holding::Linked {
                 unlinking: Unlinking::Forbidden,
                 ..
@@ -216,11 +220,19 @@ impl Links {
         )
     }
 
-    fn accounts(&self) -> BTreeSet<lichess::UserId> {
+    fn linked(&self) -> impl Iterator<Item = &lichess::UserId> {
         self.shared
             .iter()
             .chain(self.separate.values().map(|linked| &linked.account))
-            .cloned()
-            .collect()
+    }
+
+    #[must_use]
+    pub fn accounts(&self) -> BTreeSet<lichess::UserId> {
+        self.linked().cloned().collect()
+    }
+
+    fn freed_by_unlinking(&self, account: &lichess::UserId) -> Option<lichess::UserId> {
+        let links = self.linked().filter(|linked| *linked == account).count();
+        (links == 1).then(|| account.clone())
     }
 }

@@ -9,8 +9,7 @@ use crate::lichess;
 
 use super::{
     Accounts, AccountsError, Choice, LeagueAccount, LeagueName, LeagueRules, LinkOutcome, Links,
-    Login, NamedLeague, NewLink, PageToken, Row, Rule, Rules, Sharing, Slot, UnlinkOutcome,
-    Unlinking,
+    Login, NamedLeague, NewLink, PageToken, Rule, Rules, Sharing, Slot, UnlinkOutcome, Unlinking,
 };
 
 #[derive(Clone, Debug)]
@@ -293,14 +292,9 @@ async fn delete(
 }
 
 impl Accounts for PostgresAccounts {
-    async fn rows(
-        &self,
-        chat_user: ChatUserId,
-        open: &[NamedLeague],
-    ) -> Result<Vec<Row>, AccountsError> {
+    async fn links(&self, chat_user: ChatUserId) -> Result<Links, AccountsError> {
         let mut connection = self.pool.acquire().await?;
-        let links = links_of(&mut connection, stored_user_id(chat_user)?).await?;
-        Ok(links.rows(&rules_in(&mut connection).await?, open))
+        Ok(links_of(&mut connection, stored_user_id(chat_user)?).await?)
     }
 
     async fn link(
@@ -335,7 +329,7 @@ impl Accounts for PostgresAccounts {
         let mut transaction = self.pool.begin().await?;
         let links = locked_links_of(&mut transaction, chat_user).await?;
         let outcome = links.unlink(slot, &rules_in(&mut transaction).await?, open);
-        if outcome == UnlinkOutcome::Unlinked {
+        if matches!(outcome, UnlinkOutcome::Unlinked { .. }) {
             delete(&mut transaction, chat_user, slot).await?;
             free_unlinked(&mut transaction, chat_user).await?;
         }

@@ -9,12 +9,12 @@ use tokio::sync::mpsc;
 use url::Url;
 
 use crate::accounts::{
-    self, Accounts, Choice, Holding, LeagueName, LinkOutcome, NamedLeague, PageToken,
+    self, Accounts, ChatAccounts, Choice, Holding, LeagueName, LinkOutcome, NamedLeague, PageToken,
     PostgresAccounts, PublicUrl, Row, Rule, Slot,
 };
 use crate::chat::{ChatUser, ChatUserId, FullName};
 use crate::game_monitor::{self, Fixture, League};
-use crate::heltour::league;
+use crate::heltour::{self, Heltour, league};
 use crate::lichess::{
     self, Clock, Color, Game, GameId, GameState, GameStatus, Player, Speed, UserId, Variant,
 };
@@ -132,11 +132,58 @@ pub async fn link(
         .unwrap()
 }
 
+#[derive(Clone, Copy, Debug)]
+pub enum LeagueSite {
+    Empty,
+    HeldBy(ChatUserId),
+    Unreachable,
+}
+
+#[derive(Debug, thiserror::Error)]
+#[error("the league site is unreachable")]
+pub struct Unreachable;
+
+impl LeagueSite {
+    const fn answer(self) -> Result<Option<ChatUserId>, Unreachable> {
+        match self {
+            Self::Empty => Ok(None),
+            Self::HeldBy(holder) => Ok(Some(holder)),
+            Self::Unreachable => Err(Unreachable),
+        }
+    }
+}
+
+impl ChatAccounts for LeagueSite {
+    type Error = Unreachable;
+
+    fn holder(
+        &self,
+        _: &UserId,
+    ) -> impl Future<Output = Result<Option<ChatUserId>, Unreachable>> + Send {
+        std::future::ready(self.answer())
+    }
+
+    fn claim(
+        &self,
+        _: &UserId,
+        chat_user: ChatUserId,
+    ) -> impl Future<Output = Result<ChatUserId, Unreachable>> + Send {
+        std::future::ready(self.answer().map(|holder| holder.unwrap_or(chat_user)))
+    }
+
+    fn release(
+        &self,
+        _: &UserId,
+        _: ChatUserId,
+    ) -> impl Future<Output = Result<(), Unreachable>> + Send {
+        std::future::ready(self.answer().map(drop))
+    }
+}
+
 pub async fn rows(pool: &PgPool, chat_user: ChatUserId, open: &[NamedLeague]) -> Vec<Row> {
-    PostgresAccounts::new(pool.clone())
-        .rows(chat_user, open)
-        .await
-        .unwrap()
+    let accounts = PostgresAccounts::new(pool.clone());
+    let rules = accounts.rules().await.unwrap();
+    accounts.links(chat_user).await.unwrap().rows(&rules, open)
 }
 
 pub async fn shared_account(pool: &PgPool, chat_user: ChatUserId) -> Option<UserId> {
@@ -151,6 +198,14 @@ pub async fn set_rule(pool: &PgPool, league: &League, rule: Rule) {
         .set_rule(league, rule)
         .await
         .unwrap();
+}
+
+pub fn heltour_at(server: &wiremock::MockServer) -> Heltour {
+    let config = heltour::Config {
+        base_url: Url::parse(&format!("{}/api/", server.uri())).unwrap(),
+        token: secrecy::SecretString::from("heltour_secret"),
+    };
+    Heltour::new(game_monitor::http_client().unwrap(), &config)
 }
 
 pub fn public_url() -> PublicUrl {

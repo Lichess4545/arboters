@@ -15,8 +15,8 @@ use tokio::task::JoinHandle;
 use tokio_util::sync::CancellationToken;
 
 use crate::accounts::{
-    LeagueName, LinkCommands, Linker, NamedLeague, OpenLeagues, PageLinks, Pages, PostgresAccounts,
-    RuleCommands,
+    self, LeagueName, LinkCommands, Linker, NamedLeague, OpenLeagues, PageLinks, Pages,
+    PostgresAccounts, RuleCommands,
 };
 use crate::commands::{Commands, Listener};
 use crate::game_monitor::{
@@ -76,8 +76,9 @@ pub async fn run(config: Config) -> anyhow::Result<()> {
         &pool,
         &messenger,
     );
+    let accounts = accounts::Linking::new(PostgresAccounts::new(pool.clone()), heltour.clone());
     let joins = (&heltour, open_for_linking(active_leagues.subscribe()));
-    let linking = Linking::start(link_commands, &pool, joins, &messenger, &conversations);
+    let linking = Linking::start(link_commands, &accounts, joins, &messenger, &conversations);
     let monitor = GameMonitor::new(
         lichess_api.clone(),
         config.lichess.clone(),
@@ -96,7 +97,7 @@ pub async fn run(config: Config) -> anyhow::Result<()> {
         &active_leagues,
     )
     .await;
-    let account_pages = account_pages(&config, &pool, &lichess_api, &active_leagues);
+    let account_pages = account_pages(&config, &pool, &accounts, &lichess_api, &active_leagues);
     let mut games = Games::start(
         &config,
         heltour,
@@ -219,11 +220,13 @@ fn open_for_linking(active_leagues: watch::Receiver<ActiveLeagues>) -> OpenLeagu
 fn account_pages(
     config: &Config,
     pool: &PgPool,
+    linking: &accounts::Linking<PostgresAccounts, Heltour>,
     lichess: &lichess::Api,
     active_leagues: &watch::Sender<ActiveLeagues>,
 ) -> Router {
     Pages::new(
         PostgresAccounts::new(pool.clone()),
+        linking.clone(),
         lichess.clone(),
         &config.accounts,
         open_for_linking(active_leagues.subscribe()),
@@ -571,7 +574,7 @@ impl Responding {
 
 struct Linking {
     commands: ActorRef<LinkCommands<PostgresAccounts>>,
-    linker: ActorRef<Linker<PostgresAccounts, Heltour, ZulipMessenger>>,
+    linker: ActorRef<Linker<PostgresAccounts, Heltour, Heltour, ZulipMessenger>>,
 }
 
 impl Linking {
@@ -580,14 +583,14 @@ impl Linking {
             ActorRef<LinkCommands<PostgresAccounts>>,
             PageLinks<PostgresAccounts>,
         ),
-        pool: &PgPool,
+        linking: &accounts::Linking<PostgresAccounts, Heltour>,
         (heltour, open_leagues): (&Heltour, OpenLeagues),
         messenger: &ZulipMessenger,
         conversations: &Conversations,
     ) -> Self {
         let linker = Linker::spawn((
             Linker::new(
-                PostgresAccounts::new(pool.clone()),
+                linking.clone(),
                 links,
                 heltour.clone(),
                 open_leagues,

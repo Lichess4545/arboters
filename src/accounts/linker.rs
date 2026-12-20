@@ -6,8 +6,8 @@ use crate::chat::{ChatUser, Conversation, Joined, Messenger, OutgoingMessage, Wa
 use crate::lichess;
 
 use super::{
-    Accounts, Choice, EmailMatch, InboxUnavailable, LinkOutcome, OpenLeagues, PageLink, PageLinks,
-    Players, Slot,
+    Accounts, ChatAccounts, Choice, EmailMatch, InboxUnavailable, LinkOutcome, Linking,
+    OpenLeagues, PageLink, PageLinks, Players, Slot,
 };
 
 fn unidentified_welcome(link: &PageLink) -> String {
@@ -18,9 +18,17 @@ fn unidentified_welcome(link: &PageLink) -> String {
     )
 }
 
+fn held_by_another_welcome(account: &lichess::UserId, link: &PageLink) -> String {
+    format!(
+        "Welcome! To take part in the leagues, your Zulip account needs to be linked to your Lichess account. The league site links `{account}` to someone else. Contact a moderator.\nTo link another Lichess account, sign in with Lichess here: {}\nThe link expires in {}. For a new one, send me `link`.",
+        link.url,
+        link.expiry()
+    )
+}
+
 #[derive(Debug)]
-pub struct Linker<A, P, M> {
-    accounts: A,
+pub struct Linker<A, P, C, M> {
+    linking: Linking<A, C>,
     links: PageLinks<A>,
     players: P,
     open_leagues: OpenLeagues,
@@ -32,17 +40,17 @@ enum Identity {
     Unknown,
 }
 
-impl<A: Accounts, P: Players, M: Messenger> Linker<A, P, M> {
+impl<A: Accounts, P: Players, C: ChatAccounts, M: Messenger> Linker<A, P, C, M> {
     #[must_use]
     pub const fn new(
-        accounts: A,
+        linking: Linking<A, C>,
         links: PageLinks<A>,
         players: P,
         open_leagues: OpenLeagues,
         messenger: M,
     ) -> Self {
         Self {
-            accounts,
+            linking,
             links,
             players,
             open_leagues,
@@ -53,7 +61,9 @@ impl<A: Accounts, P: Players, M: Messenger> Linker<A, P, M> {
     async fn welcome(&self, joined: Joined) {
         match self.identity_of(&joined).await {
             Ok(Identity::Player(player)) => self.link(&joined.user, &player).await,
-            Ok(Identity::Unknown) => self.ask_to_link(&joined.user).await,
+            Ok(Identity::Unknown) => {
+                self.ask_to_link(&joined.user, unidentified_welcome).await;
+            }
             Err(error) => {
                 tracing::warn!(error = %error, cause = ?std::error::Error::source(&error), user = joined.user.id.0, "could not find the player of a user who joined");
             }
@@ -82,7 +92,7 @@ impl<A: Accounts, P: Players, M: Messenger> Linker<A, P, M> {
         }
     }
 
-    async fn ask_to_link(&self, user: &ChatUser) {
+    async fn ask_to_link(&self, user: &ChatUser, welcome: impl FnOnce(&PageLink) -> String) {
         let link = match self.links.new_link(user).await {
             Ok(link) => link,
             Err(error) => {
@@ -91,7 +101,7 @@ impl<A: Accounts, P: Players, M: Messenger> Linker<A, P, M> {
             }
         };
         let conversation = Conversation::Direct { user_id: user.id };
-        let welcome = OutgoingMessage::new(unidentified_welcome(&link));
+        let welcome = OutgoingMessage::new(welcome(&link));
         if let Err(error) = self.messenger.send(&conversation, &welcome).await {
             tracing::warn!(error = %error, cause = %error.cause, user = user.id.0, "could not welcome a user who joined unidentified");
         }
@@ -101,13 +111,18 @@ impl<A: Accounts, P: Players, M: Messenger> Linker<A, P, M> {
         let open = self.open_leagues.now();
         let shared = Choice::SignedInAs(player.clone());
         match self
-            .accounts
+            .linking
             .link(user.id, &Slot::Shared, &shared, &open)
             .await
         {
             Ok(LinkOutcome::OwnedByAnother) => {
                 tracing::info!(user = user.id.0, lichess = %player, "the Lichess account of a user who joined is linked to someone else");
-                self.ask_to_link(user).await;
+                self.ask_to_link(user, unidentified_welcome).await;
+            }
+            Ok(LinkOutcome::OwnedByAnotherOnLeagueSite(account)) => {
+                tracing::info!(user = user.id.0, lichess = %player, "the league site links the Lichess account of a user who joined to someone else");
+                self.ask_to_link(user, |link| held_by_another_welcome(&account, link))
+                    .await;
             }
             Ok(outcome) => {
                 tracing::info!(user = user.id.0, lichess = %player, outcome = ?outcome, "linked the shared account of a user who joined");
@@ -119,7 +134,7 @@ impl<A: Accounts, P: Players, M: Messenger> Linker<A, P, M> {
     }
 }
 
-impl<A: Accounts, P: Players, M: Messenger> Actor for Linker<A, P, M> {
+impl<A: Accounts, P: Players, C: ChatAccounts, M: Messenger> Actor for Linker<A, P, C, M> {
     type Args = (Self, Recipient<WatchJoins>);
     type Error = InboxUnavailable;
 
@@ -134,7 +149,9 @@ impl<A: Accounts, P: Players, M: Messenger> Actor for Linker<A, P, M> {
     }
 }
 
-impl<A: Accounts, P: Players, M: Messenger> Message<Joined> for Linker<A, P, M> {
+impl<A: Accounts, P: Players, C: ChatAccounts, M: Messenger> Message<Joined>
+    for Linker<A, P, C, M>
+{
     type Reply = ();
 
     async fn handle(&mut self, joined: Joined, _: &mut Context<Self, Self::Reply>) {

@@ -6,10 +6,12 @@ use crate::chat::{ChatUser, ChatUserId, WatchJoins};
 use crate::game_monitor::League;
 use crate::lichess;
 
+mod chat_accounts;
 mod commands;
 mod config;
 mod league;
 mod linker;
+mod linking;
 mod links;
 mod login;
 mod page;
@@ -19,10 +21,12 @@ mod postgres;
 mod rule_commands;
 mod rules;
 
+pub use chat_accounts::ChatAccounts;
 pub use commands::{LinkCommand, LinkCommands};
 pub use config::{Config, PublicUrl};
 pub use league::{LeagueAccount, LeagueName, NamedLeague, OpenLeagues};
 pub use linker::Linker;
+pub use linking::{AccountsPage, Linking};
 pub use links::{Choice, Holding, LinkOutcome, Links, NewLink, Row, Slot, UnlinkOutcome};
 pub use login::Login;
 pub use page::Pages;
@@ -37,11 +41,10 @@ pub use rules::{LeagueRules, Rule, Rules, Sharing, Unlinking};
 pub struct AccountsError(#[from] sqlx::Error);
 
 pub trait Accounts: Clone + Send + Sync + 'static {
-    fn rows(
+    fn links(
         &self,
         chat_user: ChatUserId,
-        open: &[NamedLeague],
-    ) -> impl Future<Output = Result<Vec<Row>, AccountsError>> + Send;
+    ) -> impl Future<Output = Result<Links, AccountsError>> + Send;
 
     fn link(
         &self,

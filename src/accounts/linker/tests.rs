@@ -6,7 +6,6 @@ use secrecy::SecretString;
 use serde_json::json;
 use sqlx::PgPool;
 use tokio::sync::mpsc;
-use url::Url;
 use wiremock::matchers::{method, path};
 use wiremock::{Mock, MockServer, ResponseTemplate};
 
@@ -17,10 +16,9 @@ use crate::accounts::{
 };
 use crate::chat::{ChatUserId, Email};
 use crate::game_monitor::http_client;
-use crate::heltour::{self, Heltour};
 use crate::testing::{
-    Collector, chat_user, league, link, named_league, page_owner, public_url, rows, set_rule,
-    shared_account, user_id,
+    Collector, chat_user, heltour_at, league, link, named_league, page_owner, public_url, rows,
+    set_rule, shared_account, user_id,
 };
 use crate::zulip::{self, BotEmail, InboxConfig, ZulipMessenger};
 
@@ -40,13 +38,27 @@ fn open_leagues() -> Vec<NamedLeague> {
 type Form = BTreeMap<String, String>;
 
 async fn heltour_answering(answer: ResponseTemplate) -> MockServer {
+    heltour_finding(answer, alice_linked_to(200, "23")).await
+}
+
+async fn heltour_finding(found: ResponseTemplate, linked: ResponseTemplate) -> MockServer {
     let server = MockServer::start().await;
     Mock::given(method("POST"))
         .and(path("/api/v2/players/by-email/"))
-        .respond_with(answer)
+        .respond_with(found)
+        .mount(&server)
+        .await;
+    Mock::given(method("PUT"))
+        .and(path("/api/v2/players/alice/chat-account/"))
+        .respond_with(linked)
         .mount(&server)
         .await;
     server
+}
+
+fn alice_linked_to(status: u16, chat_user: &str) -> ResponseTemplate {
+    ResponseTemplate::new(status)
+        .set_body_json(json!({ "name": "Alice", "id": "alice", "chatUserId": chat_user }))
 }
 
 async fn zulip_accepting_messages() -> MockServer {
@@ -72,14 +84,6 @@ fn messenger_for(zulip: &MockServer) -> ZulipMessenger {
     ZulipMessenger::new(http_client().unwrap(), &config)
 }
 
-fn heltour_at(server: &MockServer) -> Heltour {
-    let config = heltour::Config {
-        base_url: Url::parse(&format!("{}/api/", server.uri())).unwrap(),
-        token: SecretString::from("heltour_secret"),
-    };
-    Heltour::new(http_client().unwrap(), &config)
-}
-
 async fn join(pool: &PgPool, heltour: &MockServer, email: Option<&str>) -> Vec<Form> {
     join_while_open(pool, heltour, email, open_leagues).await
 }
@@ -94,7 +98,7 @@ async fn join_while_open(
     let accounts = PostgresAccounts::new(pool.clone());
     let links = PageLinks::new(accounts.clone(), public_url(), Duration::from_mins(15));
     let linker = Linker::new(
-        accounts,
+        Linking::new(accounts, heltour_at(heltour)),
         links,
         heltour_at(heltour),
         OpenLeagues::new(open),
@@ -272,5 +276,22 @@ async fn a_player_whose_account_someone_else_has_linked_is_sent_a_link_to_link_t
     let sent = join(&pool, &heltour, Some("alice@example.com")).await;
 
     assert_asked_to_link(&pool, &sent).await;
+    assert_eq!(shared_account(&pool, NEWCOMER).await, None);
+}
+
+#[sqlx::test]
+async fn a_player_whose_account_the_league_site_links_to_someone_else_is_told_so_with_a_link(
+    pool: PgPool,
+) {
+    let heltour = heltour_finding(alice_found(), alice_linked_to(409, "24")).await;
+
+    let sent = join(&pool, &heltour, Some("alice@example.com")).await;
+
+    assert_asked_to_link(&pool, &sent).await;
+    assert!(
+        sent[0]["content"]
+            .contains("The league site links `alice` to someone else. Contact a moderator."),
+        "{sent:?}"
+    );
     assert_eq!(shared_account(&pool, NEWCOMER).await, None);
 }

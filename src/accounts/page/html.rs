@@ -3,7 +3,9 @@ use std::collections::BTreeSet;
 use maud::{DOCTYPE, Markup, PreEscaped, html};
 
 use super::Outcome;
-use crate::accounts::{Holding, LinkOutcome, PageLink, PageToken, Row, Slot, Unlinking};
+use crate::accounts::{
+    AccountsPage, Holding, LinkOutcome, PageLink, PageToken, Row, Slot, Unlinking,
+};
 use crate::chat::ChatUser;
 use crate::lichess;
 
@@ -99,9 +101,10 @@ fn page(title: &str, body: &Markup) -> Markup {
 pub fn accounts(
     owner: &ChatUser,
     token: &PageToken,
-    rows: &[Row],
+    accounts_page: &AccountsPage,
     lichess: &lichess::Api,
 ) -> Markup {
+    let rows = &accounts_page.rows;
     page(
         &format!("Lichess accounts of {}", owner.name),
         &html! {
@@ -122,7 +125,7 @@ pub fn accounts(
                     }
                 }
                 tbody {
-                    @for row in rows { (league_row(token, row, lichess)) }
+                    @for row in rows { (league_row(token, row, &accounts_page.held_by_others, lichess)) }
                 }
             }
         },
@@ -139,7 +142,12 @@ const fn unlinkable(row: &Row) -> bool {
     )
 }
 
-fn league_row(token: &PageToken, row: &Row, lichess: &lichess::Api) -> Markup {
+fn league_row(
+    token: &PageToken,
+    row: &Row,
+    held_by_others: &BTreeSet<lichess::UserId>,
+    lichess: &lichess::Api,
+) -> Markup {
     let slot = row.slot();
     html! {
         tr {
@@ -157,7 +165,12 @@ fn league_row(token: &PageToken, row: &Row, lichess: &lichess::Api) -> Markup {
             }
             @match row.holding() {
                 Holding::Linked { account, unlinking } => {
-                    td { a href=(lichess.profile(account)) { (account) } }
+                    td {
+                        a href=(lichess.profile(account)) { (account) }
+                        @if held_by_others.contains(account) {
+                            div class="alert" data-variant="destructive" { h2 { (held_by_another(account)) } }
+                        }
+                    }
                     td { div class="actions" { (linked_action(token, row, &slot, *unlinking)) } }
                 }
                 Holding::Empty { usable } => {
@@ -263,6 +276,8 @@ pub fn outcome(
         Outcome::Link(LinkOutcome::AlreadyLinked) => ("Already linked", already_linked(slot).to_owned()),
         Outcome::Link(LinkOutcome::NotOffered) => ("Not linked", "That league is no longer open for linking, so nothing changed.".to_owned()),
         Outcome::Link(LinkOutcome::OwnedByAnother) => ("Not linked", "That Lichess account is linked to someone else. Ask a moderator if it's yours.".to_owned()),
+        Outcome::Link(LinkOutcome::OwnedByAnotherOnLeagueSite(account)) => ("Not linked", held_by_another(account)),
+        Outcome::Link(LinkOutcome::LeagueSiteUnavailable) => ("Not linked", "We couldn't reach the league site, so nothing changed. Please try again later.".to_owned()),
         Outcome::NotSignedIn => ("Not signed in", "You didn't sign in with Lichess, so nothing changed.".to_owned()),
         Outcome::LichessFailed => ("Something went wrong", "Lichess didn't tell us which account you signed in with, so nothing changed. Please try again.".to_owned()),
     };
@@ -276,6 +291,10 @@ pub fn outcome(
             }
         },
     )
+}
+
+fn held_by_another(account: &lichess::UserId) -> String {
+    format!("The league site links {account} to someone else. Contact a moderator.")
 }
 
 const fn already_linked(slot: &Slot) -> &'static str {
