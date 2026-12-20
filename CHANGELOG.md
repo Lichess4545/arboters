@@ -4,6 +4,19 @@ Rendered by [git-cliff](https://git-cliff.org) from the conventional commits
 behind each tag. `release` rewrites this file in full on every release, so an
 edit made here is lost — edit the commit messages instead.
 
+## v0.5.0 — 2026-12-20
+
+### Features
+
+- **breaking** — **accounts**: forbid unlinking unless a league allows it ([#41](https://github.com/Lichess4545/arboters/pull/41)) ([0ae5dcd](https://github.com/Lichess4545/arboters/commit/0ae5dcda15738dead1b1af6a8c72de4b03eb2b8b))
+- **accounts**: link one account in every shared league ([#42](https://github.com/Lichess4545/arboters/pull/42)) ([35d7859](https://github.com/Lichess4545/arboters/commit/35d78597d3d61c6e72c90f73964d482dab4bb899))
+- **accounts**: theme the account page in Lichess colours ([#43](https://github.com/Lichess4545/arboters/pull/43)) ([b5c311d](https://github.com/Lichess4545/arboters/commit/b5c311db2f1bfc88111f3b1278b9767e526fd471))
+- **accounts**: let only one person link each Lichess account ([#44](https://github.com/Lichess4545/arboters/pull/44)) ([926ddd2](https://github.com/Lichess4545/arboters/commit/926ddd20e10b10dd9ca5150d536f1e2011acbee9))
+
+### Tooling
+
+- **deploy**: deploy production 0.4.0 ([2f529dd](https://github.com/Lichess4545/arboters/commit/2f529ddd06a08d88b9c312680243bd24383ae6b5))
+
 ## v0.4.0 — 2026-12-20
 
 ### Features
