@@ -4,6 +4,16 @@ Rendered by [git-cliff](https://git-cliff.org) from the conventional commits
 behind each tag. `release` rewrites this file in full on every release, so an
 edit made here is lost — edit the commit messages instead.
 
+## v0.6.1 — 2026-12-20
+
+### Fixes
+
+- **accounts**: show and fill each account's league-site link ([#50](https://github.com/Lichess4545/arboters/pull/50)) ([c9b35d9](https://github.com/Lichess4545/arboters/commit/c9b35d92f47c4d0a254066a4e1906feff467a6fb))
+
+### Tooling
+
+- **deploy**: deploy production 0.6.0 ([b5ee87b](https://github.com/Lichess4545/arboters/commit/b5ee87b94a3dd5954c2cc14870cc264667174b53))
+
 ## v0.6.0 — 2026-12-20
 
 ### Features
