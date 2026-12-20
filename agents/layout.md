@@ -23,7 +23,7 @@ It contains: one line per module with what it depends on, and the flow of messag
 | `src/testing.rs` | What the tests share | |
 | `migrations/` | `sqlx` migrations | |
 | `flake.nix` | The release build and the container images | |
-| `ci/` | Release hooks and the nixpkgs pin check | |
+| `ci/` | Release hooks, the nixpkgs pin check, and the pull request check | |
 
 ## Who sends what
 

@@ -1,0 +1,27 @@
+name: Pull request
+
+on:
+  pull_request:
+    branches: [main]
+    types: [opened, edited, synchronize, reopened]
+
+jobs:
+  guides:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - uses: cachix/install-nix-action@3dc140bfc76c49fbd4dd958429132e3746bcb086 # v31
+
+      - name: Check the title, body, and commit messages against the guides
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: |
+          jq '.pull_request | {title, body, from_fork: (.head.repo.full_name != .base.repo.full_name)}' "$GITHUB_EVENT_PATH" | nix run --inputs-from . nixpkgs#nushell -- --stdin ci/pull-request.nu "$BASE_SHA..$HEAD_SHA"
