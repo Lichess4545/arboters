@@ -21,12 +21,12 @@ const REFUSAL: &str = "Only moderators can set league rules.";
 const FAILURE: &str = "Something went wrong on my side. Please try again later.";
 const MISTAKE: &str = "Write it as `league <league> accounts shared`, `league <league> accounts separate`, `league <league> unlinking allowed`, `league <league> unlinking forbidden`, or `league rules`.";
 const HELP: &str = "As a moderator, you can also set how players link their Lichess accounts in a league:\n\
-     - `league <league> accounts shared` makes players link the same Lichess account as in their other leagues with shared accounts.\n\
-     - `league <league> accounts separate` lets players link any Lichess account.\n\
+     - `league <league> accounts shared` makes players play the league with the one Lichess account they share across leagues.\n\
+     - `league <league> accounts separate` lets players link a separate Lichess account for the league.\n\
      - `league <league> unlinking allowed` lets players unlink their account, and `league <league> unlinking forbidden` stops them again.\n\
      - `league rules` lists the leagues with rules of their own.\n\
      \n\
-     Leagues share accounts and forbid unlinking unless set otherwise. Rules apply to accounts linked from then on: accounts already linked stay as they are.";
+     Leagues share accounts and forbid unlinking unless set otherwise.";
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Action {

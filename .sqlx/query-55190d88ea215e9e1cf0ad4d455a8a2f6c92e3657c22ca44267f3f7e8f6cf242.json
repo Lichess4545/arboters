@@ -1,0 +1,15 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "INSERT INTO shared_accounts (chat_user_id, lichess_user_id) VALUES ($1, $2)",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Int8",
+        "Text"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "55190d88ea215e9e1cf0ad4d455a8a2f6c92e3657c22ca44267f3f7e8f6cf242"
+}

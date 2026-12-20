@@ -1,4 +1,3 @@
-use std::collections::BTreeMap;
 use std::time::Duration;
 
 use kameo::error::SendError;
@@ -11,6 +10,7 @@ mod commands;
 mod config;
 mod league;
 mod linker;
+mod links;
 mod login;
 mod page;
 mod page_link;
@@ -23,6 +23,7 @@ pub use commands::{LinkCommand, LinkCommands};
 pub use config::{Config, PublicUrl};
 pub use league::{LeagueAccount, LeagueName, NamedLeague, OpenLeagues};
 pub use linker::Linker;
+pub use links::{Choice, Holding, LinkOutcome, Links, NewLink, Row, Slot, UnlinkOutcome};
 pub use login::Login;
 pub use page::Pages;
 pub use page_link::{PageLink, PageLinks, PageToken};
@@ -36,17 +37,26 @@ pub use rules::{LeagueRules, Rule, Rules, Sharing, Unlinking};
 pub struct AccountsError(#[from] sqlx::Error);
 
 pub trait Accounts: Clone + Send + Sync + 'static {
-    fn fill(
+    fn rows(
         &self,
         chat_user: ChatUserId,
-        leagues: &[NamedLeague],
-        lichess_user: &lichess::UserId,
-    ) -> impl Future<Output = Result<u64, AccountsError>> + Send;
+        open: &[NamedLeague],
+    ) -> impl Future<Output = Result<Vec<Row>, AccountsError>> + Send;
 
-    fn linked(
+    fn link(
         &self,
         chat_user: ChatUserId,
-    ) -> impl Future<Output = Result<BTreeMap<League, LeagueAccount>, AccountsError>> + Send;
+        slot: &Slot,
+        choice: &Choice,
+        open: &[NamedLeague],
+    ) -> impl Future<Output = Result<LinkOutcome, AccountsError>> + Send;
+
+    fn unlink(
+        &self,
+        chat_user: ChatUserId,
+        slot: &Slot,
+        open: &[NamedLeague],
+    ) -> impl Future<Output = Result<UnlinkOutcome, AccountsError>> + Send;
 
     fn open_page(
         &self,
@@ -71,12 +81,6 @@ pub trait Accounts: Clone + Send + Sync + 'static {
         &self,
         state: &lichess::State,
     ) -> impl Future<Output = Result<Option<Login>, AccountsError>> + Send;
-
-    fn unlink(
-        &self,
-        chat_user: ChatUserId,
-        league: &League,
-    ) -> impl Future<Output = Result<Unlinking, AccountsError>> + Send;
 
     fn rules(&self) -> impl Future<Output = Result<LeagueRules, AccountsError>> + Send;
 
