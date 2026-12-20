@@ -1,0 +1,13 @@
+Read this when: you add a module, or a `use crate::…` from one domain into another.
+It contains: screaming architecture, public surfaces, and which way dependencies point.
+
+# Modules
+
+- Name top-level modules for domains (`subscriptions`, `game_monitor`, `status`), never for frameworks or layers.
+- A module's public surface is small and re-exported from `foo.rs` with `pub use`. Other modules import from there, not from its private files.
+- Dependencies point inward: adapters depend on the domains whose ports they implement, and domains never depend on adapters. `heltour/rounds.rs` imports `scheduling::Rounds`; `scheduling` never imports `Heltour`.
+- `chat` and `lichess` depend on nothing else in the crate. Keep it that way.
+- A domain imports another domain only for a type it uses in its own decisions. No scattershot `use crate::…` to borrow a helper; move the helper to the module that owns the concept.
+- Before handing work back, read the branch's new `use crate::…` lines and check that each one points inward.
+
+What each module owns: [layout](../layout.md). File layout inside a module: [files](../style/files.md).
