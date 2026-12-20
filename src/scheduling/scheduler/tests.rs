@@ -211,13 +211,17 @@ impl Chat {
     }
 
     async fn reply(&self, reply_to: Conversation, text: &str) -> String {
+        self.reply_as(Role::Member, reply_to, text).await
+    }
+
+    async fn reply_as(&self, role: Role, reply_to: Conversation, text: &str) -> String {
         self.commands
             .ask(IncomingMessage {
                 id: MessageId(1),
                 revision: Revision::Original,
                 sender: PLAYER,
                 sender_name: FullName::try_new("Player").unwrap(),
-                role: Role::Member,
+                role,
                 reply_to,
                 text: CommandText::new(text),
             })
@@ -562,5 +566,39 @@ async fn help_is_answered_and_other_commands_are_unrecognized(pool: PgPool) {
     assert_eq!(
         chat.direct("tell me when a game starts in lonewolf").await,
         UNRECOGNIZED
+    );
+}
+
+#[sqlx::test]
+async fn the_help_page_tells_members_that_moderators_register_channels(pool: PgPool) {
+    let chat = Chat::start(pool, &[]).await;
+
+    let page = chat.direct("help schedule").await;
+
+    assert!(
+        page.ends_with(
+            "Moderators register channels and topics for a league's scheduling. Ask one to register yours."
+        ),
+        "{page}"
+    );
+}
+
+#[sqlx::test]
+async fn the_help_page_shows_moderators_how_to_register_channels(pool: PgPool) {
+    let chat = Chat::start(pool, &[]).await;
+
+    let page = chat
+        .reply_as(
+            Role::Moderator,
+            Conversation::Direct { user_id: PLAYER },
+            "help schedule",
+        )
+        .await;
+
+    assert!(
+        page.ends_with(
+            "Register a channel with `register this channel for scheduling in <league>`, or one topic with `register this topic for scheduling in <league>`. See `help register`."
+        ),
+        "{page}"
     );
 }
