@@ -23,6 +23,7 @@ It contains: one line per module with what it depends on, and the flow of messag
 | `src/telemetry.rs` | What every module logs with: `cause_of`, an error's source chain, `listed`, and `actor_name`, an actor's name without its path or type parameters | nothing |
 | `src/testing.rs` | What the tests share | |
 | `migrations/` | `sqlx` migrations | |
+| `grafana/arboters.json` | A Grafana dashboard that counts the JSON log lines in Loki | |
 | `flake.nix` | The release build and the container images | |
 | `ci/` | Release hooks and the nixpkgs pin check | |
 
