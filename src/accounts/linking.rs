@@ -1,11 +1,11 @@
-use std::collections::BTreeSet;
+use std::collections::BTreeMap;
 
 use crate::chat::ChatUserId;
 use crate::lichess;
 
 use super::{
-    Accounts, AccountsError, ChatAccounts, Choice, LinkOutcome, Links, NamedLeague, Row, Slot,
-    UnlinkOutcome,
+    Accounts, AccountsError, ChatAccounts, Choice, Holder, LeagueSiteStatus, LinkOutcome,
+    NamedLeague, Row, Slot, UnlinkOutcome,
 };
 
 #[derive(Clone, Debug)]
@@ -17,7 +17,7 @@ pub struct Linking<A, C> {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct AccountsPage {
     pub rows: Vec<Row>,
-    pub held_by_others: BTreeSet<lichess::UserId>,
+    pub league_site: BTreeMap<lichess::UserId, LeagueSiteStatus>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -41,10 +41,28 @@ impl<A: Accounts, C: ChatAccounts> Linking<A, C> {
         open: &[NamedLeague],
     ) -> Result<AccountsPage, AccountsError> {
         let links = self.accounts.links(chat_user).await?;
+        let mut league_site = BTreeMap::new();
+        for account in links.accounts() {
+            let status = self.fill(&account, chat_user).await;
+            league_site.insert(account, status);
+        }
         Ok(AccountsPage {
             rows: links.rows(&self.accounts.rules().await?, open),
-            held_by_others: self.held_by_others(chat_user, &links).await,
+            league_site,
         })
+    }
+
+    pub async fn fill_league_site(&self) {
+        let owners = match self.accounts.owners().await {
+            Ok(owners) => owners,
+            Err(error) => {
+                tracing::error!(error = %error, cause = ?std::error::Error::source(&error), "could not read the linked accounts to fill on the league site");
+                return;
+            }
+        };
+        for owned in owners {
+            self.fill(&owned.account, owned.owner).await;
+        }
     }
 
     pub async fn link(
@@ -86,24 +104,27 @@ impl<A: Accounts, C: ChatAccounts> Linking<A, C> {
         Ok(outcome)
     }
 
-    async fn held_by_others(
-        &self,
-        chat_user: ChatUserId,
-        links: &Links,
-    ) -> BTreeSet<lichess::UserId> {
-        let mut held = BTreeSet::new();
-        for account in links.accounts() {
-            match self.chat_accounts.holder(&account).await {
-                Ok(Some(holder)) if holder != chat_user => {
-                    held.insert(account);
-                }
-                Ok(_) => {}
-                Err(error) => {
-                    tracing::warn!(error = %error, cause = ?std::error::Error::source(&error), user = chat_user.0, lichess = %account, "could not read whom the league site links a Lichess account to");
-                }
+    async fn fill(&self, account: &lichess::UserId, owner: ChatUserId) -> LeagueSiteStatus {
+        let held = match self.chat_accounts.holder(account, owner).await {
+            Ok(Holder::Nobody) => self.chat_accounts.claim(account, owner).await,
+            held => held,
+        };
+        match held {
+            Ok(Holder::ThisChatUser) => LeagueSiteStatus::Linked,
+            Ok(Holder::AnotherChatUser(holder)) => {
+                tracing::info!(user = owner.0, lichess = %account, holder = %holder, "the league site links a linked Lichess account to someone else");
+                LeagueSiteStatus::HeldByAnother
+            }
+            Ok(Holder::OldSlackAccount(holder)) => {
+                tracing::info!(user = owner.0, lichess = %account, holder = %holder, "the league site still links a linked Lichess account to an old Slack account");
+                LeagueSiteStatus::OldSlackAccount
+            }
+            Ok(Holder::Nobody) => LeagueSiteStatus::Unchecked,
+            Err(error) => {
+                tracing::warn!(error = %error, cause = ?std::error::Error::source(&error), user = owner.0, lichess = %account, "could not check whom the league site links a Lichess account to");
+                LeagueSiteStatus::Unchecked
             }
         }
-        held
     }
 
     async fn claim(
@@ -111,18 +132,24 @@ impl<A: Accounts, C: ChatAccounts> Linking<A, C> {
         account: &lichess::UserId,
         chat_user: ChatUserId,
     ) -> Result<Claim, LinkOutcome> {
-        let held = match self.chat_accounts.holder(account).await {
-            Ok(None) => self
+        let held = match self.chat_accounts.holder(account, chat_user).await {
+            Ok(Holder::Nobody) => self
                 .chat_accounts
                 .claim(account, chat_user)
                 .await
                 .map(|holder| (holder, Claim::JustMade)),
-            Ok(Some(holder)) => Ok((holder, Claim::AlreadyTheirs)),
+            Ok(holder) => Ok((holder, Claim::AlreadyTheirs)),
             Err(error) => Err(error),
         };
         match held {
-            Ok((holder, claim)) if holder == chat_user => Ok(claim),
-            Ok(_) => Err(LinkOutcome::OwnedByAnotherOnLeagueSite(account.clone())),
+            Ok((Holder::ThisChatUser, claim)) => Ok(claim),
+            Ok((Holder::AnotherChatUser(_), _)) => {
+                Err(LinkOutcome::OwnedByAnotherOnLeagueSite(account.clone()))
+            }
+            Ok((Holder::OldSlackAccount(_), _)) => {
+                Err(LinkOutcome::OldSlackAccountOnLeagueSite(account.clone()))
+            }
+            Ok((Holder::Nobody, _)) => Err(LinkOutcome::LeagueSiteUnavailable),
             Err(error) => {
                 tracing::warn!(error = %error, cause = ?std::error::Error::source(&error), user = chat_user.0, lichess = %account, "could not link a Lichess account on the league site");
                 Err(LinkOutcome::LeagueSiteUnavailable)

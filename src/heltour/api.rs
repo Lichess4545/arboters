@@ -8,6 +8,7 @@ use serde::{Deserialize, Serialize};
 use time::{OffsetDateTime, UtcOffset};
 use url::Url;
 
+use crate::accounts::LeagueSiteUser;
 use crate::chat::{ChatUserId, Email};
 use crate::lichess;
 
@@ -96,27 +97,15 @@ struct ChatUserBody {
 }
 
 #[derive(Deserialize)]
-#[serde(try_from = "String")]
-struct ChatUserIdText(ChatUserId);
-
-impl TryFrom<String> for ChatUserIdText {
-    type Error = std::num::ParseIntError;
-
-    fn try_from(text: String) -> Result<Self, Self::Error> {
-        Ok(Self(ChatUserId(text.parse()?)))
-    }
-}
-
-#[derive(Deserialize)]
 struct ChatAccountAnswer {
     #[serde(rename = "chatUserId")]
-    chat_user_id: Option<ChatUserIdText>,
+    chat_user_id: Option<LeagueSiteUser>,
 }
 
 #[derive(Deserialize)]
 struct HeldChatAccountAnswer {
     #[serde(rename = "chatUserId")]
-    chat_user_id: ChatUserIdText,
+    chat_user_id: LeagueSiteUser,
 }
 
 #[derive(Serialize)]
@@ -337,27 +326,27 @@ impl Heltour {
     pub async fn chat_user_of(
         &self,
         account: &lichess::UserId,
-    ) -> Result<Option<ChatUserId>, ChatAccountError> {
+    ) -> Result<Option<LeagueSiteUser>, ChatAccountError> {
         let response = self.chat_account(Method::GET, account).send().await?;
         if response.status() == StatusCode::NOT_FOUND {
             return Ok(None);
         }
         let answer: ChatAccountAnswer = response.error_for_status()?.json().await?;
-        Ok(answer.chat_user_id.map(|held| held.0))
+        Ok(answer.chat_user_id)
     }
 
     pub async fn link_chat_user(
         &self,
         account: &lichess::UserId,
         chat_user: ChatUserId,
-    ) -> Result<ChatUserId, ChatAccountError> {
+    ) -> Result<LeagueSiteUser, ChatAccountError> {
         let response = self
             .chat_user_change(Method::PUT, account, chat_user)
             .send()
             .await?;
         let answer: HeldChatAccountAnswer =
             accepting(response, StatusCode::CONFLICT)?.json().await?;
-        Ok(answer.chat_user_id.0)
+        Ok(answer.chat_user_id)
     }
 
     pub async fn unlink_chat_user(

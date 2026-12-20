@@ -9,8 +9,8 @@ use tokio::sync::mpsc;
 use url::Url;
 
 use crate::accounts::{
-    self, Accounts, ChatAccounts, Choice, Holding, LeagueName, LinkOutcome, NamedLeague, PageToken,
-    PostgresAccounts, PublicUrl, Row, Rule, Slot,
+    self, Accounts, ChatAccounts, Choice, Holder, Holding, LeagueName, LeagueSiteUser, LinkOutcome,
+    NamedLeague, PageToken, PostgresAccounts, PublicUrl, Row, Rule, Slot,
 };
 use crate::chat::{ChatUser, ChatUserId, FullName};
 use crate::game_monitor::{self, Fixture, League};
@@ -135,7 +135,9 @@ pub async fn link(
 #[derive(Clone, Copy, Debug)]
 pub enum LeagueSite {
     Empty,
-    HeldBy(ChatUserId),
+    Linked,
+    LinkedToAnother,
+    OldSlackAccount,
     Unreachable,
 }
 
@@ -143,12 +145,25 @@ pub enum LeagueSite {
 #[error("the league site is unreachable")]
 pub struct Unreachable;
 
+pub fn league_site_user(id: &str) -> LeagueSiteUser {
+    LeagueSiteUser::try_new(id).unwrap()
+}
+
 impl LeagueSite {
-    const fn answer(self) -> Result<Option<ChatUserId>, Unreachable> {
+    fn answer(self) -> Result<Holder, Unreachable> {
         match self {
-            Self::Empty => Ok(None),
-            Self::HeldBy(holder) => Ok(Some(holder)),
+            Self::Empty => Ok(Holder::Nobody),
+            Self::Linked => Ok(Holder::ThisChatUser),
+            Self::LinkedToAnother => Ok(Holder::AnotherChatUser(league_site_user("24"))),
+            Self::OldSlackAccount => Ok(Holder::OldSlackAccount(league_site_user("U024BE7LH"))),
             Self::Unreachable => Err(Unreachable),
+        }
+    }
+
+    fn answer_to_claim(self) -> Result<Holder, Unreachable> {
+        match self {
+            Self::Empty => Ok(Holder::ThisChatUser),
+            held => held.answer(),
         }
     }
 }
@@ -159,16 +174,17 @@ impl ChatAccounts for LeagueSite {
     fn holder(
         &self,
         _: &UserId,
-    ) -> impl Future<Output = Result<Option<ChatUserId>, Unreachable>> + Send {
+        _: ChatUserId,
+    ) -> impl Future<Output = Result<Holder, Unreachable>> + Send {
         std::future::ready(self.answer())
     }
 
     fn claim(
         &self,
         _: &UserId,
-        chat_user: ChatUserId,
-    ) -> impl Future<Output = Result<ChatUserId, Unreachable>> + Send {
-        std::future::ready(self.answer().map(|holder| holder.unwrap_or(chat_user)))
+        _: ChatUserId,
+    ) -> impl Future<Output = Result<Holder, Unreachable>> + Send {
+        std::future::ready(self.answer_to_claim())
     }
 
     fn release(

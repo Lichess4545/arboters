@@ -1,5 +1,6 @@
 use std::collections::{BTreeMap, BTreeSet};
 
+use crate::chat::ChatUserId;
 use crate::game_monitor::League;
 use crate::lichess;
 
@@ -80,12 +81,19 @@ impl NewLink {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
+pub struct OwnedAccount {
+    pub account: lichess::UserId,
+    pub owner: ChatUserId,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub enum LinkOutcome {
     Linked(NewLink),
     AlreadyLinked,
     NotOffered,
     OwnedByAnother,
     OwnedByAnotherOnLeagueSite(lichess::UserId),
+    OldSlackAccountOnLeagueSite(lichess::UserId),
     LeagueSiteUnavailable,
 }
 

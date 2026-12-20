@@ -9,7 +9,8 @@ use crate::lichess;
 
 use super::{
     Accounts, AccountsError, Choice, LeagueAccount, LeagueName, LeagueRules, LinkOutcome, Links,
-    Login, NamedLeague, NewLink, PageToken, Rule, Rules, Sharing, Slot, UnlinkOutcome, Unlinking,
+    Login, NamedLeague, NewLink, OwnedAccount, PageToken, Rule, Rules, Sharing, Slot,
+    UnlinkOutcome, Unlinking,
 };
 
 #[derive(Clone, Debug)]
@@ -424,6 +425,24 @@ impl Accounts for PostgresAccounts {
             slot: stored_slot(taken.league_source, taken.league_key)?,
             verifier: lichess::CodeVerifier::new(taken.code_verifier),
         }))
+    }
+
+    async fn owners(&self) -> Result<Vec<OwnedAccount>, AccountsError> {
+        let owners = sqlx::query!(
+            "SELECT lichess_user_id, chat_user_id FROM lichess_account_owners ORDER BY lichess_user_id"
+        )
+        .fetch_all(&self.pool)
+        .await?;
+        Ok(owners
+            .into_iter()
+            .map(|owner| {
+                Ok(OwnedAccount {
+                    account: lichess::UserId::try_new(owner.lichess_user_id)
+                        .map_err(undecodable)?,
+                    owner: stored_chat_user(owner.chat_user_id)?,
+                })
+            })
+            .collect::<Result<_, sqlx::Error>>()?)
     }
 
     async fn rules(&self) -> Result<LeagueRules, AccountsError> {

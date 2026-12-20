@@ -1,10 +1,10 @@
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 use maud::{DOCTYPE, Markup, PreEscaped, html};
 
 use super::Outcome;
 use crate::accounts::{
-    AccountsPage, Holding, LinkOutcome, PageLink, PageToken, Row, Slot, Unlinking,
+    AccountsPage, Holding, LeagueSiteStatus, LinkOutcome, PageLink, PageToken, Row, Slot, Unlinking,
 };
 use crate::chat::ChatUser;
 use crate::lichess;
@@ -67,6 +67,10 @@ const ONE_ACCOUNT_SHARED: &str = "One Lichess account is shared by every league,
 const SHARED_ACCOUNT: &str = "Shared account";
 const SEPARATE_ACCOUNT: &str = "Allows a separate account";
 const UNLINK_TO_CHANGE: &str = "To change an account, unlink it first.";
+const LINKED_ON_LEAGUE_SITE: &str = "Linked on the league site";
+const LINKED_TO_ANOTHER_ON_LEAGUE_SITE: &str =
+    "The league site links it to someone else. Contact a moderator.";
+const LEAGUE_SITE_UNCHECKED: &str = "Couldn't check the league site right now.";
 
 fn page(title: &str, body: &Markup) -> Markup {
     html! {
@@ -125,7 +129,7 @@ pub fn accounts(
                     }
                 }
                 tbody {
-                    @for row in rows { (league_row(token, row, &accounts_page.held_by_others, lichess)) }
+                    @for row in rows { (league_row(token, row, &accounts_page.league_site, lichess)) }
                 }
             }
         },
@@ -145,7 +149,7 @@ const fn unlinkable(row: &Row) -> bool {
 fn league_row(
     token: &PageToken,
     row: &Row,
-    held_by_others: &BTreeSet<lichess::UserId>,
+    league_site: &BTreeMap<lichess::UserId, LeagueSiteStatus>,
     lichess: &lichess::Api,
 ) -> Markup {
     let slot = row.slot();
@@ -167,8 +171,8 @@ fn league_row(
                 Holding::Linked { account, unlinking } => {
                     td {
                         a href=(lichess.profile(account)) { (account) }
-                        @if held_by_others.contains(account) {
-                            div class="alert" data-variant="destructive" { h2 { (held_by_another(account)) } }
+                        @if let Some(status) = league_site.get(account) {
+                            (league_site_status(account, *status))
                         }
                     }
                     td { div class="actions" { (linked_action(token, row, &slot, *unlinking)) } }
@@ -180,6 +184,21 @@ fn league_row(
             }
         }
     }
+}
+
+fn league_site_status(account: &lichess::UserId, status: LeagueSiteStatus) -> Markup {
+    match status {
+        LeagueSiteStatus::Linked => html! { div class="league-site" { (LINKED_ON_LEAGUE_SITE) } },
+        LeagueSiteStatus::HeldByAnother => attention(LINKED_TO_ANOTHER_ON_LEAGUE_SITE),
+        LeagueSiteStatus::OldSlackAccount => attention(&old_slack_account(account)),
+        LeagueSiteStatus::Unchecked => {
+            html! { div class="league-site" { (LEAGUE_SITE_UNCHECKED) } }
+        }
+    }
+}
+
+fn attention(note: &str) -> Markup {
+    html! { div class="alert" data-variant="destructive" { h2 { (note) } } }
 }
 
 fn linked_action(token: &PageToken, row: &Row, slot: &Slot, unlinking: Unlinking) -> Markup {
@@ -277,6 +296,7 @@ pub fn outcome(
         Outcome::Link(LinkOutcome::NotOffered) => ("Not linked", "That league is no longer open for linking, so nothing changed.".to_owned()),
         Outcome::Link(LinkOutcome::OwnedByAnother) => ("Not linked", "That Lichess account is linked to someone else. Ask a moderator if it's yours.".to_owned()),
         Outcome::Link(LinkOutcome::OwnedByAnotherOnLeagueSite(account)) => ("Not linked", held_by_another(account)),
+        Outcome::Link(LinkOutcome::OldSlackAccountOnLeagueSite(account)) => ("Not linked", old_slack_account(account)),
         Outcome::Link(LinkOutcome::LeagueSiteUnavailable) => ("Not linked", "We couldn't reach the league site, so nothing changed. Please try again later.".to_owned()),
         Outcome::NotSignedIn => ("Not signed in", "You didn't sign in with Lichess, so nothing changed.".to_owned()),
         Outcome::LichessFailed => ("Something went wrong", "Lichess didn't tell us which account you signed in with, so nothing changed. Please try again.".to_owned()),
@@ -295,6 +315,12 @@ pub fn outcome(
 
 fn held_by_another(account: &lichess::UserId) -> String {
     format!("The league site links {account} to someone else. Contact a moderator.")
+}
+
+fn old_slack_account(account: &lichess::UserId) -> String {
+    format!(
+        "The league site still has an old Slack account for {account}. Contact a moderator to update it."
+    )
 }
 
 const fn already_linked(slot: &Slot) -> &'static str {

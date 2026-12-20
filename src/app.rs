@@ -598,6 +598,8 @@ impl Linking {
             ),
             conversations.inbox.clone().recipient(),
         ));
+        let filling = linking.clone();
+        tokio::spawn(async move { filling.fill_league_site().await });
         Self { commands, linker }
     }
 
