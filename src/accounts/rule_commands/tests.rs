@@ -161,11 +161,16 @@ async fn members_cannot_set_or_list_rules_nor_hear_about_them(pool: PgPool) {
 }
 
 #[sqlx::test]
-async fn a_moderator_asking_for_help_hears_about_league_rules(pool: PgPool) {
+async fn a_moderator_asking_for_help_sees_the_league_line_and_its_page(pool: PgPool) {
     let commands = started(pool);
 
     assert!(
         reply(&commands, said(MODERATOR, "help"))
+            .await
+            .contains("- `league`: ")
+    );
+    assert!(
+        reply(&commands, said(MODERATOR, "help league"))
             .await
             .contains("`league rules`")
     );

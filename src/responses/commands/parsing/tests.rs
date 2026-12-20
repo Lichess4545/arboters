@@ -1,5 +1,6 @@
 use super::*;
 use crate::chat::MessageId;
+use crate::commands::Help;
 
 const LINK: &str =
     "https://chess.zulipchat.example.com/#narrow/channel/7-chess/topic/games/near/1234";
@@ -18,7 +19,7 @@ fn phrase(text: &str) -> Phrase {
 
 #[test]
 fn only_help_and_response_commands_are_recognized() {
-    assert_eq!(parse("help", &site()), Some(Action::Help));
+    assert_eq!(parse("help", &site()), Some(Action::Help(Help::Contents)));
     assert_eq!(
         parse("tell me when a-game-starts in classical", &site()),
         None

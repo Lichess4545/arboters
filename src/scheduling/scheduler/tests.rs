@@ -552,11 +552,13 @@ async fn a_mention_naming_no_pairing_is_answered(pool: PgPool) {
 async fn help_is_answered_and_other_commands_are_unrecognized(pool: PgPool) {
     let chat = Chat::start(pool, &[]).await;
 
-    assert!(
-        chat.direct("help")
-            .await
-            .starts_with("To schedule your game, send `schedule")
-    );
+    assert!(chat.direct("help").await.contains("- `schedule`: "));
+    for text in ["help schedule", "help reschedule", "help shedule"] {
+        assert!(
+            chat.direct(text).await.starts_with("**Scheduling**"),
+            "{text}"
+        );
+    }
     assert_eq!(
         chat.direct("tell me when a game starts in lonewolf").await,
         UNRECOGNIZED

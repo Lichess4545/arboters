@@ -11,15 +11,27 @@ use url::Url;
 
 use crate::chat::spelling::Found;
 use crate::chat::{
-    ChannelName, ChatUserId, Conversation, IncomingMessage, MessageId, OutgoingMessage, Revision,
-    Role, TopicName,
+    ChannelName, ChatUserId, Conversation, IncomingMessage, MessageId, Revision, Role, TopicName,
 };
-use crate::commands::{Handling, Listener};
+use crate::commands::{Entry, Handling, Help, Listener, Section};
 use crate::heltour::{ActiveLeagues, League, league, quoted_tags};
 
 use super::model::{Event, NewSubscription, Remover, SubscriptionId, SubscriptionSource};
 use super::{Subscriptions, SubscriptionsError};
 use parsing::{Audience, Draft, IS_OVER, IS_SCHEDULED, Mistake, Problem, STARTS, Tell, parse};
+
+const CONTENTS: [Entry; 2] = [
+    Entry {
+        section: Section::Everyone,
+        command: "tell",
+        summary: "hear about games in a league",
+    },
+    Entry {
+        section: Section::Everyone,
+        command: "subscription",
+        summary: "list and remove subscriptions",
+    },
+];
 
 #[derive(Debug)]
 pub struct SubscriptionCommands<R> {
@@ -32,7 +44,7 @@ pub struct SubscriptionCommands<R> {
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Action {
-    Help,
+    Help(Help<()>),
     Tell(Tell),
     List,
     Remove(SubscriptionId),
@@ -98,9 +110,10 @@ impl<R: Subscriptions> SubscriptionCommands<R> {
         }
     }
 
-    async fn answer(&mut self, asker: &Asker, action: Action) -> Option<String> {
+    async fn answer(&mut self, asker: &Asker, action: Action) -> Handling {
         let outcome = match action {
-            Action::Help => Ok(self.help(asker)),
+            Action::Help(Help::Contents) => return Handling::Contents(&CONTENTS),
+            Action::Help(Help::Page(())) => Ok(self.help(asker)),
             Action::Tell(tell) => match self.request(asker, tell) {
                 Ok(subscription) => self.subscribe(asker, subscription).await,
                 Err(refusal) => Ok(self.unchanged(asker, refusal)),
@@ -109,14 +122,16 @@ impl<R: Subscriptions> SubscriptionCommands<R> {
             Action::Remove(id) => self.remove(asker, id).await,
             Action::Mistake(mistake) => Ok(self.unchanged(asker, self.explain(asker, mistake))),
             Action::EditedAway => {
-                return self.earlier_subscription(asker).map(|id| {
-                    format!(
-                        "Subscription `{id}` is unchanged. Send `help` to see the commands I know."
-                    )
-                });
+                return self
+                    .earlier_subscription(asker)
+                    .map_or(Handling::Declined, |id| {
+                        Handling::answered(format!(
+                            "Subscription `{id}` is unchanged. Send `help` to see the commands I know."
+                        ))
+                    });
             }
         };
-        Some(outcome.unwrap_or_else(|error| {
+        Handling::answered(outcome.unwrap_or_else(|error| {
             tracing::error!(error = %error, cause = ?std::error::Error::source(&error), "subscription command failed");
             "Something went wrong on my side. Please try again later.".to_owned()
         }))
@@ -258,8 +273,8 @@ impl<R: Subscriptions> SubscriptionCommands<R> {
         Ok(missing)
     }
 
-    fn permissions(asker: &Asker) -> String {
-        let removing = match (remover(asker), &asker.reply_to) {
+    fn permissions(asker: &Asker) -> &'static str {
+        match (remover(asker), &asker.reply_to) {
             (Remover::Moderator, _) => {
                 "You are a moderator, so you can remove any subscription from anywhere."
             }
@@ -269,45 +284,27 @@ impl<R: Subscriptions> SubscriptionCommands<R> {
             (Remover::Owner { .. }, Conversation::Direct { .. }) => {
                 "You can list and remove the subscriptions you made and the ones that send you direct messages."
             }
-        };
-        if asker.role.moderates() {
-            format!(
-                "{removing} You can also subscribe someone else with `tell @**user** when <event> in <league>`."
-            )
-        } else {
-            removing.to_owned()
         }
     }
 
-    fn example(&self) -> String {
-        self.active
-            .leagues
-            .first()
-            .map(|league| {
-                format!(
-                    "\nFor example: `tell me when {STARTS} in {}`, or `tell here when {IS_OVER} in {} for <lichess-player>`.",
-                    league.tag, league.tag
-                )
-            })
-            .unwrap_or_default()
-    }
-
     fn help(&self, asker: &Asker) -> String {
+        let league = self.active.example();
         format!(
-            "I know these commands:\n\
-             - `tell me when <event> in <league>` sends you a direct message about every game in the league.\n\
-             - `tell here when <event> in <league>` posts about every game in the topic where you send it.\n\
-             - `tell #**channel>topic** when <event> in <league>` posts about every game in that topic. To write the link, type `#` and pick the topic.\n\
-             - Moderators can send `tell @**user** when <event> in <league>` to send that user a direct message about every game in the league.\n\
-             - Add `for <lichess-player>` to the end of a `tell` command to hear about one player's games only.\n\
-             - `subscription list` lists the subscriptions that post in the topic where you send it. In a direct message, it lists the ones you made and the ones that send you direct messages.\n\
-             - `subscription remove <id>` removes a subscription.\n\
+            "**Subscriptions**\n\
+             Hear about the games in a league, in a direct message or in a topic.\n\
+             - `tell me when <event> in <league>` sends you a direct message about each game, like `tell me when {STARTS} in {league}`.\n\
+             - `tell here when <event> in <league>` posts about each game in the topic where you send it, like `tell here when {IS_OVER} in {league}`.\n\
+             - `tell #**channel>topic** when <event> in <league>` posts in that topic. To write the link, type `#` and pick the topic.\n\
+             - `tell @**user** when <event> in <league>` sends that user a direct message about each game. Only moderators can send it.\n\
+             - `subscription list` lists the subscriptions that post in the topic where you send it, or, in a direct message, the ones you made and the ones that send you direct messages.\n\
+             - `subscription remove <id>` removes a subscription, like `subscription remove 3`.\n\
              \n\
-             Subscriptions that post in a topic belong to everyone in that topic: anyone can list or remove them by sending the command there.\n\
-             `<event>` is `{STARTS}`, `{IS_OVER}`, or `{IS_SCHEDULED}`, and plain words such as `a game ends` work too. `<league>` is a league's tag, name, or time control. {}{}\n\
+             Add `for <lichess-player>` to a `tell` to hear about one player's games only.\n\
+             `<event>` is `{STARTS}`, `{IS_OVER}`, or `{IS_SCHEDULED}`, and plain words such as `a game ends` work too.\n\
+             `<league>` is a league's tag, name, or time control. {}\n\
+             Anyone in a topic can list and remove the subscriptions that post there.\n\
              {}",
             self.active.listed(),
-            self.example(),
             Self::permissions(asker)
         )
     }
@@ -492,11 +489,7 @@ impl<R: Subscriptions> Message<SubscriptionCommand> for SubscriptionCommands<R> 
         _: &mut Context<Self, Self::Reply>,
     ) -> Handling {
         self.active = self.active_leagues.borrow().clone();
-        self.answer(&asker, action)
-            .await
-            .map_or(Handling::Declined, |reply| {
-                Handling::Answered(OutgoingMessage::new(reply))
-            })
+        self.answer(&asker, action).await
     }
 }
 

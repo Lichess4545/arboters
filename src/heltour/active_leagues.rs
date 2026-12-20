@@ -49,6 +49,12 @@ impl ActiveLeagues {
         }
     }
 
+    pub(crate) fn example(&self) -> String {
+        self.leagues
+            .first()
+            .map_or_else(|| "<league>".to_owned(), |league| league.tag.to_string())
+    }
+
     pub(crate) fn not_active(&self, written: &impl fmt::Display) -> String {
         format!("`{written}` is not an active league. {}", self.listed())
     }

@@ -7,9 +7,9 @@ use kameo::actor::{ActorRef, Spawn};
 use kameo::message::{Context, Message};
 use tokio::sync::watch;
 
+use crate::chat::IncomingMessage;
 use crate::chat::spelling::Found;
-use crate::chat::{IncomingMessage, OutgoingMessage};
-use crate::commands::{Handling, Listener};
+use crate::commands::{Entry, Handling, Help, Listener, Section};
 use crate::game_monitor;
 use crate::heltour::ActiveLeagues;
 use crate::heltour::league::WrittenLeague;
@@ -20,17 +20,15 @@ use parsing::parse;
 const REFUSAL: &str = "Only moderators can set league rules.";
 const FAILURE: &str = "Something went wrong on my side. Please try again later.";
 const MISTAKE: &str = "Write it as `league <league> accounts shared`, `league <league> accounts separate`, `league <league> unlinking allowed`, `league <league> unlinking forbidden`, or `league rules`.";
-const HELP: &str = "As a moderator, you can also set how players link their Lichess accounts in a league:\n\
-     - `league <league> accounts shared` makes players play the league with the one Lichess account they share across leagues.\n\
-     - `league <league> accounts separate` lets players link a separate Lichess account for the league.\n\
-     - `league <league> unlinking allowed` lets players unlink their account, and `league <league> unlinking forbidden` stops them again.\n\
-     - `league rules` lists the leagues with rules of their own.\n\
-     \n\
-     Leagues share accounts and forbid unlinking unless set otherwise.";
+const CONTENTS: [Entry; 1] = [Entry {
+    section: Section::Moderators,
+    command: "league",
+    summary: "set how players link accounts in a league",
+}];
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Action {
-    Help,
+    Help(Help<()>),
     Set { league: WrittenLeague, rule: Rule },
     List,
     Mistake,
@@ -43,7 +41,7 @@ pub struct RuleCommand(Action);
 impl RuleCommand {
     fn new(message: &IncomingMessage, action: Option<Action>) -> Option<Self> {
         Some(Self(match action? {
-            Action::Help if !message.role.moderates() => return None,
+            Action::Help(_) if !message.role.moderates() => return None,
             _ if !message.role.moderates() => Action::Refused,
             action => action,
         }))
@@ -74,18 +72,19 @@ impl<A: Accounts> RuleCommands<A> {
         (rule_commands, listener)
     }
 
-    async fn answer(&self, RuleCommand(action): RuleCommand) -> String {
+    async fn answer(&self, RuleCommand(action): RuleCommand) -> Handling {
         let outcome = match action {
-            Action::Help => Ok(HELP.to_owned()),
+            Action::Help(Help::Contents) => return Handling::Contents(&CONTENTS),
+            Action::Help(Help::Page(())) => Ok(help(&self.active_leagues.borrow().example())),
             Action::Set { league, rule } => self.set(&league, rule).await,
             Action::List => self.list().await,
             Action::Mistake => Ok(MISTAKE.to_owned()),
             Action::Refused => Ok(REFUSAL.to_owned()),
         };
-        outcome.unwrap_or_else(|error| {
+        Handling::answered(outcome.unwrap_or_else(|error| {
             tracing::error!(error = %error, cause = ?std::error::Error::source(&error), "league rule command failed");
             FAILURE.to_owned()
-        })
+        }))
     }
 
     async fn set(&self, written: &WrittenLeague, rule: Rule) -> Result<String, AccountsError> {
@@ -115,6 +114,19 @@ impl<A: Accounts> RuleCommands<A> {
             lines.join("\n")
         ))
     }
+}
+
+fn help(league: &str) -> String {
+    format!(
+        "**League rules**\n\
+         Set how players link their Lichess accounts in a league.\n\
+         - `league <league> accounts shared` makes players play the league with the one Lichess account they share across leagues, like `league {league} accounts shared`.\n\
+         - `league <league> accounts separate` lets players link a separate Lichess account for the league, like `league {league} accounts separate`.\n\
+         - `league <league> unlinking allowed` lets players unlink their account, and `league <league> unlinking forbidden` stops them again, like `league {league} unlinking allowed`.\n\
+         - `league rules` lists the leagues with rules of their own.\n\
+         \n\
+         Leagues share accounts and forbid unlinking unless set otherwise."
+    )
 }
 
 fn in_effect(league: &game_monitor::League, rules: Rules) -> String {
@@ -163,7 +175,7 @@ impl<A: Accounts> Message<RuleCommand> for RuleCommands<A> {
         command: RuleCommand,
         _: &mut Context<Self, Self::Reply>,
     ) -> Handling {
-        Handling::Answered(OutgoingMessage::new(self.answer(command).await))
+        self.answer(command).await
     }
 }
 

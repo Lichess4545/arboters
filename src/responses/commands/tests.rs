@@ -321,15 +321,16 @@ async fn a_member_is_refused_every_response_command(pool: PgPool) {
 async fn help_shows_the_response_commands_to_moderators_only(pool: PgPool) {
     let bot = Bot::start(pool);
 
-    let member = bot.hear(MEMBER, Role::Member, dm_to(MEMBER), "help").await;
-    let moderator = bot.moderator_says("help").await;
+    let member = bot
+        .hear(MEMBER, Role::Member, dm_to(MEMBER), "help response")
+        .await;
+    let contents = bot.moderator_says("help").await;
+    let page = bot.moderator_says("help responses").await;
 
     assert_eq!(member, UNRECOGNIZED);
-    assert!(
-        moderator.starts_with("As a moderator, you can also save responses"),
-        "{moderator}"
-    );
-    assert!(moderator.contains("I wait 5s"), "{moderator}");
+    assert!(contents.contains("- `response`: "), "{contents}");
+    assert!(page.starts_with("**Responses**"), "{page}");
+    assert!(page.contains("I wait 5s"), "{page}");
 }
 
 #[sqlx::test]

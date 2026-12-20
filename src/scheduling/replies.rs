@@ -168,7 +168,16 @@ pub fn refused(refusal: Refusal, league: &League, asked: Asked) -> String {
     }
 }
 
-pub const HELP: &str = "To schedule your game, send `schedule <white> v <black> <date> <time> in <league>`, with both players' Lichess usernames and the time in UTC, like `schedule alice v bob wed 18:00 in <league>` or `schedule alice v bob nov 18 18:00 in <league>`. In a channel or topic registered for a league's scheduling, you can leave out `in <league>`, and you don't need to mention me: write `<white> v <black> <date> <time>` there.";
+pub fn help(league: &str) -> String {
+    format!(
+        "**Scheduling**\n\
+         Tell the league when your game will be played.\n\
+         - `schedule <white> v <black> <date> <time> in <league>` schedules your game, like `schedule alice v bob wed 18:00 in {league}` or `schedule alice v bob nov 18 18:00 in {league}`.\n\
+         - `<white> v <black> <date> <time>`, written in a channel or topic registered for a league's scheduling, schedules it without mentioning me, like `alice v bob wed 18:00`.\n\
+         \n\
+         Write both players' Lichess usernames, and the time in UTC. `reschedule` works like `schedule`, and in a registered channel or topic you can leave out `in <league>`."
+    )
+}
 
 #[cfg(test)]
 mod tests;
