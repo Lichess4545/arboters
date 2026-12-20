@@ -1,0 +1,14 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "\n        DELETE FROM lichess_account_owners AS owner\n        WHERE owner.chat_user_id = $1\n            AND NOT EXISTS (\n                SELECT FROM shared_accounts WHERE lichess_user_id = owner.lichess_user_id\n            )\n            AND NOT EXISTS (\n                SELECT FROM league_accounts WHERE lichess_user_id = owner.lichess_user_id\n            )\n        ",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Int8"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "b10300c849b86ecc1e8891d5abb7a93a0c87b3f5d709861914b0845c32bafae3"
+}

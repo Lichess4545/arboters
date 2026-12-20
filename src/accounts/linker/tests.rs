@@ -261,3 +261,16 @@ async fn a_user_who_joins_while_heltour_refuses_the_token_is_sent_nothing(pool: 
 
     assert_eq!(sent, Vec::<Form>::new());
 }
+
+#[sqlx::test]
+async fn a_player_whose_account_someone_else_has_linked_is_sent_a_link_to_link_their_account(
+    pool: PgPool,
+) {
+    let heltour = heltour_answering(alice_found()).await;
+    link(&pool, ChatUserId(24), &Slot::Shared, "alice", &[]).await;
+
+    let sent = join(&pool, &heltour, Some("alice@example.com")).await;
+
+    assert_asked_to_link(&pool, &sent).await;
+    assert_eq!(shared_account(&pool, NEWCOMER).await, None);
+}

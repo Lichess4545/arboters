@@ -84,6 +84,7 @@ pub enum LinkOutcome {
     Linked(NewLink),
     AlreadyLinked,
     NotOffered,
+    OwnedByAnother,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

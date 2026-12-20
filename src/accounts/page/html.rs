@@ -262,6 +262,7 @@ pub fn outcome(
         Outcome::Link(LinkOutcome::Linked(new)) => ("Account linked", format!("Your Lichess account {} is linked to {}.", new.account(), owner.name)),
         Outcome::Link(LinkOutcome::AlreadyLinked) => ("Already linked", already_linked(slot).to_owned()),
         Outcome::Link(LinkOutcome::NotOffered) => ("Not linked", "That league is no longer open for linking, so nothing changed.".to_owned()),
+        Outcome::Link(LinkOutcome::OwnedByAnother) => ("Not linked", "That Lichess account is linked to someone else. Ask a moderator if it's yours.".to_owned()),
         Outcome::NotSignedIn => ("Not signed in", "You didn't sign in with Lichess, so nothing changed.".to_owned()),
         Outcome::LichessFailed => ("Something went wrong", "Lichess didn't tell us which account you signed in with, so nothing changed. Please try again.".to_owned()),
     };

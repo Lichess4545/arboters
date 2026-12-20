@@ -518,6 +518,33 @@ async fn a_refused_sign_in_says_why(pool: PgPool) {
 }
 
 #[sqlx::test]
+async fn signing_in_with_an_account_someone_else_has_linked_says_so_without_naming_them(
+    pool: PgPool,
+) {
+    let site = Site::new(&pool).await;
+    link(
+        &pool,
+        ChatUserId(24),
+        &Slot::Shared,
+        "alice",
+        &site.open_leagues,
+    )
+    .await;
+    site.open_page_of(&chat_user(ChatUserId(24), "Bob")).await;
+    let sign_in = site.start_sign_in(SHARED).await;
+
+    let body = site.finish(&sign_in).await.body;
+
+    assert!(
+        body.contains(
+            "That Lichess account is linked to someone else. Ask a moderator if it's yours."
+        ),
+        "{body}"
+    );
+    assert!(!body.contains("Bob"), "{body}");
+}
+
+#[sqlx::test]
 async fn using_an_account_links_it_and_goes_back_to_the_page(pool: PgPool) {
     let site = Site::new(&pool).await;
     blindfold_separate(&pool).await;

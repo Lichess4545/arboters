@@ -1,0 +1,29 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "\n        INSERT INTO lichess_account_owners (lichess_user_id, chat_user_id) VALUES ($1, $2)\n        ON CONFLICT (lichess_user_id) DO UPDATE\n            SET chat_user_id = lichess_account_owners.chat_user_id\n        RETURNING chat_user_id\n        ",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "chat_user_id",
+        "type_info": "Int8",
+        "origin": {
+          "Table": {
+            "table": "lichess_account_owners",
+            "name": "chat_user_id"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Text",
+        "Int8"
+      ]
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "d53de37ed792aa4649fc0953583497f856eec4a2c443c237cc8d9741d0da03df"
+}
