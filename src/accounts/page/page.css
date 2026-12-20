@@ -85,6 +85,7 @@ th {
 }
 
 td a {
+  color: var(--primary);
   text-decoration: underline;
   text-underline-offset: 0.2em;
 }
