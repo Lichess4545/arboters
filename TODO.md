@@ -48,6 +48,4 @@ Subscriptions are league-scoped and their source is a player, a team, or the who
 
 ## Deployment
 
-- `Deploy` pins `deploy/prod/main.k`, but nothing applies it to the cluster yet. Choose Argo CD with a KCL plugin, Flux on rendered YAML, or `kubectl apply` from CI.
-- The pod expects a Secret named `arboters` holding `ARBOTERS_DATABASE__URL`, `ARBOTERS_LICHESS__TOKEN`, `ARBOTERS_HELTOUR__TOKEN`, `ARBOTERS_STATUS__CHANNEL`, the `ARBOTERS_ZULIP__*` settings, and optionally the `OTEL_*` variables.
 - The reporter always runs, so production reports games to heltour as soon as this is deployed, alongside Chesster. heltour's strict `update_pairing` refuses a second game or result for a pairing, so whichever reports first wins.

@@ -22,7 +22,6 @@ It contains: one line per module with what it depends on, and the flow of messag
 | `src/app/` | Config, database pool, telemetry, the HTTP server with the probes and account pages, and the wiring of every adapter and actor | everything |
 | `src/testing.rs` | What the tests share | |
 | `migrations/` | `sqlx` migrations | |
-| `deploy/` | Kubernetes resources in KCL: `arboters/` is the typed workload, `prod/main.k` pins the released version | |
 | `flake.nix` | The release build and the container images | |
 | `ci/` | Release hooks and the nixpkgs pin check | |
 

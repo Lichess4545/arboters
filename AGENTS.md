@@ -85,7 +85,7 @@ Each guide starts with when to read it. Read only the ones your change needs.
 - [probes](agents/operations/probes.md): You touch `/livez`, `/readyz`, or what the health check reads.
 - [devenv](agents/operations/devenv.md): You need to start services, run arboters, or run a check.
 - [database](agents/operations/database.md): You add a migration, regenerate `.sqlx/`, or reset the local database.
-- [release-and-deploy](agents/operations/release-and-deploy.md): You release, deploy, or change the Kubernetes resources or the container image.
+- [release-and-deploy](agents/operations/release-and-deploy.md): You release, or change the container image or how it is published.
 - [pins](agents/operations/pins.md): You update `flake.lock`, `devenv.lock`, the Rust toolchain, or Postgres.
 
 ### contributing
