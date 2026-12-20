@@ -3,7 +3,7 @@ use crate::commands::asked_for_help;
 use crate::heltour::league::WrittenLeague;
 
 use super::super::{Rule, Sharing, Unlinking};
-use super::Action;
+use super::{Action, Page};
 
 const RULES: &str = "rules";
 const ACCOUNTS: [&str; 2] = ["accounts", "account"];
@@ -11,12 +11,14 @@ const UNLINKING: &str = "unlinking";
 const VERBS: [&str; 2] = ["is", "are"];
 
 pub fn parse(text: &str) -> Option<Action> {
-    if let Some(help) = asked_for_help(text, [("league", ())]) {
+    if let Some(help) = asked_for_help(text, [("leagues", Page::Leagues), ("league", Page::Rules)])
+    {
         return Some(Action::Help(help));
     }
     let lowered = text.to_lowercase();
     let words: Vec<&str> = lowered.split_whitespace().collect();
     match words.as_slice() {
+        ["leagues"] => Some(Action::Leagues),
         ["league", rest @ ..] => Some(league(rest).unwrap_or(Action::Mistake)),
         _ => None,
     }
