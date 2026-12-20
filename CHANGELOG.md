@@ -4,6 +4,20 @@ Rendered by [git-cliff](https://git-cliff.org) from the conventional commits
 behind each tag. `release` rewrites this file in full on every release, so an
 edit made here is lost — edit the commit messages instead.
 
+## v0.3.0 — 2026-12-20
+
+### Features
+
+- **accounts**: link a Lichess account per league ([#35](https://github.com/Lichess4545/arboters/pull/35)) ([6f8f121](https://github.com/Lichess4545/arboters/commit/6f8f121e945897087c205b002c4a3a7d13ca0335))
+- **accounts**: link accounts by signing in with Lichess ([#33](https://github.com/Lichess4545/arboters/pull/33)) ([cfa3df9](https://github.com/Lichess4545/arboters/commit/cfa3df9d394fe6cde3a943b156d9c5324592e886))
+- **league_channels**: register channels and topics with leagues ([#37](https://github.com/Lichess4545/arboters/pull/37)) ([2105598](https://github.com/Lichess4545/arboters/commit/2105598e74dc4c5e6f33b772cf395081528aa29d))
+- **scheduling**: schedule games from chat ([#34](https://github.com/Lichess4545/arboters/pull/34)) ([9e2f28a](https://github.com/Lichess4545/arboters/commit/9e2f28a4f16740ef6a21f469850128b28066e337))
+- **subscriptions**: tell subscribers when a game is scheduled ([#38](https://github.com/Lichess4545/arboters/pull/38)) ([3ac076c](https://github.com/Lichess4545/arboters/commit/3ac076c50aa5f8cc17151b9dd489fd8f1eecdffe))
+
+### Tooling
+
+- **deploy**: deploy production 0.2.0 ([9a70556](https://github.com/Lichess4545/arboters/commit/9a7055693b09e89b063292c1b195ae99a5b6a132))
+
 ## v0.2.0 — 2026-12-14
 
 ### Features
