@@ -55,6 +55,13 @@ fn is_slug(candidate: &str) -> bool {
 )]
 pub struct Name(String);
 
+#[nutype(
+    sanitize(with = |written: String| written.split_whitespace().collect::<Vec<_>>().join(" ").to_lowercase()),
+    validate(not_empty),
+    derive(Debug, Clone, PartialEq, Eq, Deref, Display)
+)]
+pub(crate) struct WrittenLeague(String);
+
 #[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct League {

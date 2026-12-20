@@ -5,6 +5,7 @@ mod api;
 mod config;
 pub mod league;
 mod pairing;
+mod players;
 pub mod sync;
 pub mod team;
 
