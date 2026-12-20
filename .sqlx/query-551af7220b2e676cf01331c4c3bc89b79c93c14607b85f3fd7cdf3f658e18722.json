@@ -1,0 +1,40 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "\n            SELECT chat_user_id, chat_user_name FROM account_pages\n            WHERE token_sha256 = $1 AND expires_at > now()\n            ",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "chat_user_id",
+        "type_info": "Int8",
+        "origin": {
+          "Table": {
+            "table": "account_pages",
+            "name": "chat_user_id"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "chat_user_name",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "account_pages",
+            "name": "chat_user_name"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Bytea"
+      ]
+    },
+    "nullable": [
+      false,
+      false
+    ]
+  },
+  "hash": "551af7220b2e676cf01331c4c3bc89b79c93c14607b85f3fd7cdf3f658e18722"
+}

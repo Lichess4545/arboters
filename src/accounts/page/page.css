@@ -1,0 +1,144 @@
+body {
+  font-size: 1rem;
+  line-height: 1.55;
+}
+
+h1, h2, h3, p {
+  font-family: var(--font-serif);
+}
+
+main {
+  max-width: 56rem;
+  margin-inline: auto;
+  padding: 3rem 1rem;
+}
+
+.card,
+.table {
+  font-size: 1rem;
+  line-height: 1.55;
+}
+
+.card {
+  gap: 1rem;
+  padding-block: 2rem;
+}
+
+.card > header,
+.card > section {
+  padding-inline: 2rem;
+}
+
+.card > header > h1 {
+  font-size: 1.75rem;
+  font-weight: 700;
+  line-height: 1.2;
+}
+
+.card > section {
+  display: grid;
+  gap: 1rem;
+}
+
+.card > section > .actions {
+  margin-top: 0.5rem;
+}
+
+.alert,
+.alert > section {
+  font-size: 0.95rem;
+}
+
+.alert > h2 {
+  font-weight: 600;
+}
+
+.btn {
+  font-size: 0.95rem;
+  padding-inline: 1rem;
+}
+
+th {
+  font-family: "Alegreya Sans SC", var(--font-sans);
+  font-size: 0.85rem;
+  font-weight: 500;
+  letter-spacing: 0.04em;
+}
+
+.table {
+  table-layout: fixed;
+  width: 100%;
+}
+
+.table th:nth-child(1) {
+  width: 21%;
+}
+
+.table th:nth-child(2) {
+  width: 20%;
+}
+
+.table td {
+  padding-block: 0.75rem;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
+td a {
+  text-decoration: underline;
+  text-underline-offset: 0.2em;
+}
+
+.actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+  align-items: center;
+}
+
+.actions form {
+  display: contents;
+}
+
+.not-linked {
+  color: var(--muted-foreground);
+}
+
+@media (max-width: 40rem) {
+  main {
+    padding-block: 1.5rem;
+  }
+
+  .card {
+    padding-block: 1.25rem;
+  }
+
+  .card > header,
+  .card > section {
+    padding-inline: 1rem;
+  }
+
+  .table thead {
+    display: none;
+  }
+
+  .table,
+  .table tbody,
+  .table td {
+    display: block;
+  }
+
+  .table tr {
+    display: grid;
+    gap: 0.5rem;
+    padding-block: 1rem;
+  }
+
+  .table td {
+    padding: 0;
+  }
+
+  .table td:first-child {
+    font-weight: 600;
+  }
+}

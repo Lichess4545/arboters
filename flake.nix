@@ -27,6 +27,7 @@
         };
         version = (lib.importTOML ./Cargo.toml).workspace.package.version;
         httpPort = 8080;
+        accountsPort = 8081;
 
         src = lib.fileset.toSource {
           root = ./.;
@@ -63,12 +64,17 @@
           config = {
             Cmd = [ "arboters" ];
             User = "65534:65534";
-            ExposedPorts."${toString httpPort}/tcp" = { };
+            ExposedPorts = {
+              "${toString httpPort}/tcp" = { };
+              "${toString accountsPort}/tcp" = { };
+            };
             Env = [
               "HOME=/tmp"
               "SSL_CERT_FILE=/etc/ssl/certs/ca-bundle.crt"
               "ARBOTERS_HTTP__HOST=0.0.0.0"
               "ARBOTERS_HTTP__PORT=${toString httpPort}"
+              "ARBOTERS_ACCOUNTS__HOST=0.0.0.0"
+              "ARBOTERS_ACCOUNTS__PORT=${toString accountsPort}"
             ];
             Labels = {
               "org.opencontainers.image.source" = "https://github.com/Lichess4545/arboters";

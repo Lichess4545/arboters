@@ -1,0 +1,21 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "\n            WITH expired AS (DELETE FROM lichess_logins WHERE expires_at <= now())\n            INSERT INTO lichess_logins\n                (state, chat_user_id, chat_user_name, league_source, league_key, league_name,\n                code_verifier, expires_at)\n            VALUES ($1, $2, $3, $4, $5, $6, $7, now() + $8)\n            ",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Text",
+        "Int8",
+        "Text",
+        "Text",
+        "Text",
+        "Text",
+        "Text",
+        "Interval"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "91484492e9a56057634aaddfba96089d22b9397f1d814c3c03819c27399e1a3c"
+}

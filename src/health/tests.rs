@@ -8,7 +8,7 @@ use wiremock::matchers::{body_string, method, path};
 use wiremock::{Mock, MockBuilder, MockServer, ResponseTemplate};
 
 use super::*;
-use crate::game_monitor::http_client;
+use crate::game_monitor::{http_client, http_client_without_redirects};
 use crate::heltour;
 use crate::zulip::BotEmail;
 
@@ -78,6 +78,7 @@ impl FakeServices {
         let site = Url::parse(&self.0.uri()).unwrap();
         lichess::Api::new(
             http_client().unwrap(),
+            http_client_without_redirects().unwrap(),
             &site,
             Some(SecretString::from(token)),
         )

@@ -6,7 +6,8 @@ use sqlx::PgPool;
 
 use super::*;
 use crate::chat::{
-    ChannelName, ChatUserId, CommandText, Conversation, MessageText, Revision, Role, TopicName,
+    ChannelName, ChatUserId, CommandText, Conversation, FullName, MessageText, Revision, Role,
+    TopicName,
 };
 use crate::commands::{Commands, UNRECOGNIZED};
 use crate::responses::PostgresResponses;
@@ -100,6 +101,7 @@ impl Bot {
                 id,
                 revision,
                 sender,
+                sender_name: FullName::try_new("Member").unwrap(),
                 role,
                 reply_to,
                 text: CommandText::new(text),
