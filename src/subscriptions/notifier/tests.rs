@@ -2,14 +2,16 @@ use std::sync::{Arc, Mutex};
 
 use kameo::actor::Spawn;
 use sqlx::PgPool;
+use time::macros::datetime;
 
 use super::*;
 use crate::chat::{
     ChannelName, ChatUserId, Conversation, DeliveryError, OutgoingMessage, TopicName,
 };
-use crate::game_monitor::{FixturesId, GameChange, GameEventKind, MatchedFixture};
+use crate::game_monitor::{FixturesId, GameChange, MatchedFixture};
 use crate::lichess;
-use crate::subscriptions::{NewSubscription, PostgresSubscriptions, SubscriptionSource};
+use crate::scheduling;
+use crate::subscriptions::{Event, NewSubscription, PostgresSubscriptions, SubscriptionSource};
 use crate::testing::{alice_vs_bob, fixture, tag, user_id};
 
 #[derive(Clone, Debug, Default)]
@@ -76,7 +78,7 @@ fn starts(league: &str, source: SubscriptionSource, target: Conversation) -> New
         requester: ChatUserId(1),
         league: tag(league),
         source,
-        event: GameEventKind::GameStarted,
+        event: Event::Started,
         target,
     }
 }
@@ -130,7 +132,7 @@ async fn deliveries(
 #[sqlx::test]
 async fn subscribers_of_both_players_to_the_event_receive_it_rendered(pool: PgPool) {
     let finishes = NewSubscription {
-        event: GameEventKind::GameFinished,
+        event: Event::Finished,
         ..starts("classical", of("alice"), direct_message(9))
     };
 
@@ -200,4 +202,50 @@ async fn league_subscribers_hear_once_about_every_game_their_league_pairs(pool: 
     .await;
 
     assert_eq!(delivered, announced([direct_message(7), games_topic()]));
+}
+
+#[sqlx::test]
+async fn subscribers_to_scheduled_games_hear_when_a_game_of_theirs_is_scheduled(pool: PgPool) {
+    let scheduled =
+        |league: &str, source: SubscriptionSource, target: Conversation| NewSubscription {
+            event: Event::Scheduled,
+            ..starts(league, source, target)
+        };
+    let stored = PostgresSubscriptions::new(pool);
+    for subscription in [
+        scheduled("classical", of("bob"), direct_message(7)),
+        scheduled("classical", SubscriptionSource::League, games_topic()),
+        scheduled("rapid", of("bob"), direct_message(8)),
+        starts("classical", of("bob"), direct_message(9)),
+    ] {
+        stored.subscribe(subscription).await.unwrap();
+    }
+    let messenger = RecordingMessenger::default();
+    let notifier = Notifier::spawn((
+        Notifier::new(
+            stored,
+            messenger.clone(),
+            lichess::Config::default().base_url,
+        ),
+        broadcast::channel(1).1,
+    ));
+    let game = GameScheduled {
+        league: tag("classical").monitored(),
+        pairing: scheduling::Pairing {
+            white: user_id("alice"),
+            black: user_id("bob"),
+        },
+        at: datetime!(2026-11-11 18:00 UTC),
+    };
+
+    notifier.ask(game.clone()).await.unwrap();
+
+    let notification = render_scheduled(&game);
+    assert_eq!(
+        messenger.deliveries(),
+        [
+            (direct_message(7), notification.clone()),
+            (games_topic(), notification)
+        ]
+    );
 }

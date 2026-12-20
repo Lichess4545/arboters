@@ -14,6 +14,22 @@ impl fmt::Display for SubscriptionId {
     }
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum Event {
+    Started,
+    Finished,
+    Scheduled,
+}
+
+impl From<GameEventKind> for Event {
+    fn from(kind: GameEventKind) -> Self {
+        match kind {
+            GameEventKind::GameStarted => Self::Started,
+            GameEventKind::GameFinished => Self::Finished,
+        }
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum SubscriptionSource {
     Player(lichess::UserId),
@@ -26,7 +42,7 @@ pub struct NewSubscription {
     pub requester: ChatUserId,
     pub league: league::Tag,
     pub source: SubscriptionSource,
-    pub event: GameEventKind,
+    pub event: Event,
     pub target: Conversation,
 }
 
@@ -36,7 +52,7 @@ pub struct Subscription {
     pub requester: ChatUserId,
     pub league: league::Tag,
     pub source: SubscriptionSource,
-    pub event: GameEventKind,
+    pub event: Event,
     pub target: Conversation,
 }
 

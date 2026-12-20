@@ -78,7 +78,8 @@
             "kind": {
               "Enum": [
                 "game_started",
-                "game_finished"
+                "game_finished",
+                "game_scheduled"
               ]
             }
           }

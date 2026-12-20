@@ -32,7 +32,7 @@ fn subscription(
         requester: ChatUserId(requester),
         league: tag("team4545"),
         source,
-        event: GameEventKind::GameStarted,
+        event: Event::Started,
         target,
     }
 }
@@ -51,11 +51,7 @@ async fn subscribed(
 async fn targets_of_alice_vs_bob(subscriptions: &PostgresSubscriptions) -> BTreeSet<Conversation> {
     let [alice, bob] = ["alice", "bob"].map(user_id);
     subscriptions
-        .targets_for(
-            &[&tag("team4545")],
-            GameEventKind::GameStarted,
-            [&alice, &bob],
-        )
+        .targets_for(&[&tag("team4545")], Event::Started, [&alice, &bob])
         .await
         .unwrap()
 }
@@ -139,7 +135,7 @@ async fn subscriptions_in_another_league_are_not_targets(pool: PgPool) {
 #[sqlx::test]
 async fn subscriptions_to_another_event_are_not_targets(pool: PgPool) {
     let finished = NewSubscription {
-        event: GameEventKind::GameFinished,
+        event: Event::Finished,
         ..subscription(1, player("alice"), direct_message(1))
     };
     let subscriptions = subscribed(pool, vec![finished]).await;
@@ -172,7 +168,7 @@ fn user_ids_beyond_the_storable_range_are_rejected() {
 async fn a_listed_subscription_reads_back_as_it_was_made(pool: PgPool) {
     let subscriptions = PostgresSubscriptions::new(pool);
     let made = NewSubscription {
-        event: GameEventKind::GameFinished,
+        event: Event::Finished,
         ..subscription(1, team("knights"), topic("games"))
     };
     let id = subscriptions.subscribe(made).await.unwrap();
@@ -184,7 +180,7 @@ async fn a_listed_subscription_reads_back_as_it_was_made(pool: PgPool) {
             requester: ChatUserId(1),
             league: tag("team4545"),
             source: team("knights"),
-            event: GameEventKind::GameFinished,
+            event: Event::Finished,
             target: topic("games"),
         }]
     );
