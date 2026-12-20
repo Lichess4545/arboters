@@ -64,7 +64,7 @@ in
 
   git-hooks.hooks.nixpkgs-pin = {
     enable = true;
-    entry = "ci/nixpkgs-pin.sh";
+    entry = "${pkgs.nushell}/bin/nu ci/nixpkgs-pin.nu";
     files = "^(flake|devenv)\\.lock$";
     pass_filenames = false;
   };
