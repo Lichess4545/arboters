@@ -15,8 +15,8 @@ use crate::accounts::{Holding, NamedLeague, PostgresAccounts, Row, Rule, Sharing
 use crate::chat::ChatUserId;
 use crate::game_monitor::{http_client, http_client_without_redirects};
 use crate::testing::{
-    accounts_config, chat_user, link, named_league, page_owner, public_url, set_rule,
-    shared_account, user_id,
+    LeagueSite, accounts_config, chat_user, link, named_league, page_owner, public_url, rows,
+    set_rule, shared_account, user_id,
 };
 
 const ALICE: ChatUserId = ChatUserId(23);
@@ -85,6 +85,7 @@ struct Site {
     lichess: MockServer,
     lifetime: Duration,
     open_leagues: Vec<NamedLeague>,
+    chat_accounts: LeagueSite,
 }
 
 impl Site {
@@ -94,6 +95,7 @@ impl Site {
             lichess: lichess_signing_in("alice").await,
             lifetime: LIFETIME,
             open_leagues: vec![team4545(), lonewolf(), blindfold()],
+            chat_accounts: LeagueSite::Empty,
         }
     }
 
@@ -104,8 +106,10 @@ impl Site {
             &Url::parse(&self.lichess.uri()).unwrap(),
             None,
         );
+        let accounts = PostgresAccounts::new(self.pool.clone());
         Pages::new(
-            PostgresAccounts::new(self.pool.clone()),
+            accounts.clone(),
+            Linking::new(accounts, self.chat_accounts),
             lichess,
             &accounts_config(self.lifetime),
             OpenLeagues::new({
@@ -235,20 +239,15 @@ async fn blindfold_separate(pool: &PgPool) {
 }
 
 async fn linked_in_blindfold(pool: &PgPool) -> bool {
-    PostgresAccounts::new(pool.clone())
-        .rows(ALICE, &[blindfold()])
-        .await
-        .unwrap()
-        .iter()
-        .any(|row| {
-            matches!(
-                row,
-                Row::Separate {
-                    holding: Holding::Linked { .. },
-                    ..
-                }
-            )
-        })
+    rows(pool, ALICE, &[blindfold()]).await.iter().any(|row| {
+        matches!(
+            row,
+            Row::Separate {
+                holding: Holding::Linked { .. },
+                ..
+            }
+        )
+    })
 }
 
 fn page_url(token: &PageToken) -> Url {
@@ -599,4 +598,55 @@ async fn an_unlink_goes_back_to_the_page_and_a_forbidden_one_is_refused(pool: Pg
         (StatusCode::SEE_OTHER, Some(page_url(&token)))
     );
     assert!(!linked_in_blindfold(&pool).await);
+}
+
+const BOB: ChatUserId = ChatUserId(24);
+
+async fn site_while(pool: &PgPool, chat_accounts: LeagueSite) -> Site {
+    Site {
+        chat_accounts,
+        ..Site::new(pool).await
+    }
+}
+
+#[sqlx::test]
+async fn an_account_the_league_site_links_to_someone_else_shows_an_alert_on_its_row(pool: PgPool) {
+    let site = site_while(&pool, LeagueSite::HeldBy(BOB)).await;
+    link(&pool, ALICE, &Slot::Shared, "alice", &site.open_leagues).await;
+    let token = site.open_page().await;
+
+    let body = site.get(&format!("/accounts/{token}")).await.body;
+
+    assert!(
+        body.contains(&format!(r#"<td><a href="{}/@/alice">alice</a><div class="alert" data-variant="destructive"><h2>The league site links alice to someone else. Contact a moderator.</h2></div></td>"#, site.lichess.uri())),
+        "{body}"
+    );
+}
+
+#[sqlx::test]
+async fn signing_in_with_an_account_the_league_site_links_to_someone_else_says_so(pool: PgPool) {
+    let site = site_while(&pool, LeagueSite::HeldBy(BOB)).await;
+    let sign_in = site.start_sign_in(SHARED).await;
+
+    let body = site.finish(&sign_in).await.body;
+
+    assert!(
+        body.contains("The league site links alice to someone else. Contact a moderator."),
+        "{body}"
+    );
+}
+
+#[sqlx::test]
+async fn signing_in_while_the_league_site_cannot_be_reached_asks_to_try_again_later(pool: PgPool) {
+    let site = site_while(&pool, LeagueSite::Unreachable).await;
+    let sign_in = site.start_sign_in(SHARED).await;
+
+    let body = site.finish(&sign_in).await.body;
+
+    assert!(
+        body.contains(
+            "We couldn't reach the league site, so nothing changed. Please try again later."
+        ),
+        "{body}"
+    );
 }

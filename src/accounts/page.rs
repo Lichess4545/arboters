@@ -15,8 +15,8 @@ use crate::game_monitor::{League, league};
 use crate::lichess::{self, Account, AuthorizationCode, CodeVerifier, OAuthClient};
 
 use super::{
-    Accounts, AccountsError, Choice, Config, LinkOutcome, Login, OpenLeagues, PageLink, PageLinks,
-    PageToken, Slot, UnlinkOutcome,
+    Accounts, AccountsError, ChatAccounts, Choice, Config, LinkOutcome, Linking, Login,
+    OpenLeagues, PageLink, PageLinks, PageToken, Slot, UnlinkOutcome,
 };
 
 const PAGE_ROUTE: &str = "/accounts/{token}";
@@ -27,8 +27,9 @@ const SIGNED_IN_PATH: &str = "lichess/signed-in";
 const LOGIN_COOKIE: &str = "arboters_lichess_login";
 
 #[derive(Clone, Debug)]
-pub struct Pages<A> {
+pub struct Pages<A, C> {
     accounts: A,
+    linking: Linking<A, C>,
     links: PageLinks<A>,
     lichess: lichess::Api,
     client: OAuthClient,
@@ -83,10 +84,11 @@ enum Outcome {
     LichessFailed,
 }
 
-impl<A: Accounts> Pages<A> {
+impl<A: Accounts, C: ChatAccounts> Pages<A, C> {
     #[must_use]
     pub fn new(
         accounts: A,
+        linking: Linking<A, C>,
         lichess: lichess::Api,
         config: &Config,
         open_leagues: OpenLeagues,
@@ -98,6 +100,7 @@ impl<A: Accounts> Pages<A> {
                 config.link_lifetime,
             ),
             accounts,
+            linking,
             lichess,
             client: OAuthClient {
                 id: config.lichess_client_id.clone(),
@@ -110,10 +113,10 @@ impl<A: Accounts> Pages<A> {
 
     pub fn router(self) -> Router {
         Router::new()
-            .route(PAGE_ROUTE, get(show::<A>).post(sign_in::<A>))
-            .route(UNLINK_ROUTE, post(unlink::<A>))
-            .route(USE_ROUTE, post(use_account::<A>))
-            .route(SIGNED_IN_ROUTE, get(signed_in::<A>))
+            .route(PAGE_ROUTE, get(show::<A, C>).post(sign_in::<A, C>))
+            .route(UNLINK_ROUTE, post(unlink::<A, C>))
+            .route(USE_ROUTE, post(use_account::<A, C>))
+            .route(SIGNED_IN_ROUTE, get(signed_in::<A, C>))
             .with_state(self)
     }
 
@@ -121,11 +124,11 @@ impl<A: Accounts> Pages<A> {
         let Some(owner) = self.accounts.page_owner(token).await? else {
             return Ok(expired());
         };
-        let rows = self
-            .accounts
-            .rows(owner.id, &self.open_leagues.now())
+        let page = self
+            .linking
+            .page(owner.id, &self.open_leagues.now())
             .await?;
-        Ok(html::accounts(&owner, token, &rows, &self.lichess).into_response())
+        Ok(html::accounts(&owner, token, &page, &self.lichess).into_response())
     }
 
     async fn sign_in(&self, token: &PageToken, slot: Slot) -> Result<Response, AccountsError> {
@@ -153,8 +156,8 @@ impl<A: Accounts> Pages<A> {
             return Ok(expired());
         };
         let open = self.open_leagues.now();
-        match self.accounts.unlink(owner.id, slot, &open).await? {
-            UnlinkOutcome::Unlinked | UnlinkOutcome::NotLinked => Ok(self.back_to(token)),
+        match self.linking.unlink(owner.id, slot, &open).await? {
+            UnlinkOutcome::Unlinked { .. } | UnlinkOutcome::NotLinked => Ok(self.back_to(token)),
             UnlinkOutcome::Forbidden => {
                 tracing::info!(user = owner.id.0, slot = ?slot, "an unlink was asked for that the leagues forbid");
                 Ok(StatusCode::FORBIDDEN.into_response())
@@ -173,7 +176,7 @@ impl<A: Accounts> Pages<A> {
         let slot = form.slot.into();
         let open = self.open_leagues.now();
         match self
-            .accounts
+            .linking
             .link(owner.id, &slot, &Choice::Use(form.account), &open)
             .await?
         {
@@ -181,6 +184,10 @@ impl<A: Accounts> Pages<A> {
             LinkOutcome::NotOffered | LinkOutcome::OwnedByAnother => {
                 tracing::info!(user = owner.id.0, slot = ?slot, "an account was used that the page did not offer");
                 Ok(StatusCode::NOT_FOUND.into_response())
+            }
+            refused @ (LinkOutcome::OwnedByAnotherOnLeagueSite(_)
+            | LinkOutcome::LeagueSiteUnavailable) => {
+                Ok(self.outcome(&Outcome::Link(refused), &slot, &owner).await)
             }
         }
     }
@@ -215,8 +222,12 @@ impl<A: Accounts> Pages<A> {
             None => Outcome::NotSignedIn,
             Some(code) => self.link(&login, &code).await?,
         };
-        let back = self.link_back(&login.chat_user).await;
-        Ok(html::outcome(&outcome, &login.slot, &login.chat_user, back.as_ref()).into_response())
+        Ok(self.outcome(&outcome, &login.slot, &login.chat_user).await)
+    }
+
+    async fn outcome(&self, outcome: &Outcome, slot: &Slot, owner: &ChatUser) -> Response {
+        let back = self.link_back(owner).await;
+        html::outcome(outcome, slot, owner, back.as_ref()).into_response()
     }
 
     async fn link_back(&self, chat_user: &ChatUser) -> Option<PageLink> {
@@ -243,7 +254,7 @@ impl<A: Accounts> Pages<A> {
         };
         let open = self.open_leagues.now();
         let outcome = self
-            .accounts
+            .linking
             .link(
                 login.chat_user.id,
                 &login.slot,
@@ -268,8 +279,8 @@ impl<A: Accounts> Pages<A> {
     }
 }
 
-async fn show<A: Accounts>(
-    State(pages): State<Pages<A>>,
+async fn show<A: Accounts, C: ChatAccounts>(
+    State(pages): State<Pages<A, C>>,
     Path(token): Path<PageToken>,
 ) -> Response {
     pages
@@ -278,8 +289,8 @@ async fn show<A: Accounts>(
         .unwrap_or_else(|error| failed(&error))
 }
 
-async fn sign_in<A: Accounts>(
-    State(pages): State<Pages<A>>,
+async fn sign_in<A: Accounts, C: ChatAccounts>(
+    State(pages): State<Pages<A, C>>,
     Path(token): Path<PageToken>,
     Form(slot): Form<SlotForm>,
 ) -> Response {
@@ -289,8 +300,8 @@ async fn sign_in<A: Accounts>(
         .unwrap_or_else(|error| failed(&error))
 }
 
-async fn unlink<A: Accounts>(
-    State(pages): State<Pages<A>>,
+async fn unlink<A: Accounts, C: ChatAccounts>(
+    State(pages): State<Pages<A, C>>,
     Path(token): Path<PageToken>,
     Form(slot): Form<SlotForm>,
 ) -> Response {
@@ -300,8 +311,8 @@ async fn unlink<A: Accounts>(
         .unwrap_or_else(|error| failed(&error))
 }
 
-async fn use_account<A: Accounts>(
-    State(pages): State<Pages<A>>,
+async fn use_account<A: Accounts, C: ChatAccounts>(
+    State(pages): State<Pages<A, C>>,
     Path(token): Path<PageToken>,
     Form(form): Form<UseForm>,
 ) -> Response {
@@ -311,8 +322,8 @@ async fn use_account<A: Accounts>(
         .unwrap_or_else(|error| failed(&error))
 }
 
-async fn signed_in<A: Accounts>(
-    State(pages): State<Pages<A>>,
+async fn signed_in<A: Accounts, C: ChatAccounts>(
+    State(pages): State<Pages<A, C>>,
     browser: HeaderMap,
     Query(signed_in): Query<SignedIn>,
 ) -> Response {

@@ -8,7 +8,7 @@ use serde::{Deserialize, Serialize};
 use time::{OffsetDateTime, UtcOffset};
 use url::Url;
 
-use crate::chat::Email;
+use crate::chat::{ChatUserId, Email};
 use crate::lichess;
 
 use super::Config;
@@ -16,10 +16,12 @@ use super::active_leagues::ActiveLeagues;
 use super::league::{self, League};
 use super::pairing::{CurrentRound, Pairing, Round, RoundId};
 
+const CHAT_ACCOUNT_TIMEOUT: Duration = Duration::from_secs(30);
 const LEAGUES_PATH: &str = "v2/leagues/";
 const ONLY_ACTIVE: [(&str, &str); 1] = [("active", "true")];
 const PLAYER_BY_EMAIL_PATH: &str = "v2/players/by-email/";
 const PLAYER_BY_EMAIL_TIMEOUT: Duration = Duration::from_secs(30);
+const PLAYERS_PATH: &str = "v2/players/";
 const TOKEN_TEST_PATH: &str = "v2/token/test/";
 const UPDATE_PAIRING_PATH: &str = "update_pairing/";
 const UPDATE_PAIRING_TIMEOUT: Duration = Duration::from_secs(30);
@@ -81,6 +83,40 @@ pub enum FindPlayerError {
     NotAnEmail,
     #[error("could not ask heltour for the player with the email")]
     Request(#[from] reqwest::Error),
+}
+
+#[derive(Debug, thiserror::Error)]
+#[error("could not ask heltour whom it links a Lichess account to")]
+pub struct ChatAccountError(#[from] reqwest::Error);
+
+#[derive(Serialize)]
+struct ChatUserBody {
+    #[serde(rename = "chatUserId")]
+    chat_user_id: String,
+}
+
+#[derive(Deserialize)]
+#[serde(try_from = "String")]
+struct ChatUserIdText(ChatUserId);
+
+impl TryFrom<String> for ChatUserIdText {
+    type Error = std::num::ParseIntError;
+
+    fn try_from(text: String) -> Result<Self, Self::Error> {
+        Ok(Self(ChatUserId(text.parse()?)))
+    }
+}
+
+#[derive(Deserialize)]
+struct ChatAccountAnswer {
+    #[serde(rename = "chatUserId")]
+    chat_user_id: Option<ChatUserIdText>,
+}
+
+#[derive(Deserialize)]
+struct HeldChatAccountAnswer {
+    #[serde(rename = "chatUserId")]
+    chat_user_id: ChatUserIdText,
 }
 
 #[derive(Serialize)]
@@ -282,6 +318,63 @@ impl Heltour {
         }
     }
 
+    fn chat_account(&self, method: Method, account: &lichess::UserId) -> RequestBuilder {
+        self.request(method, &format!("{PLAYERS_PATH}{account}/chat-account/"))
+            .timeout(CHAT_ACCOUNT_TIMEOUT)
+    }
+
+    fn chat_user_change(
+        &self,
+        method: Method,
+        account: &lichess::UserId,
+        chat_user: ChatUserId,
+    ) -> RequestBuilder {
+        self.chat_account(method, account).json(&ChatUserBody {
+            chat_user_id: chat_user.0.to_string(),
+        })
+    }
+
+    pub async fn chat_user_of(
+        &self,
+        account: &lichess::UserId,
+    ) -> Result<Option<ChatUserId>, ChatAccountError> {
+        let response = self.chat_account(Method::GET, account).send().await?;
+        if response.status() == StatusCode::NOT_FOUND {
+            return Ok(None);
+        }
+        let answer: ChatAccountAnswer = response.error_for_status()?.json().await?;
+        Ok(answer.chat_user_id.map(|held| held.0))
+    }
+
+    pub async fn link_chat_user(
+        &self,
+        account: &lichess::UserId,
+        chat_user: ChatUserId,
+    ) -> Result<ChatUserId, ChatAccountError> {
+        let response = self
+            .chat_user_change(Method::PUT, account, chat_user)
+            .send()
+            .await?;
+        let answer: HeldChatAccountAnswer =
+            accepting(response, StatusCode::CONFLICT)?.json().await?;
+        Ok(answer.chat_user_id.0)
+    }
+
+    pub async fn unlink_chat_user(
+        &self,
+        account: &lichess::UserId,
+        chat_user: ChatUserId,
+    ) -> Result<(), ChatAccountError> {
+        let response = self
+            .chat_user_change(Method::DELETE, account, chat_user)
+            .send()
+            .await?;
+        match response.status() {
+            StatusCode::CONFLICT | StatusCode::NOT_FOUND => Ok(()),
+            _ => Ok(response.error_for_status().map(drop)?),
+        }
+    }
+
     pub async fn update_pairing(&self, update: &PairingUpdate) -> Result<(), UpdatePairingError> {
         let form = UpdatePairingForm {
             league: update.league.as_str(),
@@ -349,6 +442,14 @@ fn iso_8601(at: OffsetDateTime) -> String {
 
 async fn send(request: RequestBuilder) -> reqwest::Result<Response> {
     request.send().await?.error_for_status()
+}
+
+fn accepting(response: Response, status: StatusCode) -> reqwest::Result<Response> {
+    if response.status() == status {
+        Ok(response)
+    } else {
+        response.error_for_status()
+    }
 }
 
 async fn found_player(response: Response) -> reqwest::Result<lichess::UserId> {

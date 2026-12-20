@@ -4,7 +4,7 @@ use sqlx::PgPool;
 use sqlx::migrate::Migrator;
 
 use super::*;
-use crate::accounts::Holding;
+use crate::accounts::{Holding, Row};
 use crate::testing::{
     chat_user, league, link, named_league, rows, set_rule, shared_account, user_id,
 };
@@ -58,6 +58,12 @@ fn linked(account: &str, unlinking: Unlinking) -> Holding {
 fn empty(usable: &[&str]) -> Holding {
     Holding::Empty {
         usable: accounts(usable),
+    }
+}
+
+fn freed(account: &str) -> UnlinkOutcome {
+    UnlinkOutcome::Unlinked {
+        freed: Some(user_id(account)),
     }
 }
 
@@ -236,7 +242,7 @@ async fn the_shared_account_unlinks_only_when_every_open_shared_league_allows_it
         (forbidden_by_blindfold, allowed, again),
         (
             UnlinkOutcome::Forbidden,
-            UnlinkOutcome::Unlinked,
+            freed("alice"),
             UnlinkOutcome::NotLinked
         )
     );
@@ -255,7 +261,7 @@ async fn a_separate_league_unlinks_by_its_own_rule_and_leaves_the_shared_account
 
     assert_eq!(
         (forbidden, allowed),
-        (UnlinkOutcome::Forbidden, UnlinkOutcome::Unlinked)
+        (UnlinkOutcome::Forbidden, freed("alice_blind"))
     );
     assert_eq!(
         rows(&pool, ALICE, &open()).await.last(),
@@ -287,7 +293,7 @@ async fn a_separate_league_no_longer_open_keeps_its_row_by_the_name_it_was_linke
             holding: linked("alice_blind", Unlinking::Allowed),
         })
     );
-    assert_eq!(unlinked, UnlinkOutcome::Unlinked);
+    assert_eq!(unlinked, freed("alice_blind"));
 }
 
 #[sqlx::test]
@@ -357,13 +363,17 @@ async fn an_account_is_freed_once_its_user_has_unlinked_it_everywhere(pool: PgPo
     link(&pool, ALICE, &Slot::Shared, "alice", &open()).await;
     use_account(&pool, &blind(), "alice").await;
 
-    unlink(&pool, &Slot::Shared).await;
+    let shared = unlink(&pool, &Slot::Shared).await;
     let still_used = link(&pool, BOB, &Slot::Shared, "alice", &open()).await;
-    unlink(&pool, &blind()).await;
-    let freed = link(&pool, BOB, &Slot::Shared, "alice", &open()).await;
+    let separate = unlink(&pool, &blind()).await;
+    let bobs = link(&pool, BOB, &Slot::Shared, "alice", &open()).await;
 
     assert_eq!(
-        (still_used, freed),
+        (shared, separate),
+        (UnlinkOutcome::Unlinked { freed: None }, freed("alice"))
+    );
+    assert_eq!(
+        (still_used, bobs),
         (
             LinkOutcome::OwnedByAnother,
             LinkOutcome::Linked(NewLink::Shared(user_id("alice")))
