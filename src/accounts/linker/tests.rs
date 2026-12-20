@@ -1,4 +1,4 @@
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::time::Duration;
 
 use kameo::actor::Spawn;
@@ -11,13 +11,16 @@ use wiremock::matchers::{method, path};
 use wiremock::{Mock, MockServer, ResponseTemplate};
 
 use super::*;
-use crate::accounts::{NamedLeague, PageLinks, PostgresAccounts, Rule, Sharing};
-use crate::chat::Email;
+use crate::accounts::{
+    Holding, LeagueName, NamedLeague, PageLinks, PostgresAccounts, Row, Rule, Sharing, Slot,
+    Unlinking,
+};
+use crate::chat::{ChatUserId, Email};
 use crate::game_monitor::http_client;
 use crate::heltour::{self, Heltour};
 use crate::testing::{
-    Collector, chat_user, league, linked_accounts, named_league, page_owner, public_url, set_rule,
-    user_id,
+    Collector, chat_user, league, link, named_league, page_owner, public_url, rows, set_rule,
+    shared_account, user_id,
 };
 use crate::zulip::{self, BotEmail, InboxConfig, ZulipMessenger};
 
@@ -141,63 +144,72 @@ async fn heltour_refusing(status: u16) -> MockServer {
         .await
 }
 
+fn alice_found() -> ResponseTemplate {
+    ResponseTemplate::new(200).set_body_json(json!({ "name": "Alice", "id": "alice" }))
+}
+
 #[sqlx::test]
-async fn a_user_who_joins_with_a_players_email_is_linked_in_each_open_league_not_yet_linked(
+async fn a_user_who_joins_with_a_players_email_shares_that_players_account_and_is_sent_nothing(
     pool: PgPool,
 ) {
-    let heltour = heltour_answering(
-        ResponseTemplate::new(200).set_body_json(json!({ "name": "Alice", "id": "alice" })),
-    )
-    .await;
-    let lonewolf = named_league("heltour", "lonewolf", "Lone Wolf");
-    set_rule(&pool, &lonewolf.league, Rule::Accounts(Sharing::Separate)).await;
-    PostgresAccounts::new(pool.clone())
-        .fill(NEWCOMER, &[lonewolf], &user_id("alice_alt"))
-        .await
-        .unwrap();
+    let heltour = heltour_answering(alice_found()).await;
 
-    join(&pool, &heltour, Some("alice@example.com")).await;
+    let sent = join(&pool, &heltour, Some("alice@example.com")).await;
 
     assert_eq!(
-        linked_accounts(&pool, NEWCOMER).await,
-        BTreeMap::from([
-            (league("heltour", "team4545"), user_id("alice")),
-            (league("heltour", "lonewolf"), user_id("alice_alt")),
-        ])
+        shared_account(&pool, NEWCOMER).await,
+        Some(user_id("alice"))
+    );
+    assert_eq!(sent, Vec::<Form>::new());
+}
+
+#[sqlx::test]
+async fn a_player_who_joins_while_no_league_is_open_shares_their_account_for_the_leagues_to_come(
+    pool: PgPool,
+) {
+    let heltour = heltour_answering(alice_found()).await;
+
+    join_while_open(&pool, &heltour, Some("alice@example.com"), Vec::new).await;
+
+    assert_eq!(
+        shared_account(&pool, NEWCOMER).await,
+        Some(user_id("alice"))
     );
 }
 
 #[sqlx::test]
-async fn a_player_who_joins_while_no_league_is_open_is_sent_a_link_to_link_their_account(
+async fn a_player_who_joins_already_sharing_another_account_keeps_it_and_no_separate_league_is_filled(
     pool: PgPool,
 ) {
-    let heltour = heltour_answering(
-        ResponseTemplate::new(200).set_body_json(json!({ "name": "Alice", "id": "alice" })),
+    let heltour = heltour_answering(alice_found()).await;
+    set_rule(
+        &pool,
+        &league("heltour", "lonewolf"),
+        Rule::Accounts(Sharing::Separate),
     )
     .await;
+    link(&pool, NEWCOMER, &Slot::Shared, "alice_alt", &[]).await;
 
-    let sent = join_while_open(&pool, &heltour, Some("alice@example.com"), Vec::new).await;
+    let sent = join(&pool, &heltour, Some("alice@example.com")).await;
 
-    assert_asked_to_link(&pool, &sent).await;
-}
-
-#[sqlx::test]
-async fn a_player_who_joins_already_linked_while_no_league_is_open_is_sent_nothing(pool: PgPool) {
-    let heltour = heltour_answering(
-        ResponseTemplate::new(200).set_body_json(json!({ "name": "Alice", "id": "alice" })),
-    )
-    .await;
-    PostgresAccounts::new(pool.clone())
-        .fill(
-            NEWCOMER,
-            &[named_league("heltour", "lonewolf", "Lone Wolf")],
-            &user_id("alice"),
-        )
-        .await
-        .unwrap();
-
-    let sent = join_while_open(&pool, &heltour, Some("alice@example.com"), Vec::new).await;
-
+    assert_eq!(
+        rows(&pool, NEWCOMER, &open_leagues()).await,
+        vec![
+            Row::Shared {
+                leagues: vec![LeagueName::try_new("Team 4545").unwrap()],
+                holding: Holding::Linked {
+                    account: user_id("alice_alt"),
+                    unlinking: Unlinking::Forbidden,
+                },
+            },
+            Row::Separate {
+                league: named_league("heltour", "lonewolf", "Lone Wolf"),
+                holding: Holding::Empty {
+                    usable: BTreeSet::from([user_id("alice_alt")]),
+                },
+            },
+        ]
+    );
     assert_eq!(sent, Vec::<Form>::new());
 }
 
@@ -247,40 +259,5 @@ async fn a_user_who_joins_while_heltour_refuses_the_token_is_sent_nothing(pool: 
 
     let sent = join(&pool, &heltour, Some("alice@example.com")).await;
 
-    assert_eq!(sent, Vec::<Form>::new());
-}
-
-#[sqlx::test]
-async fn a_player_who_already_shares_another_account_is_linked_only_in_the_separate_leagues(
-    pool: PgPool,
-) {
-    let heltour = heltour_answering(
-        ResponseTemplate::new(200).set_body_json(json!({ "name": "Alice", "id": "alice" })),
-    )
-    .await;
-    set_rule(
-        &pool,
-        &league("heltour", "lonewolf"),
-        Rule::Accounts(Sharing::Separate),
-    )
-    .await;
-    PostgresAccounts::new(pool.clone())
-        .fill(
-            NEWCOMER,
-            &[named_league("spreadsheet", "summer", "Summer Swiss")],
-            &user_id("alice_alt"),
-        )
-        .await
-        .unwrap();
-
-    let sent = join(&pool, &heltour, Some("alice@example.com")).await;
-
-    assert_eq!(
-        linked_accounts(&pool, NEWCOMER).await,
-        BTreeMap::from([
-            (league("spreadsheet", "summer"), user_id("alice_alt")),
-            (league("heltour", "lonewolf"), user_id("alice")),
-        ])
-    );
     assert_eq!(sent, Vec::<Form>::new());
 }

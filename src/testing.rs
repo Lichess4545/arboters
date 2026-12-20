@@ -1,4 +1,3 @@
-use std::collections::BTreeMap;
 use std::net::Ipv4Addr;
 use std::time::Duration;
 
@@ -10,7 +9,8 @@ use tokio::sync::mpsc;
 use url::Url;
 
 use crate::accounts::{
-    self, Accounts, LeagueName, NamedLeague, PageToken, PostgresAccounts, PublicUrl, Rule,
+    self, Accounts, Choice, Holding, LeagueName, LinkOutcome, NamedLeague, PageToken,
+    PostgresAccounts, PublicUrl, Row, Rule, Slot,
 };
 use crate::chat::{ChatUser, ChatUserId, FullName};
 use crate::game_monitor::{self, Fixture, League};
@@ -119,14 +119,31 @@ pub fn named_league(source: &str, key: &str, name: &str) -> NamedLeague {
     }
 }
 
-pub async fn linked_accounts(pool: &PgPool, chat_user: ChatUserId) -> BTreeMap<League, UserId> {
+pub async fn link(
+    pool: &PgPool,
+    chat_user: ChatUserId,
+    slot: &Slot,
+    account: &str,
+    open: &[NamedLeague],
+) -> LinkOutcome {
     PostgresAccounts::new(pool.clone())
-        .linked(chat_user)
+        .link(chat_user, slot, &Choice::SignedInAs(user_id(account)), open)
         .await
         .unwrap()
-        .into_iter()
-        .map(|(league, linked)| (league, linked.account))
-        .collect()
+}
+
+pub async fn rows(pool: &PgPool, chat_user: ChatUserId, open: &[NamedLeague]) -> Vec<Row> {
+    PostgresAccounts::new(pool.clone())
+        .rows(chat_user, open)
+        .await
+        .unwrap()
+}
+
+pub async fn shared_account(pool: &PgPool, chat_user: ChatUserId) -> Option<UserId> {
+    match rows(pool, chat_user, &[]).await.first()?.holding() {
+        Holding::Linked { account, .. } => Some(account.clone()),
+        Holding::Empty { .. } => None,
+    }
 }
 
 pub async fn set_rule(pool: &PgPool, league: &League, rule: Rule) {

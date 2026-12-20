@@ -2,12 +2,12 @@ use kameo::Actor;
 use kameo::actor::{ActorRef, Recipient};
 use kameo::message::{Context, Message};
 
-use crate::chat::{
-    ChatUser, ChatUserId, Conversation, Joined, Messenger, OutgoingMessage, WatchJoins,
-};
+use crate::chat::{ChatUser, Conversation, Joined, Messenger, OutgoingMessage, WatchJoins};
 use crate::lichess;
 
-use super::{Accounts, EmailMatch, InboxUnavailable, OpenLeagues, PageLink, PageLinks, Players};
+use super::{
+    Accounts, Choice, EmailMatch, InboxUnavailable, OpenLeagues, PageLink, PageLinks, Players, Slot,
+};
 
 fn unidentified_welcome(link: &PageLink) -> String {
     format!(
@@ -51,7 +51,7 @@ impl<A: Accounts, P: Players, M: Messenger> Linker<A, P, M> {
 
     async fn welcome(&self, joined: Joined) {
         match self.identity_of(&joined).await {
-            Ok(Identity::Player(player)) => self.link_or_ask(&joined.user, &player).await,
+            Ok(Identity::Player(player)) => self.link(&joined.user, &player).await,
             Ok(Identity::Unknown) => self.ask_to_link(&joined.user).await,
             Err(error) => {
                 tracing::warn!(error = %error, cause = ?std::error::Error::source(&error), user = joined.user.id.0, "could not find the player of a user who joined");
@@ -96,36 +96,19 @@ impl<A: Accounts, P: Players, M: Messenger> Linker<A, P, M> {
         }
     }
 
-    async fn link_or_ask(&self, user: &ChatUser, player: &lichess::UserId) {
-        if self.link(user.id, player).await == Some(0) && self.has_no_accounts(user.id).await {
-            tracing::info!(user = user.id.0, lichess = %player, "no league was open to link a user who joined");
-            self.ask_to_link(user).await;
-        }
-    }
-
-    async fn link(&self, user: ChatUserId, player: &lichess::UserId) -> Option<u64> {
+    async fn link(&self, user: &ChatUser, player: &lichess::UserId) {
+        let open = self.open_leagues.now();
+        let shared = Choice::SignedInAs(player.clone());
         match self
             .accounts
-            .fill(user, &self.open_leagues.now(), player)
+            .link(user.id, &Slot::Shared, &shared, &open)
             .await
         {
-            Ok(filled) => {
-                tracing::info!(user = user.0, lichess = %player, filled, "linked a user who joined to their Lichess account in the open leagues");
-                Some(filled)
+            Ok(outcome) => {
+                tracing::info!(user = user.id.0, lichess = %player, outcome = ?outcome, "linked the shared account of a user who joined");
             }
             Err(error) => {
-                tracing::error!(error = %error, cause = ?std::error::Error::source(&error), user = user.0, lichess = %player, "could not link a user who joined to their Lichess account");
-                None
-            }
-        }
-    }
-
-    async fn has_no_accounts(&self, user: ChatUserId) -> bool {
-        match self.accounts.linked(user).await {
-            Ok(linked) => linked.is_empty(),
-            Err(error) => {
-                tracing::error!(error = %error, cause = ?std::error::Error::source(&error), user = user.0, "could not look up the Lichess accounts of a user who joined");
-                false
+                tracing::error!(error = %error, cause = ?std::error::Error::source(&error), user = user.id.0, lichess = %player, "could not link a user who joined to their Lichess account");
             }
         }
     }

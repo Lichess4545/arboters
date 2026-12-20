@@ -1,7 +1,13 @@
+use std::collections::{BTreeMap, BTreeSet};
+
 use sqlx::PgPool;
+use sqlx::migrate::Migrator;
 
 use super::*;
-use crate::testing::{chat_user, league, linked_accounts, named_league, set_rule, user_id};
+use crate::accounts::Holding;
+use crate::testing::{
+    chat_user, league, link, named_league, rows, set_rule, shared_account, user_id,
+};
 
 const ALICE: ChatUserId = ChatUserId(23);
 const BOB: ChatUserId = ChatUserId(24);
@@ -12,6 +18,7 @@ fn alice() -> ChatUser {
 
 const SEPARATE: Rule = Rule::Accounts(Sharing::Separate);
 const SHARED: Rule = Rule::Accounts(Sharing::Shared);
+const UNLINKING_ALLOWED: Rule = Rule::Unlinking(Unlinking::Allowed);
 
 fn team4545() -> NamedLeague {
     named_league("heltour", "team4545", "Team 4545")
@@ -25,37 +32,389 @@ fn blindfold() -> NamedLeague {
     named_league("heltour", "blindfold", "Blindfold")
 }
 
-async fn fill(pool: &PgPool, league: NamedLeague, account: &str) -> u64 {
+fn open() -> Vec<NamedLeague> {
+    vec![team4545(), lonewolf(), blindfold()]
+}
+
+fn blind() -> Slot {
+    Slot::Separate(blindfold().league)
+}
+
+fn names(leagues: &[NamedLeague]) -> Vec<LeagueName> {
+    leagues.iter().map(|league| league.name.clone()).collect()
+}
+
+fn accounts(names: &[&str]) -> BTreeSet<lichess::UserId> {
+    names.iter().map(|name| user_id(name)).collect()
+}
+
+fn linked(account: &str, unlinking: Unlinking) -> Holding {
+    Holding::Linked {
+        account: user_id(account),
+        unlinking,
+    }
+}
+
+fn empty(usable: &[&str]) -> Holding {
+    Holding::Empty {
+        usable: accounts(usable),
+    }
+}
+
+async fn unlink(pool: &PgPool, slot: &Slot) -> UnlinkOutcome {
     PostgresAccounts::new(pool.clone())
-        .fill(ALICE, &[league], &user_id(account))
+        .unlink(ALICE, slot, &open())
+        .await
+        .unwrap()
+}
+
+async fn use_account(pool: &PgPool, slot: &Slot, account: &str) -> LinkOutcome {
+    PostgresAccounts::new(pool.clone())
+        .link(ALICE, slot, &Choice::Use(user_id(account)), &open())
         .await
         .unwrap()
 }
 
 #[sqlx::test]
-async fn filling_links_the_account_to_each_empty_slot_and_leaves_the_filled_ones(pool: PgPool) {
-    set_rule(&pool, &league("heltour", "lonewolf"), SEPARATE).await;
-    let accounts = PostgresAccounts::new(pool.clone());
-    let team4545 = named_league("heltour", "team4545", "Team 4545");
-    let lonewolf = named_league("heltour", "lonewolf", "Lone Wolf");
-    accounts
-        .fill(ALICE, std::slice::from_ref(&team4545), &user_id("alice"))
-        .await
-        .unwrap();
+async fn a_new_user_has_one_empty_shared_account_for_the_open_shared_leagues_and_a_row_per_separate_league(
+    pool: PgPool,
+) {
+    set_rule(&pool, &blindfold().league, SEPARATE).await;
 
-    let filled = accounts
-        .fill(ALICE, &[team4545, lonewolf], &user_id("alice_alt"))
-        .await
-        .unwrap();
-
-    assert_eq!(filled, 1);
     assert_eq!(
-        linked_accounts(&pool, ALICE).await,
-        BTreeMap::from([
-            (league("heltour", "team4545"), user_id("alice")),
-            (league("heltour", "lonewolf"), user_id("alice_alt")),
-        ])
+        rows(&pool, ALICE, &open()).await,
+        vec![
+            Row::Shared {
+                leagues: names(&[team4545(), lonewolf()]),
+                holding: empty(&[]),
+            },
+            Row::Separate {
+                league: blindfold(),
+                holding: empty(&[]),
+            },
+        ]
     );
+}
+
+#[sqlx::test]
+async fn the_shared_account_is_used_by_every_shared_league_including_those_that_open_later(
+    pool: PgPool,
+) {
+    let linked_now = link(&pool, ALICE, &Slot::Shared, "alice", &[team4545()]).await;
+
+    assert_eq!(
+        linked_now,
+        LinkOutcome::Linked(NewLink::Shared(user_id("alice")))
+    );
+    assert_eq!(
+        rows(&pool, ALICE, &[team4545(), lonewolf()]).await,
+        vec![Row::Shared {
+            leagues: names(&[team4545(), lonewolf()]),
+            holding: linked("alice", Unlinking::Forbidden),
+        }]
+    );
+}
+
+#[sqlx::test]
+async fn a_linked_shared_account_keeps_its_account(pool: PgPool) {
+    link(&pool, ALICE, &Slot::Shared, "alice", &open()).await;
+
+    let again = link(&pool, ALICE, &Slot::Shared, "alice_alt", &open()).await;
+
+    assert_eq!(again, LinkOutcome::AlreadyLinked);
+    assert_eq!(shared_account(&pool, ALICE).await, Some(user_id("alice")));
+}
+
+#[sqlx::test]
+async fn another_users_shared_account_is_not_theirs(pool: PgPool) {
+    link(&pool, BOB, &Slot::Shared, "bob", &open()).await;
+
+    assert_eq!(shared_account(&pool, ALICE).await, None);
+}
+
+#[sqlx::test]
+async fn a_separate_league_takes_any_account_of_its_own(pool: PgPool) {
+    set_rule(&pool, &blindfold().league, SEPARATE).await;
+    link(&pool, ALICE, &Slot::Shared, "alice", &open()).await;
+
+    let blindfold_linked = link(&pool, ALICE, &blind(), "alice_blind", &open()).await;
+
+    assert_eq!(
+        blindfold_linked,
+        LinkOutcome::Linked(NewLink::Separate(blindfold(), user_id("alice_blind")))
+    );
+    assert_eq!(
+        rows(&pool, ALICE, &open()).await,
+        vec![
+            Row::Shared {
+                leagues: names(&[team4545(), lonewolf()]),
+                holding: linked("alice", Unlinking::Forbidden),
+            },
+            Row::Separate {
+                league: blindfold(),
+                holding: linked("alice_blind", Unlinking::Forbidden),
+            },
+        ]
+    );
+}
+
+#[sqlx::test]
+async fn only_an_open_separate_league_is_offered_its_own_account(pool: PgPool) {
+    set_rule(&pool, &league("spreadsheet", "summer"), SEPARATE).await;
+
+    let shared_league = link(
+        &pool,
+        ALICE,
+        &Slot::Separate(team4545().league),
+        "alice",
+        &open(),
+    )
+    .await;
+    let closed = link(
+        &pool,
+        ALICE,
+        &Slot::Separate(league("spreadsheet", "summer")),
+        "alice",
+        &open(),
+    )
+    .await;
+
+    assert_eq!(
+        (shared_league, closed),
+        (LinkOutcome::NotOffered, LinkOutcome::NotOffered)
+    );
+    assert_eq!(rows(&pool, ALICE, &open()).await.len(), 1);
+}
+
+#[sqlx::test]
+async fn an_empty_slot_offers_each_account_its_user_has_and_takes_only_those(pool: PgPool) {
+    set_rule(&pool, &blindfold().league, SEPARATE).await;
+    set_rule(&pool, &lonewolf().league, SEPARATE).await;
+    link(&pool, ALICE, &Slot::Shared, "alice", &open()).await;
+    link(
+        &pool,
+        ALICE,
+        &Slot::Separate(lonewolf().league),
+        "alice_alt",
+        &open(),
+    )
+    .await;
+    link(&pool, BOB, &Slot::Shared, "bob", &open()).await;
+
+    let offered = rows(&pool, ALICE, &open()).await;
+    let bobs = use_account(&pool, &blind(), "bob").await;
+    let alts = use_account(&pool, &blind(), "alice_alt").await;
+
+    assert_eq!(
+        offered.last(),
+        Some(&Row::Separate {
+            league: blindfold(),
+            holding: empty(&["alice", "alice_alt"]),
+        })
+    );
+    assert_eq!(
+        (bobs, alts),
+        (
+            LinkOutcome::NotOffered,
+            LinkOutcome::Linked(NewLink::Separate(blindfold(), user_id("alice_alt")))
+        )
+    );
+}
+
+#[sqlx::test]
+async fn the_shared_account_unlinks_only_when_every_open_shared_league_allows_it(pool: PgPool) {
+    link(&pool, ALICE, &Slot::Shared, "alice", &open()).await;
+    set_rule(&pool, &team4545().league, UNLINKING_ALLOWED).await;
+    set_rule(&pool, &lonewolf().league, UNLINKING_ALLOWED).await;
+
+    let forbidden_by_blindfold = unlink(&pool, &Slot::Shared).await;
+    set_rule(&pool, &blindfold().league, UNLINKING_ALLOWED).await;
+    let allowed = unlink(&pool, &Slot::Shared).await;
+    let again = unlink(&pool, &Slot::Shared).await;
+
+    assert_eq!(
+        (forbidden_by_blindfold, allowed, again),
+        (
+            UnlinkOutcome::Forbidden,
+            UnlinkOutcome::Unlinked,
+            UnlinkOutcome::NotLinked
+        )
+    );
+    assert_eq!(shared_account(&pool, ALICE).await, None);
+}
+
+#[sqlx::test]
+async fn a_separate_league_unlinks_by_its_own_rule_and_leaves_the_shared_account(pool: PgPool) {
+    set_rule(&pool, &blindfold().league, SEPARATE).await;
+    link(&pool, ALICE, &Slot::Shared, "alice", &open()).await;
+    link(&pool, ALICE, &blind(), "alice_blind", &open()).await;
+
+    let forbidden = unlink(&pool, &blind()).await;
+    set_rule(&pool, &blindfold().league, UNLINKING_ALLOWED).await;
+    let allowed = unlink(&pool, &blind()).await;
+
+    assert_eq!(
+        (forbidden, allowed),
+        (UnlinkOutcome::Forbidden, UnlinkOutcome::Unlinked)
+    );
+    assert_eq!(
+        rows(&pool, ALICE, &open()).await.last(),
+        Some(&Row::Separate {
+            league: blindfold(),
+            holding: empty(&["alice"]),
+        })
+    );
+}
+
+#[sqlx::test]
+async fn a_separate_league_no_longer_open_keeps_its_row_by_the_name_it_was_linked_with(
+    pool: PgPool,
+) {
+    set_rule(&pool, &blindfold().league, SEPARATE).await;
+    set_rule(&pool, &blindfold().league, UNLINKING_ALLOWED).await;
+    link(&pool, ALICE, &blind(), "alice_blind", &open()).await;
+
+    let closed = rows(&pool, ALICE, &[]).await;
+    let unlinked = PostgresAccounts::new(pool.clone())
+        .unlink(ALICE, &blind(), &[])
+        .await
+        .unwrap();
+
+    assert_eq!(
+        closed.last(),
+        Some(&Row::Separate {
+            league: blindfold(),
+            holding: linked("alice_blind", Unlinking::Allowed),
+        })
+    );
+    assert_eq!(unlinked, UnlinkOutcome::Unlinked);
+}
+
+#[sqlx::test]
+async fn a_league_made_shared_plays_with_the_shared_account(pool: PgPool) {
+    set_rule(&pool, &blindfold().league, SEPARATE).await;
+    link(&pool, ALICE, &Slot::Shared, "alice", &open()).await;
+    link(&pool, ALICE, &blind(), "alice_blind", &open()).await;
+
+    set_rule(&pool, &blindfold().league, SHARED).await;
+
+    assert_eq!(
+        rows(&pool, ALICE, &open()).await,
+        vec![Row::Shared {
+            leagues: names(&open()),
+            holding: linked("alice", Unlinking::Forbidden),
+        }]
+    );
+}
+
+#[sqlx::test]
+async fn shared_accounts_linked_at_the_same_time_link_only_one(pool: PgPool) {
+    let accounts = PostgresAccounts::new(pool.clone());
+
+    for user in 1..=20 {
+        let (main, alt) = (
+            Choice::SignedInAs(user_id(&format!("player{user}"))),
+            Choice::SignedInAs(user_id(&format!("player{user}_alt"))),
+        );
+        let (first, second) = tokio::join!(
+            accounts.link(ChatUserId(user), &Slot::Shared, &main, &[]),
+            accounts.link(ChatUserId(user), &Slot::Shared, &alt, &[]),
+        );
+
+        let outcomes = [first.unwrap(), second.unwrap()];
+        assert_eq!(
+            outcomes
+                .iter()
+                .filter(|outcome| **outcome == LinkOutcome::AlreadyLinked)
+                .count(),
+            1,
+            "user {user}: {outcomes:?}"
+        );
+    }
+}
+
+static MIGRATOR: Migrator = sqlx::migrate!();
+const BEFORE_SHARED_ACCOUNTS: i64 = 20_261_122_000_002;
+const SHARED_ACCOUNTS: i64 = 20_261_122_000_003;
+
+async fn link_before_shared_accounts(pool: &PgPool, chat_user: i64, key: &str, account: &str) {
+    sqlx::query("INSERT INTO league_accounts VALUES ($1, 'heltour', $2, $2, $3)")
+        .bind(chat_user)
+        .bind(key)
+        .bind(account)
+        .execute(pool)
+        .await
+        .unwrap();
+}
+
+async fn separate_before_shared_accounts(pool: &PgPool, key: &str) {
+    sqlx::query("INSERT INTO league_account_rules VALUES ('heltour', $1, 'separate', 'forbidden')")
+        .bind(key)
+        .execute(pool)
+        .await
+        .unwrap();
+}
+
+#[sqlx::test(migrations = false)]
+async fn migrating_moves_the_links_of_shared_leagues_to_the_shared_account(pool: PgPool) {
+    MIGRATOR
+        .run_to(BEFORE_SHARED_ACCOUNTS, &pool)
+        .await
+        .unwrap();
+    separate_before_shared_accounts(&pool, "blindfold").await;
+    link_before_shared_accounts(&pool, 23, "team4545", "alice").await;
+    link_before_shared_accounts(&pool, 23, "lonewolf", "alice").await;
+    link_before_shared_accounts(&pool, 23, "blindfold", "alice_blind").await;
+
+    MIGRATOR.run(&pool).await.unwrap();
+
+    assert_eq!(
+        rows(&pool, ALICE, &[]).await,
+        vec![
+            Row::Shared {
+                leagues: Vec::new(),
+                holding: linked("alice", Unlinking::Allowed),
+            },
+            Row::Separate {
+                league: named_league("heltour", "blindfold", "blindfold"),
+                holding: linked("alice_blind", Unlinking::Forbidden),
+            },
+        ]
+    );
+}
+
+#[sqlx::test(migrations = false)]
+async fn migrating_fails_naming_each_user_with_several_accounts_in_shared_leagues(pool: PgPool) {
+    MIGRATOR
+        .run_to(BEFORE_SHARED_ACCOUNTS, &pool)
+        .await
+        .unwrap();
+    separate_before_shared_accounts(&pool, "blindfold").await;
+    link_before_shared_accounts(&pool, 23, "team4545", "alice").await;
+    link_before_shared_accounts(&pool, 23, "lonewolf", "alice_alt").await;
+    link_before_shared_accounts(&pool, 24, "team4545", "bob").await;
+    link_before_shared_accounts(&pool, 24, "blindfold", "bob_blind").await;
+
+    let failed = MIGRATOR.run_to(SHARED_ACCOUNTS, &pool).await.unwrap_err();
+
+    assert!(
+        failed
+            .to_string()
+            .contains("chat users with more than one Lichess account in shared leagues: chat user 23 (alice, alice_alt)"),
+        "{failed}"
+    );
+    let links: i64 = sqlx::query_scalar("SELECT count(*) FROM league_accounts")
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    assert_eq!(links, 4);
+}
+
+#[sqlx::test(migrations = false)]
+async fn every_migration_reverts(pool: PgPool) {
+    MIGRATOR.run(&pool).await.unwrap();
+
+    MIGRATOR.undo(&pool, 0).await.unwrap();
 }
 
 #[sqlx::test]
@@ -126,7 +485,7 @@ async fn a_login_is_taken_once(pool: PgPool) {
     let state = lichess::State::new("s1");
     let login = Login {
         chat_user: alice(),
-        league: named_league("heltour", "team4545", "Team 4545"),
+        slot: Slot::Separate(league("heltour", "team4545")),
         verifier: lichess::CodeVerifier::new("v1"),
     };
     accounts
@@ -146,7 +505,7 @@ async fn an_expired_login_is_not_taken(pool: PgPool) {
     let state = lichess::State::new("s1");
     let login = Login {
         chat_user: alice(),
-        league: named_league("heltour", "team4545", "Team 4545"),
+        slot: Slot::Separate(league("heltour", "team4545")),
         verifier: lichess::CodeVerifier::new("v1"),
     };
     accounts
@@ -162,7 +521,7 @@ async fn starting_a_login_removes_the_expired_ones(pool: PgPool) {
     let accounts = PostgresAccounts::new(pool.clone());
     let login = Login {
         chat_user: alice(),
-        league: named_league("heltour", "team4545", "Team 4545"),
+        slot: Slot::Shared,
         verifier: lichess::CodeVerifier::new("v1"),
     };
     accounts
@@ -182,166 +541,6 @@ async fn starting_a_login_removes_the_expired_ones(pool: PgPool) {
         .unwrap();
     assert_eq!(logins, 1);
     assert_eq!(accounts.take_login(&live).await.unwrap(), Some(login));
-}
-
-#[sqlx::test]
-async fn unlinking_empties_only_that_users_slot_in_that_league(pool: PgPool) {
-    let accounts = PostgresAccounts::new(pool.clone());
-    let leagues = [
-        named_league("heltour", "team4545", "Team 4545"),
-        named_league("heltour", "lonewolf", "Lone Wolf"),
-    ];
-    accounts
-        .fill(ALICE, &leagues, &user_id("alice"))
-        .await
-        .unwrap();
-    accounts.fill(BOB, &leagues, &user_id("bob")).await.unwrap();
-    set_rule(
-        &pool,
-        &league("heltour", "team4545"),
-        Rule::Unlinking(Unlinking::Allowed),
-    )
-    .await;
-
-    let unlinking = accounts
-        .unlink(ALICE, &league("heltour", "team4545"))
-        .await
-        .unwrap();
-
-    assert_eq!(unlinking, Unlinking::Allowed);
-    assert_eq!(
-        (
-            linked_accounts(&pool, ALICE).await,
-            linked_accounts(&pool, BOB).await.len()
-        ),
-        (
-            BTreeMap::from([(league("heltour", "lonewolf"), user_id("alice"))]),
-            2
-        )
-    );
-}
-
-#[sqlx::test]
-async fn a_shared_league_is_filled_only_with_the_account_of_the_users_other_shared_leagues(
-    pool: PgPool,
-) {
-    fill(&pool, lonewolf(), "alice").await;
-
-    let other = fill(&pool, team4545(), "alice_alt").await;
-    let same = fill(&pool, team4545(), "alice").await;
-
-    assert_eq!((other, same), (0, 1));
-}
-
-#[sqlx::test]
-async fn another_users_accounts_do_not_limit_a_shared_league(pool: PgPool) {
-    let accounts = PostgresAccounts::new(pool.clone());
-    accounts
-        .fill(BOB, &[lonewolf()], &user_id("bob"))
-        .await
-        .unwrap();
-
-    assert_eq!(fill(&pool, team4545(), "alice").await, 1);
-}
-
-#[sqlx::test]
-async fn a_separate_league_is_filled_with_any_account(pool: PgPool) {
-    set_rule(&pool, &league("heltour", "blindfold"), SEPARATE).await;
-    fill(&pool, lonewolf(), "alice").await;
-
-    assert_eq!(fill(&pool, blindfold(), "alice_blind").await, 1);
-}
-
-#[sqlx::test]
-async fn the_account_of_a_separate_league_does_not_limit_the_shared_ones(pool: PgPool) {
-    set_rule(&pool, &league("heltour", "blindfold"), SEPARATE).await;
-    fill(&pool, blindfold(), "alice_blind").await;
-
-    assert_eq!(fill(&pool, team4545(), "alice").await, 1);
-}
-
-#[sqlx::test]
-async fn a_shared_league_takes_any_of_the_accounts_its_user_already_shares(pool: PgPool) {
-    set_rule(&pool, &league("heltour", "blindfold"), SEPARATE).await;
-    fill(&pool, lonewolf(), "alice").await;
-    fill(&pool, blindfold(), "alice_alt").await;
-    set_rule(&pool, &league("heltour", "blindfold"), SHARED).await;
-
-    let alt = fill(&pool, team4545(), "alice_alt").await;
-
-    assert_eq!(alt, 1);
-    assert_eq!(
-        linked_accounts(&pool, ALICE).await,
-        BTreeMap::from([
-            (league("heltour", "lonewolf"), user_id("alice")),
-            (league("heltour", "blindfold"), user_id("alice_alt")),
-            (league("heltour", "team4545"), user_id("alice_alt")),
-        ])
-    );
-}
-
-#[sqlx::test]
-async fn shared_leagues_filled_at_the_same_time_with_different_accounts_take_only_one(
-    pool: PgPool,
-) {
-    let accounts = PostgresAccounts::new(pool.clone());
-    let (team4545, lonewolf) = ([team4545()], [lonewolf()]);
-    let (alice, alice_alt) = (user_id("alice"), user_id("alice_alt"));
-
-    for user in 1..=20 {
-        let user = ChatUserId(user);
-        let (filled_alice, filled_alice_alt) = tokio::join!(
-            accounts.fill(user, &team4545, &alice),
-            accounts.fill(user, &lonewolf, &alice_alt),
-        );
-
-        assert_eq!(
-            filled_alice.unwrap() + filled_alice_alt.unwrap(),
-            1,
-            "user {}",
-            user.0
-        );
-    }
-}
-
-#[sqlx::test]
-async fn a_league_with_no_rules_keeps_its_account(pool: PgPool) {
-    fill(&pool, team4545(), "alice").await;
-
-    let unlinking = PostgresAccounts::new(pool.clone())
-        .unlink(ALICE, &league("heltour", "team4545"))
-        .await
-        .unwrap();
-
-    assert_eq!(unlinking, Unlinking::Forbidden);
-    assert_eq!(
-        linked_accounts(&pool, ALICE).await,
-        BTreeMap::from([(league("heltour", "team4545"), user_id("alice"))])
-    );
-}
-
-#[sqlx::test]
-async fn a_league_that_forbids_unlinking_again_keeps_its_account(pool: PgPool) {
-    let team4545_league = league("heltour", "team4545");
-    set_rule(&pool, &team4545_league, Rule::Unlinking(Unlinking::Allowed)).await;
-    set_rule(
-        &pool,
-        &team4545_league,
-        Rule::Unlinking(Unlinking::Forbidden),
-    )
-    .await;
-    fill(&pool, team4545(), "alice").await;
-
-    let unlinking = PostgresAccounts::new(pool.clone())
-        .unlink(ALICE, &league("heltour", "team4545"))
-        .await
-        .unwrap();
-
-    assert_eq!(unlinking, Unlinking::Forbidden);
-    assert_eq!(
-        linked_accounts(&pool, ALICE).await,
-        BTreeMap::from([(league("heltour", "team4545"), user_id("alice"))])
-    );
 }
 
 #[sqlx::test]

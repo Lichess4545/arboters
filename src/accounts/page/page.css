@@ -71,11 +71,11 @@ th {
 }
 
 .table th:nth-child(1) {
-  width: 21%;
+  width: 34%;
 }
 
 .table th:nth-child(2) {
-  width: 20%;
+  width: 18%;
 }
 
 .table td {
@@ -101,8 +101,14 @@ td a {
 }
 
 .not-linked,
-.unlinking-forbidden {
+.unlinking-forbidden,
+.rule {
   color: var(--muted-foreground);
+}
+
+.rule {
+  font-size: 0.85rem;
+  font-weight: 400;
 }
 
 @media (max-width: 40rem) {

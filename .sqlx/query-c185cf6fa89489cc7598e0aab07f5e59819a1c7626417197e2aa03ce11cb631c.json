@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "\n            SELECT league_source, league_key,\n                accounts AS \"accounts: StoredSharing\", unlinking AS \"unlinking: StoredUnlinking\"\n            FROM league_account_rules\n            ",
+  "query": "\n        SELECT league_source, league_key,\n            accounts AS \"accounts: StoredSharing\", unlinking AS \"unlinking: StoredUnlinking\"\n        FROM league_account_rules\n        ",
   "describe": {
     "columns": [
       {
@@ -78,5 +78,5 @@
       false
     ]
   },
-  "hash": "ab35dbf62f92d7407f197f9e9e40daaf8825c9c938d2701fdee0b296900d4d4b"
+  "hash": "c185cf6fa89489cc7598e0aab07f5e59819a1c7626417197e2aa03ce11cb631c"
 }

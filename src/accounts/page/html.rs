@@ -2,10 +2,9 @@ use std::collections::BTreeSet;
 
 use maud::{DOCTYPE, Markup, PreEscaped, html};
 
-use super::{Offer, Outcome, Row, Slot};
-use crate::accounts::{PageLink, PageToken, Unlinking};
+use super::Outcome;
+use crate::accounts::{Holding, LinkOutcome, PageLink, PageToken, Row, Slot, Unlinking};
 use crate::chat::ChatUser;
-use crate::game_monitor::League;
 use crate::lichess;
 
 struct Stylesheet {
@@ -60,11 +59,12 @@ const SIGN_IN: &str = "Sign in with Lichess";
 const SIGN_IN_WITH_ANOTHER: &str = "Sign in with another Lichess account";
 const UNLINK: &str = "Unlink";
 const UNLINKING_FORBIDDEN: &str = "This league does not allow unlinking.";
+const UNLINKING_FORBIDDEN_BY_SOME: &str = "Not every league sharing it allows unlinking.";
 const NOT_LINKED: &str = "Not linked";
-const ONE_ACCOUNT_EACH: &str = "Link one Lichess account to each league. Leagues use the same account unless they allow a separate one.";
+const ONE_ACCOUNT_SHARED: &str = "One Lichess account is shared by every league, except those listed as allowing a separate account.";
+const SHARED_ACCOUNT: &str = "Shared account";
+const SEPARATE_ACCOUNT: &str = "Allows a separate account";
 const UNLINK_TO_CHANGE: &str = "To change an account, unlink it first.";
-const NOTHING_TO_LINK: &str =
-    "No league is open for linking right now, and you have no Lichess accounts linked.";
 
 fn page(title: &str, body: &Markup) -> Markup {
     html! {
@@ -96,7 +96,12 @@ fn page(title: &str, body: &Markup) -> Markup {
     }
 }
 
-pub fn accounts(owner: &ChatUser, token: &PageToken, rows: &[Row]) -> Markup {
+pub fn accounts(
+    owner: &ChatUser,
+    token: &PageToken,
+    rows: &[Row],
+    lichess: &lichess::Api,
+) -> Markup {
     page(
         &format!("Lichess accounts of {}", owner.name),
         &html! {
@@ -104,92 +109,103 @@ pub fn accounts(owner: &ChatUser, token: &PageToken, rows: &[Row]) -> Markup {
                 h2 { "Accounts you link here are linked to " (owner.name) }
                 section { p { "If you are not " (owner.name) ", close this page." } }
             }
-            @if rows.is_empty() {
-                p { (NOTHING_TO_LINK) }
-            } @else {
-                p {
-                    (ONE_ACCOUNT_EACH)
-                    @if any_unlinkable(rows) { " " (UNLINK_TO_CHANGE) }
+            p {
+                (ONE_ACCOUNT_SHARED)
+                @if rows.iter().any(unlinkable) { " " (UNLINK_TO_CHANGE) }
+            }
+            table class="table" {
+                thead {
+                    tr {
+                        th { "League" }
+                        th { "Lichess account" }
+                        th { "Actions" }
+                    }
                 }
-                (leagues(token, rows))
+                tbody {
+                    @for row in rows { (league_row(token, row, lichess)) }
+                }
             }
         },
     )
 }
 
-fn any_unlinkable(rows: &[Row]) -> bool {
-    rows.iter().any(|row| {
-        matches!(
-            row.slot,
-            Slot::Linked {
-                unlinking: Unlinking::Allowed,
-                ..
-            }
-        )
-    })
+const fn unlinkable(row: &Row) -> bool {
+    matches!(
+        row.holding(),
+        Holding::Linked {
+            unlinking: Unlinking::Allowed,
+            ..
+        }
+    )
 }
 
-fn leagues(token: &PageToken, rows: &[Row]) -> Markup {
+fn league_row(token: &PageToken, row: &Row, lichess: &lichess::Api) -> Markup {
+    let slot = row.slot();
     html! {
-        table class="table" {
-            thead {
-                tr {
-                    th { "League" }
-                    th { "Lichess account" }
-                    th { "Actions" }
-                }
-            }
-            tbody {
-                @for row in rows {
-                    tr {
-                        td { (row.name) }
-                        @match &row.slot {
-                            Slot::Linked { profile, unlinking } => {
-                                td { a href=(profile.url) { (profile.account) } }
-                                td { div class="actions" { (linked_league_action(token, &row.league, *unlinking)) } }
-                            }
-                            Slot::Empty(offer) => {
-                                td class="not-linked" { (NOT_LINKED) }
-                                td { (empty_league_actions(token, &row.league, offer)) }
-                            }
-                        }
+        tr {
+            td {
+                @match row {
+                    Row::Shared { leagues, .. } => {
+                        div { (leagues.iter().map(ToString::to_string).collect::<Vec<_>>().join(", ")) }
+                        div class="rule" { (SHARED_ACCOUNT) }
+                    }
+                    Row::Separate { league, .. } => {
+                        div { (league.name) }
+                        div class="rule" { (SEPARATE_ACCOUNT) }
                     }
                 }
             }
-        }
-    }
-}
-
-fn linked_league_action(token: &PageToken, league: &League, unlinking: Unlinking) -> Markup {
-    match unlinking {
-        Unlinking::Allowed => unlink(token, league),
-        Unlinking::Forbidden => {
-            html! { span class="unlinking-forbidden" { (UNLINKING_FORBIDDEN) } }
-        }
-    }
-}
-
-fn empty_league_actions(token: &PageToken, league: &League, offer: &Offer) -> Markup {
-    html! {
-        div class="actions" {
-            @for account in &offer.accounts {
-                (use_account(token, league, account))
-            }
-            @if offer.sign_in {
-                @if offer.accounts.is_empty() {
-                    (sign_in(league, SIGN_IN, Variant::Primary))
-                } @else {
-                    (sign_in(league, SIGN_IN_WITH_ANOTHER, Variant::Outline))
+            @match row.holding() {
+                Holding::Linked { account, unlinking } => {
+                    td { a href=(lichess.profile(account)) { (account) } }
+                    td { div class="actions" { (linked_action(token, row, &slot, *unlinking)) } }
+                }
+                Holding::Empty { usable } => {
+                    td class="not-linked" { (NOT_LINKED) }
+                    td { (empty_actions(token, &slot, usable)) }
                 }
             }
         }
     }
 }
 
-fn league_fields(league: &League) -> Markup {
+fn linked_action(token: &PageToken, row: &Row, slot: &Slot, unlinking: Unlinking) -> Markup {
+    match (unlinking, row) {
+        (Unlinking::Allowed, _) => unlink(token, slot),
+        (Unlinking::Forbidden, Row::Shared { .. }) => forbidden(UNLINKING_FORBIDDEN_BY_SOME),
+        (Unlinking::Forbidden, Row::Separate { .. }) => forbidden(UNLINKING_FORBIDDEN),
+    }
+}
+
+fn forbidden(note: &str) -> Markup {
+    html! { span class="unlinking-forbidden" { (note) } }
+}
+
+fn empty_actions(token: &PageToken, slot: &Slot, usable: &BTreeSet<lichess::UserId>) -> Markup {
     html! {
-        input type="hidden" name="source" value=(league.source);
-        input type="hidden" name="key" value=(league.key);
+        div class="actions" {
+            @for account in usable {
+                (use_account(token, slot, account))
+            }
+            @if usable.is_empty() {
+                (sign_in(slot, SIGN_IN, Variant::Primary))
+            } @else {
+                (sign_in(slot, SIGN_IN_WITH_ANOTHER, Variant::Outline))
+            }
+        }
+    }
+}
+
+fn slot_fields(slot: &Slot) -> Markup {
+    match slot {
+        Slot::Shared => html! {
+            input type="hidden" name="slot" value="shared";
+        },
+        Slot::Separate(league) => html! {
+            input type="hidden" name="slot" value="separate";
+            input type="hidden" name="source" value=(league.source);
+            input type="hidden" name="key" value=(league.key);
+        },
     }
 }
 
@@ -208,39 +224,44 @@ impl Variant {
     }
 }
 
-fn sign_in(league: &League, label: &str, variant: Variant) -> Markup {
+fn sign_in(slot: &Slot, label: &str, variant: Variant) -> Markup {
     html! {
         form method="post" {
-            (league_fields(league))
+            (slot_fields(slot))
             button class="btn" data-variant=(variant.name()) type="submit" { (label) }
         }
     }
 }
 
-fn use_account(token: &PageToken, league: &League, account: &lichess::UserId) -> Markup {
+fn use_account(token: &PageToken, slot: &Slot, account: &lichess::UserId) -> Markup {
     html! {
         form method="post" action=(format!("{token}/use")) {
-            (league_fields(league))
+            (slot_fields(slot))
             input type="hidden" name="account" value=(account);
             button class="btn" data-variant=(Variant::Primary.name()) type="submit" { "Use " (account) }
         }
     }
 }
 
-fn unlink(token: &PageToken, league: &League) -> Markup {
+fn unlink(token: &PageToken, slot: &Slot) -> Markup {
     html! {
         form method="post" action=(format!("{token}/unlink")) {
-            (league_fields(league))
+            (slot_fields(slot))
             button class="btn" data-variant=(Variant::Outline.name()) type="submit" { (UNLINK) }
         }
     }
 }
 
-pub fn outcome(outcome: &Outcome, owner: &ChatUser, back: Option<&PageLink>) -> Markup {
+pub fn outcome(
+    outcome: &Outcome,
+    slot: &Slot,
+    owner: &ChatUser,
+    back: Option<&PageLink>,
+) -> Markup {
     let (title, explanation) = match outcome {
-        Outcome::Linked(account) => ("Account linked", format!("Your Lichess account {account} is linked to {}.", owner.name)),
-        Outcome::AlreadyLinked => ("Already linked", "That league already has a Lichess account linked, so nothing changed. To change it, unlink it first.".to_owned()),
-        Outcome::NotShared { signed_in, league, shared } => ("Not linked", format!("{league} uses the same Lichess account as your other leagues: {}. You signed in as {signed_in}, so it was not linked.", either(shared))),
+        Outcome::Link(LinkOutcome::Linked(new)) => ("Account linked", format!("Your Lichess account {} is linked to {}.", new.account(), owner.name)),
+        Outcome::Link(LinkOutcome::AlreadyLinked) => ("Already linked", already_linked(slot).to_owned()),
+        Outcome::Link(LinkOutcome::NotOffered) => ("Not linked", "That league is no longer open for linking, so nothing changed.".to_owned()),
         Outcome::NotSignedIn => ("Not signed in", "You didn't sign in with Lichess, so nothing changed.".to_owned()),
         Outcome::LichessFailed => ("Something went wrong", "Lichess didn't tell us which account you signed in with, so nothing changed. Please try again.".to_owned()),
     };
@@ -256,12 +277,15 @@ pub fn outcome(outcome: &Outcome, owner: &ChatUser, back: Option<&PageLink>) -> 
     )
 }
 
-fn either(accounts: &BTreeSet<lichess::UserId>) -> String {
-    accounts
-        .iter()
-        .map(ToString::to_string)
-        .collect::<Vec<_>>()
-        .join(" or ")
+const fn already_linked(slot: &Slot) -> &'static str {
+    match slot {
+        Slot::Shared => {
+            "You already have a shared Lichess account linked, so nothing changed. To change it, unlink it first."
+        }
+        Slot::Separate(_) => {
+            "That league already has a Lichess account linked, so nothing changed. To change it, unlink it first."
+        }
+    }
 }
 
 pub fn expired() -> Markup {

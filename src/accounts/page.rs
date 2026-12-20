@@ -1,6 +1,5 @@
 mod html;
 
-use std::collections::{BTreeMap, BTreeSet};
 use std::time::Duration;
 
 use axum::extract::{Path, Query, State};
@@ -10,15 +9,14 @@ use axum::response::{IntoResponse, Redirect, Response};
 use axum::routing::{get, post};
 use axum::{Form, Router};
 use serde::Deserialize;
-use url::Url;
 
 use crate::chat::ChatUser;
 use crate::game_monitor::{League, league};
 use crate::lichess::{self, Account, AuthorizationCode, CodeVerifier, OAuthClient};
 
 use super::{
-    Accounts, AccountsError, Config, LeagueAccount, LeagueName, LeagueRules, Login, NamedLeague,
-    OpenLeagues, PageLink, PageLinks, PageToken, Sharing, Unlinking,
+    Accounts, AccountsError, Choice, Config, LinkOutcome, Login, OpenLeagues, PageLink, PageLinks,
+    PageToken, Slot, UnlinkOutcome,
 };
 
 const PAGE_ROUTE: &str = "/accounts/{token}";
@@ -38,94 +36,30 @@ pub struct Pages<A> {
     open_leagues: OpenLeagues,
 }
 
-#[derive(Debug)]
-struct Row {
-    league: League,
-    name: LeagueName,
-    slot: Slot,
-}
-
-#[derive(Debug)]
-enum Slot {
-    Linked {
-        profile: Profile,
-        unlinking: Unlinking,
+#[derive(Debug, Deserialize)]
+#[serde(tag = "slot", rename_all = "snake_case")]
+enum SlotForm {
+    Shared,
+    Separate {
+        source: league::Source,
+        key: league::Key,
     },
-    Empty(Offer),
 }
 
-#[derive(Debug)]
-struct Offer {
-    accounts: BTreeSet<lichess::UserId>,
-    sign_in: bool,
-}
-
-#[derive(Debug)]
-struct UsableAccounts {
-    every: BTreeSet<lichess::UserId>,
-    shared: BTreeSet<lichess::UserId>,
-}
-
-impl UsableAccounts {
-    fn of(linked: &BTreeMap<League, LeagueAccount>, rules: &LeagueRules) -> Self {
-        Self {
-            every: linked
-                .values()
-                .map(|linked| linked.account.clone())
-                .collect(),
-            shared: rules.shared_accounts(linked),
-        }
-    }
-
-    fn offer_for(&self, sharing: Sharing) -> Offer {
-        match sharing {
-            Sharing::Shared if !self.shared.is_empty() => Offer {
-                accounts: self.shared.clone(),
-                sign_in: false,
-            },
-            Sharing::Shared | Sharing::Separate => Offer {
-                accounts: self.every.clone(),
-                sign_in: true,
-            },
-        }
-    }
-}
-
-#[derive(Debug)]
-struct Profile {
-    account: lichess::UserId,
-    url: Url,
-}
-
-#[derive(Debug, Deserialize)]
-struct Choice {
-    source: league::Source,
-    key: league::Key,
-}
-
-impl Choice {
-    fn league(self) -> League {
-        League {
-            source: self.source,
-            key: self.key,
+impl From<SlotForm> for Slot {
+    fn from(form: SlotForm) -> Self {
+        match form {
+            SlotForm::Shared => Self::Shared,
+            SlotForm::Separate { source, key } => Self::Separate(League { source, key }),
         }
     }
 }
 
 #[derive(Debug, Deserialize)]
-struct AccountChoice {
-    source: league::Source,
-    key: league::Key,
+struct UseForm {
+    #[serde(flatten)]
+    slot: SlotForm,
     account: lichess::UserId,
-}
-
-impl AccountChoice {
-    fn league(&self) -> League {
-        League {
-            source: self.source.clone(),
-            key: self.key.clone(),
-        }
-    }
 }
 
 #[derive(Debug, Deserialize)]
@@ -144,13 +78,7 @@ enum SignInFailed {
 
 #[derive(Debug)]
 enum Outcome {
-    Linked(lichess::UserId),
-    AlreadyLinked,
-    NotShared {
-        signed_in: lichess::UserId,
-        league: LeagueName,
-        shared: BTreeSet<lichess::UserId>,
-    },
+    Link(LinkOutcome),
     NotSignedIn,
     LichessFailed,
 }
@@ -193,70 +121,21 @@ impl<A: Accounts> Pages<A> {
         let Some(owner) = self.accounts.page_owner(token).await? else {
             return Ok(expired());
         };
-        let mut linked = self.accounts.linked(owner.id).await?;
-        let rules = self.accounts.rules().await?;
-        let usable = UsableAccounts::of(&linked, &rules);
-        let mut rows: Vec<Row> = self
-            .open_leagues
-            .now()
-            .into_iter()
-            .map(|open| {
-                let slot = match linked.remove(&open.league) {
-                    Some(linked) => self.linked_slot(linked.account, &rules, &open.league),
-                    None => Slot::Empty(usable.offer_for(rules.of(&open.league).accounts)),
-                };
-                Row {
-                    league: open.league,
-                    name: open.name,
-                    slot,
-                }
-            })
-            .collect();
-        rows.extend(
-            linked
-                .into_iter()
-                .map(|(league, LeagueAccount { name, account })| Row {
-                    slot: self.linked_slot(account, &rules, &league),
-                    league,
-                    name,
-                }),
-        );
-        Ok(html::accounts(&owner, token, &rows).into_response())
+        let rows = self
+            .accounts
+            .rows(owner.id, &self.open_leagues.now())
+            .await?;
+        Ok(html::accounts(&owner, token, &rows, &self.lichess).into_response())
     }
 
-    fn linked_slot(&self, account: lichess::UserId, rules: &LeagueRules, league: &League) -> Slot {
-        Slot::Linked {
-            profile: self.profile(account),
-            unlinking: rules.of(league).unlinking,
-        }
-    }
-
-    fn profile(&self, account: lichess::UserId) -> Profile {
-        Profile {
-            url: self.lichess.profile(&account),
-            account,
-        }
-    }
-
-    fn open_league(&self, league: &League) -> Option<NamedLeague> {
-        self.open_leagues
-            .now()
-            .into_iter()
-            .find(|open| &open.league == league)
-    }
-
-    async fn sign_in(&self, token: &PageToken, league: League) -> Result<Response, AccountsError> {
+    async fn sign_in(&self, token: &PageToken, slot: Slot) -> Result<Response, AccountsError> {
         let Some(owner) = self.accounts.page_owner(token).await? else {
             return Ok(expired());
-        };
-        let Some(open) = self.open_league(&league) else {
-            tracing::info!(user = owner.id.0, league = %league, "a sign-in asked for a league that is not open for linking");
-            return Ok(StatusCode::NOT_FOUND.into_response());
         };
         let authorization = self.lichess.oauth(&self.client);
         let login = Login {
             chat_user: owner,
-            league: open,
+            slot,
             verifier: authorization.verifier,
         };
         self.accounts
@@ -269,14 +148,15 @@ impl<A: Accounts> Pages<A> {
             .into_response())
     }
 
-    async fn unlink(&self, token: &PageToken, league: &League) -> Result<Response, AccountsError> {
+    async fn unlink(&self, token: &PageToken, slot: &Slot) -> Result<Response, AccountsError> {
         let Some(owner) = self.accounts.page_owner(token).await? else {
             return Ok(expired());
         };
-        match self.accounts.unlink(owner.id, league).await? {
-            Unlinking::Allowed => Ok(Redirect::to(self.links.url(token).as_str()).into_response()),
-            Unlinking::Forbidden => {
-                tracing::info!(user = owner.id.0, league = %league, "an unlink was asked for in a league that forbids unlinking");
+        let open = self.open_leagues.now();
+        match self.accounts.unlink(owner.id, slot, &open).await? {
+            UnlinkOutcome::Unlinked | UnlinkOutcome::NotLinked => Ok(self.back_to(token)),
+            UnlinkOutcome::Forbidden => {
+                tracing::info!(user = owner.id.0, slot = ?slot, "an unlink was asked for that the leagues forbid");
                 Ok(StatusCode::FORBIDDEN.into_response())
             }
         }
@@ -285,37 +165,28 @@ impl<A: Accounts> Pages<A> {
     async fn use_account(
         &self,
         token: &PageToken,
-        choice: &AccountChoice,
+        form: UseForm,
     ) -> Result<Response, AccountsError> {
         let Some(owner) = self.accounts.page_owner(token).await? else {
             return Ok(expired());
         };
-        let league = choice.league();
-        let Some(open) = self.open_league(&league) else {
-            tracing::info!(user = owner.id.0, league = %league, "an account was offered for a league that is not open for linking");
-            return Ok(StatusCode::NOT_FOUND.into_response());
-        };
-        if !self.has_linked(&owner, &choice.account).await? {
-            tracing::info!(user = owner.id.0, lichess = %choice.account, "an account was offered that its user has not linked");
-            return Ok(StatusCode::NOT_FOUND.into_response());
+        let slot = form.slot.into();
+        let open = self.open_leagues.now();
+        match self
+            .accounts
+            .link(owner.id, &slot, &Choice::Use(form.account), &open)
+            .await?
+        {
+            LinkOutcome::Linked(_) | LinkOutcome::AlreadyLinked => Ok(self.back_to(token)),
+            LinkOutcome::NotOffered => {
+                tracing::info!(user = owner.id.0, slot = ?slot, "an account was used that the page did not offer");
+                Ok(StatusCode::NOT_FOUND.into_response())
+            }
         }
-        self.accounts
-            .fill(owner.id, std::slice::from_ref(&open), &choice.account)
-            .await?;
-        Ok(Redirect::to(self.links.url(token).as_str()).into_response())
     }
 
-    async fn has_linked(
-        &self,
-        owner: &ChatUser,
-        account: &lichess::UserId,
-    ) -> Result<bool, AccountsError> {
-        Ok(self
-            .accounts
-            .linked(owner.id)
-            .await?
-            .values()
-            .any(|linked| &linked.account == account))
+    fn back_to(&self, token: &PageToken) -> Response {
+        Redirect::to(self.links.url(token).as_str()).into_response()
     }
 
     fn login_cookie(&self, state: &lichess::State) -> String {
@@ -345,7 +216,7 @@ impl<A: Accounts> Pages<A> {
             Some(code) => self.link(&login, &code).await?,
         };
         let back = self.link_back(&login.chat_user).await;
-        Ok(html::outcome(&outcome, &login.chat_user, back.as_ref()).into_response())
+        Ok(html::outcome(&outcome, &login.slot, &login.chat_user, back.as_ref()).into_response())
     }
 
     async fn link_back(&self, chat_user: &ChatUser) -> Option<PageLink> {
@@ -370,35 +241,17 @@ impl<A: Accounts> Pages<A> {
                 return Ok(Outcome::LichessFailed);
             }
         };
-        let filled = self
+        let open = self.open_leagues.now();
+        let outcome = self
             .accounts
-            .fill(
+            .link(
                 login.chat_user.id,
-                std::slice::from_ref(&login.league),
-                &account.id,
+                &login.slot,
+                &Choice::SignedInAs(account.id),
+                &open,
             )
             .await?;
-        if filled > 0 {
-            return Ok(Outcome::Linked(account.id));
-        }
-        self.why_not_linked(login, account.id).await
-    }
-
-    async fn why_not_linked(
-        &self,
-        login: &Login,
-        signed_in: lichess::UserId,
-    ) -> Result<Outcome, AccountsError> {
-        let linked = self.accounts.linked(login.chat_user.id).await?;
-        if linked.contains_key(&login.league.league) {
-            return Ok(Outcome::AlreadyLinked);
-        }
-        let rules = self.accounts.rules().await?;
-        Ok(Outcome::NotShared {
-            signed_in,
-            league: login.league.name.clone(),
-            shared: rules.shared_accounts(&linked),
-        })
+        Ok(Outcome::Link(outcome))
     }
 
     async fn account_signed_in(
@@ -428,10 +281,10 @@ async fn show<A: Accounts>(
 async fn sign_in<A: Accounts>(
     State(pages): State<Pages<A>>,
     Path(token): Path<PageToken>,
-    Form(choice): Form<Choice>,
+    Form(slot): Form<SlotForm>,
 ) -> Response {
     pages
-        .sign_in(&token, choice.league())
+        .sign_in(&token, slot.into())
         .await
         .unwrap_or_else(|error| failed(&error))
 }
@@ -439,10 +292,10 @@ async fn sign_in<A: Accounts>(
 async fn unlink<A: Accounts>(
     State(pages): State<Pages<A>>,
     Path(token): Path<PageToken>,
-    Form(choice): Form<Choice>,
+    Form(slot): Form<SlotForm>,
 ) -> Response {
     pages
-        .unlink(&token, &choice.league())
+        .unlink(&token, &slot.into())
         .await
         .unwrap_or_else(|error| failed(&error))
 }
@@ -450,10 +303,10 @@ async fn unlink<A: Accounts>(
 async fn use_account<A: Accounts>(
     State(pages): State<Pages<A>>,
     Path(token): Path<PageToken>,
-    Form(choice): Form<AccountChoice>,
+    Form(form): Form<UseForm>,
 ) -> Response {
     pages
-        .use_account(&token, &choice)
+        .use_account(&token, form)
         .await
         .unwrap_or_else(|error| failed(&error))
 }

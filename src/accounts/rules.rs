@@ -1,9 +1,6 @@
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 
 use crate::game_monitor::League;
-use crate::lichess;
-
-use super::LeagueAccount;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum Sharing {
@@ -38,17 +35,5 @@ impl LeagueRules {
     #[must_use]
     pub fn of(&self, league: &League) -> Rules {
         self.0.get(league).copied().unwrap_or_default()
-    }
-
-    #[must_use]
-    pub fn shared_accounts(
-        &self,
-        linked: &BTreeMap<League, LeagueAccount>,
-    ) -> BTreeSet<lichess::UserId> {
-        linked
-            .iter()
-            .filter(|(league, _)| self.of(league).accounts == Sharing::Shared)
-            .map(|(_, linked)| linked.account.clone())
-            .collect()
     }
 }

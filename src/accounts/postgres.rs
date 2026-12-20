@@ -1,16 +1,16 @@
-use std::collections::BTreeMap;
 use std::time::Duration;
 
 use sha2::{Digest, Sha256};
-use sqlx::PgPool;
+use sqlx::{PgConnection, PgPool};
 
 use crate::chat::{ChatUser, ChatUserId, FullName};
 use crate::game_monitor::{League, league};
 use crate::lichess;
 
 use super::{
-    Accounts, AccountsError, LeagueAccount, LeagueName, LeagueRules, Login, NamedLeague, PageToken,
-    Rule, Rules, Sharing, Unlinking,
+    Accounts, AccountsError, Choice, LeagueAccount, LeagueName, LeagueRules, LinkOutcome, Links,
+    Login, NamedLeague, NewLink, PageToken, Row, Rule, Rules, Sharing, Slot, UnlinkOutcome,
+    Unlinking,
 };
 
 #[derive(Clone, Debug)]
@@ -119,75 +119,50 @@ fn stored_rules(accounts: StoredSharing, unlinking: StoredUnlinking) -> Rules {
     }
 }
 
-impl Accounts for PostgresAccounts {
-    async fn fill(
-        &self,
-        chat_user: ChatUserId,
-        leagues: &[NamedLeague],
-        lichess_user: &lichess::UserId,
-    ) -> Result<u64, AccountsError> {
-        let sources: Vec<String> = leagues
-            .iter()
-            .map(|named| named.league.source.to_string())
-            .collect();
-        let keys: Vec<String> = leagues
-            .iter()
-            .map(|named| named.league.key.to_string())
-            .collect();
-        let names: Vec<String> = leagues.iter().map(|named| named.name.to_string()).collect();
-        let chat_user = stored_user_id(chat_user)?;
-        let mut transaction = self.pool.begin().await?;
-        sqlx::query!("SELECT pg_advisory_xact_lock($1)", chat_user)
-            .execute(&mut *transaction)
-            .await?;
-        let filled = sqlx::query!(
-            r#"
-            WITH shared AS (
-                SELECT linked.lichess_user_id
-                FROM league_accounts AS linked
-                LEFT JOIN league_account_rules AS rules
-                    ON rules.league_source = linked.league_source
-                    AND rules.league_key = linked.league_key
-                WHERE linked.chat_user_id = $1
-                    AND COALESCE(rules.accounts, 'shared') = 'shared'
-            )
-            INSERT INTO league_accounts (chat_user_id, league_source, league_key, league_name, lichess_user_id)
-            SELECT $1, league.source, league.key, league.name, $5
-            FROM UNNEST($2::TEXT[], $3::TEXT[], $4::TEXT[]) AS league (source, key, name)
-            LEFT JOIN league_account_rules AS rules
-                ON rules.league_source = league.source AND rules.league_key = league.key
-            WHERE rules.accounts = 'separate'
-                OR NOT EXISTS (SELECT FROM shared)
-                OR $5 IN (SELECT lichess_user_id FROM shared)
-            ON CONFLICT (chat_user_id, league_source, league_key) DO NOTHING
-            "#,
-            chat_user,
-            &sources,
-            &keys,
-            &names,
-            lichess_user.as_str(),
-        )
+#[derive(Debug, thiserror::Error)]
+#[error("a stored login names only one of a league's source and key")]
+struct HalfALeague;
+
+fn stored_slot(source: Option<String>, key: Option<String>) -> Result<Slot, sqlx::Error> {
+    match (source, key) {
+        (None, None) => Ok(Slot::Shared),
+        (Some(source), Some(key)) => Ok(Slot::Separate(stored_league(source, key))),
+        _ => Err(undecodable(HalfALeague)),
+    }
+}
+
+async fn locked_links_of(
+    transaction: &mut PgConnection,
+    chat_user: i64,
+) -> Result<Links, sqlx::Error> {
+    sqlx::query!("SELECT pg_advisory_xact_lock($1)", chat_user)
         .execute(&mut *transaction)
         .await?;
-        transaction.commit().await?;
-        Ok(filled.rows_affected())
-    }
+    links_of(transaction, chat_user).await
+}
 
-    async fn linked(
-        &self,
-        chat_user: ChatUserId,
-    ) -> Result<BTreeMap<League, LeagueAccount>, AccountsError> {
-        let rows = sqlx::query!(
-            r#"
-            SELECT league_source, league_key, league_name, lichess_user_id
-            FROM league_accounts
-            WHERE chat_user_id = $1
-            "#,
-            stored_user_id(chat_user)?,
-        )
-        .fetch_all(&self.pool)
-        .await?;
-        let linked = rows
+async fn links_of(connection: &mut PgConnection, chat_user: i64) -> Result<Links, sqlx::Error> {
+    let shared = sqlx::query_scalar!(
+        "SELECT lichess_user_id FROM shared_accounts WHERE chat_user_id = $1",
+        chat_user,
+    )
+    .fetch_optional(&mut *connection)
+    .await?;
+    let separate = sqlx::query!(
+        r#"
+        SELECT league_source, league_key, league_name, lichess_user_id
+        FROM league_accounts
+        WHERE chat_user_id = $1
+        "#,
+        chat_user,
+    )
+    .fetch_all(&mut *connection)
+    .await?;
+    Ok(Links {
+        shared: shared
+            .map(|shared| lichess::UserId::try_new(shared).map_err(undecodable))
+            .transpose()?,
+        separate: separate
             .into_iter()
             .map(|row| {
                 Ok((
@@ -199,8 +174,130 @@ impl Accounts for PostgresAccounts {
                     },
                 ))
             })
-            .collect::<Result<_, sqlx::Error>>()?;
-        Ok(linked)
+            .collect::<Result<_, sqlx::Error>>()?,
+    })
+}
+
+async fn rules_in(connection: &mut PgConnection) -> Result<LeagueRules, sqlx::Error> {
+    let rows = sqlx::query!(
+        r#"
+        SELECT league_source, league_key,
+            accounts AS "accounts: StoredSharing", unlinking AS "unlinking: StoredUnlinking"
+        FROM league_account_rules
+        "#
+    )
+    .fetch_all(connection)
+    .await?;
+    Ok(LeagueRules(
+        rows.into_iter()
+            .map(|row| {
+                (
+                    stored_league(row.league_source, row.league_key),
+                    stored_rules(row.accounts, row.unlinking),
+                )
+            })
+            .collect(),
+    ))
+}
+
+async fn insert(
+    transaction: &mut PgConnection,
+    chat_user: i64,
+    new: &NewLink,
+) -> Result<(), sqlx::Error> {
+    match new {
+        NewLink::Shared(account) => sqlx::query!(
+            "INSERT INTO shared_accounts (chat_user_id, lichess_user_id) VALUES ($1, $2)",
+            chat_user,
+            account.as_str(),
+        ),
+        NewLink::Separate(league, account) => sqlx::query!(
+            r#"
+            INSERT INTO league_accounts
+                (chat_user_id, league_source, league_key, league_name, lichess_user_id)
+            VALUES ($1, $2, $3, $4, $5)
+            "#,
+            chat_user,
+            league.league.source.as_str(),
+            league.league.key.as_str(),
+            league.name.as_str(),
+            account.as_str(),
+        ),
+    }
+    .execute(transaction)
+    .await?;
+    Ok(())
+}
+
+async fn delete(
+    transaction: &mut PgConnection,
+    chat_user: i64,
+    slot: &Slot,
+) -> Result<(), sqlx::Error> {
+    match slot {
+        Slot::Shared => sqlx::query!(
+            "DELETE FROM shared_accounts WHERE chat_user_id = $1",
+            chat_user
+        ),
+        Slot::Separate(league) => sqlx::query!(
+            r#"
+            DELETE FROM league_accounts
+            WHERE chat_user_id = $1 AND league_source = $2 AND league_key = $3
+            "#,
+            chat_user,
+            league.source.as_str(),
+            league.key.as_str(),
+        ),
+    }
+    .execute(transaction)
+    .await?;
+    Ok(())
+}
+
+impl Accounts for PostgresAccounts {
+    async fn rows(
+        &self,
+        chat_user: ChatUserId,
+        open: &[NamedLeague],
+    ) -> Result<Vec<Row>, AccountsError> {
+        let mut connection = self.pool.acquire().await?;
+        let links = links_of(&mut connection, stored_user_id(chat_user)?).await?;
+        Ok(links.rows(&rules_in(&mut connection).await?, open))
+    }
+
+    async fn link(
+        &self,
+        chat_user: ChatUserId,
+        slot: &Slot,
+        choice: &Choice,
+        open: &[NamedLeague],
+    ) -> Result<LinkOutcome, AccountsError> {
+        let chat_user = stored_user_id(chat_user)?;
+        let mut transaction = self.pool.begin().await?;
+        let links = locked_links_of(&mut transaction, chat_user).await?;
+        let outcome = links.link(slot, choice, &rules_in(&mut transaction).await?, open);
+        if let LinkOutcome::Linked(new) = &outcome {
+            insert(&mut transaction, chat_user, new).await?;
+        }
+        transaction.commit().await?;
+        Ok(outcome)
+    }
+
+    async fn unlink(
+        &self,
+        chat_user: ChatUserId,
+        slot: &Slot,
+        open: &[NamedLeague],
+    ) -> Result<UnlinkOutcome, AccountsError> {
+        let chat_user = stored_user_id(chat_user)?;
+        let mut transaction = self.pool.begin().await?;
+        let links = locked_links_of(&mut transaction, chat_user).await?;
+        let outcome = links.unlink(slot, &rules_in(&mut transaction).await?, open);
+        if outcome == UnlinkOutcome::Unlinked {
+            delete(&mut transaction, chat_user, slot).await?;
+        }
+        transaction.commit().await?;
+        Ok(outcome)
     }
 
     async fn open_page(
@@ -246,21 +343,23 @@ impl Accounts for PostgresAccounts {
         login: &Login,
         lifetime: Duration,
     ) -> Result<(), AccountsError> {
-        let league = &login.league;
+        let league = match &login.slot {
+            Slot::Shared => None,
+            Slot::Separate(league) => Some(league),
+        };
         sqlx::query!(
             r#"
             WITH expired AS (DELETE FROM lichess_logins WHERE expires_at <= now())
             INSERT INTO lichess_logins
-                (state, chat_user_id, chat_user_name, league_source, league_key, league_name,
-                code_verifier, expires_at)
-            VALUES ($1, $2, $3, $4, $5, $6, $7, now() + $8)
+                (state, chat_user_id, chat_user_name, league_source, league_key, code_verifier,
+                expires_at)
+            VALUES ($1, $2, $3, $4, $5, $6, now() + $7)
             "#,
             state.as_ref(),
             stored_user_id(login.chat_user.id)?,
             login.chat_user.name.as_str(),
-            league.league.source.as_str(),
-            league.league.key.as_str(),
-            league.name.as_str(),
+            league.map(|league| league.source.as_str()),
+            league.map(|league| league.key.as_str()),
             login.verifier.as_ref(),
             lifetime as Duration,
         )
@@ -273,8 +372,8 @@ impl Accounts for PostgresAccounts {
         let taken = sqlx::query!(
             r#"
             DELETE FROM lichess_logins WHERE state = $1
-            RETURNING chat_user_id, chat_user_name, league_source, league_key, league_name,
-                code_verifier, expires_at > now() AS "live!"
+            RETURNING chat_user_id, chat_user_name, league_source, league_key, code_verifier,
+                expires_at > now() AS "live!"
             "#,
             state.as_ref(),
         )
@@ -285,64 +384,13 @@ impl Accounts for PostgresAccounts {
         };
         Ok(Some(Login {
             chat_user: stored_owner(taken.chat_user_id, taken.chat_user_name)?,
-            league: NamedLeague {
-                league: stored_league(taken.league_source, taken.league_key),
-                name: LeagueName::try_new(taken.league_name).map_err(undecodable)?,
-            },
+            slot: stored_slot(taken.league_source, taken.league_key)?,
             verifier: lichess::CodeVerifier::new(taken.code_verifier),
         }))
     }
 
-    async fn unlink(
-        &self,
-        chat_user: ChatUserId,
-        league: &League,
-    ) -> Result<Unlinking, AccountsError> {
-        let unlinking = sqlx::query_scalar!(
-            r#"
-            WITH rule AS (
-                SELECT COALESCE(
-                    (SELECT unlinking FROM league_account_rules
-                    WHERE league_source = $2 AND league_key = $3),
-                    'forbidden'
-                ) AS unlinking
-            ),
-            unlinked AS (
-                DELETE FROM league_accounts
-                WHERE chat_user_id = $1 AND league_source = $2 AND league_key = $3
-                    AND (SELECT unlinking FROM rule) = 'allowed'
-            )
-            SELECT unlinking AS "unlinking!: StoredUnlinking" FROM rule
-            "#,
-            stored_user_id(chat_user)?,
-            league.source.as_str(),
-            league.key.as_str(),
-        )
-        .fetch_one(&self.pool)
-        .await?;
-        Ok(unlinking.into())
-    }
-
     async fn rules(&self) -> Result<LeagueRules, AccountsError> {
-        let rows = sqlx::query!(
-            r#"
-            SELECT league_source, league_key,
-                accounts AS "accounts: StoredSharing", unlinking AS "unlinking: StoredUnlinking"
-            FROM league_account_rules
-            "#
-        )
-        .fetch_all(&self.pool)
-        .await?;
-        Ok(LeagueRules(
-            rows.into_iter()
-                .map(|row| {
-                    (
-                        stored_league(row.league_source, row.league_key),
-                        stored_rules(row.accounts, row.unlinking),
-                    )
-                })
-                .collect(),
-        ))
+        Ok(rules_in(&mut *self.pool.acquire().await?).await?)
     }
 
     async fn set_rule(&self, league: &League, rule: Rule) -> Result<Rules, AccountsError> {

@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "\n            DELETE FROM lichess_logins WHERE state = $1\n            RETURNING chat_user_id, chat_user_name, league_source, league_key, league_name,\n                code_verifier, expires_at > now() AS \"live!\"\n            ",
+  "query": "\n            DELETE FROM lichess_logins WHERE state = $1\n            RETURNING chat_user_id, chat_user_name, league_source, league_key, code_verifier,\n                expires_at > now() AS \"live!\"\n            ",
   "describe": {
     "columns": [
       {
@@ -49,17 +49,6 @@
       },
       {
         "ordinal": 4,
-        "name": "league_name",
-        "type_info": "Text",
-        "origin": {
-          "Table": {
-            "table": "lichess_logins",
-            "name": "league_name"
-          }
-        }
-      },
-      {
-        "ordinal": 5,
         "name": "code_verifier",
         "type_info": "Text",
         "origin": {
@@ -70,7 +59,7 @@
         }
       },
       {
-        "ordinal": 6,
+        "ordinal": 5,
         "name": "live!",
         "type_info": "Bool",
         "origin": "Expression"
@@ -84,12 +73,11 @@
     "nullable": [
       false,
       false,
-      false,
-      false,
-      false,
+      true,
+      true,
       false,
       null
     ]
   },
-  "hash": "545985d01ffcc93d20218e1cad6618b8dee012590e921c4e4b7c3b07bbdf13c2"
+  "hash": "0fcbd0163db3c01a25c6d5b12b24622a523d42a44ed3c755832e79032473ee38"
 }

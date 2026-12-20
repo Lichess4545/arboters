@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "\n            SELECT league_source, league_key, league_name, lichess_user_id\n            FROM league_accounts\n            WHERE chat_user_id = $1\n            ",
+  "query": "\n        SELECT league_source, league_key, league_name, lichess_user_id\n        FROM league_accounts\n        WHERE chat_user_id = $1\n        ",
   "describe": {
     "columns": [
       {
@@ -60,5 +60,5 @@
       false
     ]
   },
-  "hash": "fb9b12b287d81151586c27d10b17bd5c9701e9fe4fd79e0414b8938e7e6ce8f9"
+  "hash": "84e64df9d48e456e1b0b22844ed54732eeb003a368454d8e99c6642c55ca123f"
 }
