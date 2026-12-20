@@ -11,8 +11,9 @@ use crate::chat::IncomingMessage;
 use crate::chat::spelling::Found;
 use crate::commands::{Entry, Handling, Help, Listener, Section};
 use crate::game_monitor;
-use crate::heltour::ActiveLeagues;
 use crate::heltour::league::WrittenLeague;
+use crate::heltour::{ActiveLeagues, League};
+use crate::lichess::Clock;
 
 use super::{Accounts, AccountsError, LeagueRules, Rule, Rules, Sharing, Unlinking};
 use parsing::parse;
@@ -20,15 +21,33 @@ use parsing::parse;
 const REFUSAL: &str = "Only moderators can set league rules.";
 const FAILURE: &str = "Something went wrong on my side. Please try again later.";
 const MISTAKE: &str = "Write it as `league <league> accounts shared`, `league <league> accounts separate`, `league <league> unlinking allowed`, `league <league> unlinking forbidden`, or `league rules`.";
-const CONTENTS: [Entry; 1] = [Entry {
-    section: Section::Moderators,
-    command: "league",
-    summary: "set how players link accounts in a league",
-}];
+const NO_LEAGUES: &str = "No league is active right now.";
+const LEAGUES_HELP: &str = "**Leagues**\n\
+     See the active leagues and how players link their Lichess accounts in them.\n\
+     - `leagues` lists each league with its name, tag, time control, account rule, and unlinking rule.";
+const CONTENTS: [Entry; 2] = [
+    Entry {
+        section: Section::Everyone,
+        command: "leagues",
+        summary: "list the leagues",
+    },
+    Entry {
+        section: Section::Moderators,
+        command: "league",
+        summary: "set how players link accounts in a league",
+    },
+];
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Page {
+    Leagues,
+    Rules,
+}
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Action {
-    Help(Help<()>),
+    Help(Help<Page>),
+    Leagues,
     Set { league: WrittenLeague, rule: Rule },
     List,
     Mistake,
@@ -41,7 +60,10 @@ pub struct RuleCommand(Action);
 impl RuleCommand {
     fn new(message: &IncomingMessage, action: Option<Action>) -> Option<Self> {
         Some(Self(match action? {
-            Action::Help(_) if !message.role.moderates() => return None,
+            Action::Help(Help::Page(Page::Rules)) if !message.role.moderates() => {
+                Action::Help(Help::Contents)
+            }
+            action @ (Action::Help(_) | Action::Leagues) => action,
             _ if !message.role.moderates() => Action::Refused,
             action => action,
         }))
@@ -75,7 +97,11 @@ impl<A: Accounts> RuleCommands<A> {
     async fn answer(&self, RuleCommand(action): RuleCommand) -> Handling {
         let outcome = match action {
             Action::Help(Help::Contents) => return Handling::Contents(&CONTENTS),
-            Action::Help(Help::Page(())) => Ok(help(&self.active_leagues.borrow().example())),
+            Action::Help(Help::Page(Page::Leagues)) => Ok(LEAGUES_HELP.to_owned()),
+            Action::Help(Help::Page(Page::Rules)) => {
+                Ok(help(&self.active_leagues.borrow().example()))
+            }
+            Action::Leagues => self.leagues().await,
             Action::Set { league, rule } => self.set(&league, rule).await,
             Action::List => self.list().await,
             Action::Mistake => Ok(MISTAKE.to_owned()),
@@ -85,6 +111,20 @@ impl<A: Accounts> RuleCommands<A> {
             tracing::error!(error = %error, cause = ?std::error::Error::source(&error), "league rule command failed");
             FAILURE.to_owned()
         }))
+    }
+
+    async fn leagues(&self) -> Result<String, AccountsError> {
+        let active = self.active_leagues.borrow().clone();
+        if active.leagues.is_empty() {
+            return Ok(NO_LEAGUES.to_owned());
+        }
+        let rules = self.accounts.rules().await?;
+        let lines: Vec<String> = active
+            .leagues
+            .iter()
+            .map(|league| league_line(league, rules.of(&league.tag.monitored())))
+            .collect();
+        Ok(format!("**Leagues**\n{}", lines.join("\n")))
     }
 
     async fn set(&self, written: &WrittenLeague, rule: Rule) -> Result<String, AccountsError> {
@@ -127,6 +167,28 @@ fn help(league: &str) -> String {
          \n\
          Leagues share accounts and forbid unlinking unless set otherwise."
     )
+}
+
+fn league_line(league: &League, rules: Rules) -> String {
+    let details: Vec<String> = league
+        .time_control
+        .map(time_control)
+        .into_iter()
+        .chain([
+            format!("{} account", sharing_name(rules.accounts)),
+            format!("unlinking {}", unlinking_name(rules.unlinking)),
+        ])
+        .collect();
+    format!(
+        "- **{}** `{}`, {}",
+        league.name,
+        league.tag,
+        details.join(", ")
+    )
+}
+
+fn time_control(clock: Clock) -> String {
+    format!("{}+{}", clock.initial_seconds / 60, clock.increment_seconds)
 }
 
 fn in_effect(league: &game_monitor::League, rules: Rules) -> String {

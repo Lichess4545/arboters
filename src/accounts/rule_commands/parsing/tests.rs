@@ -83,10 +83,22 @@ fn other_messages_are_left_to_other_commands() {
         "tell me when a game starts",
         "leave me alone",
         "leage rules",
-        "leagues",
         "leagues rules",
     ] {
         assert_eq!(parse(text), None, "{text}");
     }
     assert_eq!(parse("help"), Some(Action::Help(Help::Contents)));
+}
+
+#[test]
+fn leagues_lists_the_leagues_and_help_tells_leagues_from_league() {
+    assert_eq!(parse("Leagues"), Some(Action::Leagues));
+    assert_eq!(
+        parse("help leagues"),
+        Some(Action::Help(Help::Page(Page::Leagues)))
+    );
+    assert_eq!(
+        parse("help league"),
+        Some(Action::Help(Help::Page(Page::Rules)))
+    );
 }
