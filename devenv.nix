@@ -22,8 +22,6 @@ in
     pkgs.gh
     pkgs.git-cliff
     pkgs.jq
-    pkgs.kcl
-    pkgs.kubeconform
     pkgs.skopeo
     pkgs.sqlx-cli
   ];
@@ -69,22 +67,7 @@ in
     pass_filenames = false;
   };
 
-  scripts.render-manifests.exec = ''cd "$DEVENV_ROOT/deploy" && exec kcl run --quiet prod/main.k'';
-
   scripts.release.exec = ''cd "$DEVENV_ROOT" && exec nix run "$DEVENV_ROOT#release" -- "$@"'';
-
-  scripts.deploy.exec = ''
-    set -eu
-    if [ $# -ne 1 ]; then
-      echo "usage: deploy <version>" >&2
-      exit 2
-    fi
-    version=''${1#v}
-    gh workflow run deploy.yml --repo Lichess4545/arboters -f version="$version"
-    echo "Requested a production deploy of $version. Follow it with:"
-    echo "  gh run list --repo Lichess4545/arboters --workflow deploy.yml"
-    echo "  gh run watch --repo Lichess4545/arboters"
-  '';
 
   enterTest = ''
     cargo fmt --check

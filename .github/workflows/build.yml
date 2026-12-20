@@ -43,9 +43,6 @@ jobs:
       - name: Check sqlx offline data
         run: devenv shell -- bash -c 'SQLX_OFFLINE=false cargo sqlx prepare --check -- --all-targets'
 
-      - name: Validate Kubernetes manifests
-        run: devenv shell -- bash -c 'render-manifests | kubeconform -strict -summary -'
-
   nix:
     runs-on: ubuntu-latest
     permissions:
