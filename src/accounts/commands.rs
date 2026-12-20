@@ -5,17 +5,23 @@ use kameo::actor::{ActorRef, Spawn};
 use kameo::message::{Context, Message};
 
 use crate::chat::spelling::matches;
-use crate::chat::{ChatUser, Conversation, IncomingMessage, OutgoingMessage};
-use crate::commands::{Handling, Listener};
+use crate::chat::{ChatUser, Conversation, IncomingMessage};
+use crate::commands::{Entry, Handling, Help, Listener, Section, asked_for_help};
 
 use super::{Accounts, PageLink, PageLinks};
 
-const HELP: &str = "help";
 const LINK: &str = "link";
 const WORDS_AFTER_LINK: [&str; 4] = ["my", "lichess", "account", "accounts"];
 const DIRECT_ONLY: &str = "To link your Lichess account, send me `link` in a direct message.";
 const FAILED: &str = "Something went wrong on my side. Please try again later.";
-const HELP_ANSWER: &str = "- `link`, sent to me in a direct message, gives you a private link where you can see the Lichess accounts linked to you, and link more by signing in with Lichess.";
+const HELP_PAGE: &str = "**Linking accounts**\n\
+     See the Lichess accounts linked to you, and link more by signing in with Lichess.\n\
+     - `link`, sent to me in a direct message, gives you a private link to your account page, like `link my account`.";
+const CONTENTS: [Entry; 1] = [Entry {
+    section: Section::Everyone,
+    command: LINK,
+    summary: "link your Lichess accounts",
+}];
 
 #[derive(Debug)]
 pub struct LinkCommands<A> {
@@ -25,7 +31,7 @@ pub struct LinkCommands<A> {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Action {
     Link,
-    Help,
+    Help(Help<()>),
 }
 
 #[derive(Debug)]
@@ -49,9 +55,11 @@ impl LinkCommand {
 }
 
 fn parse(text: &str) -> Option<Action> {
+    if let Some(help) = asked_for_help(text, [(LINK, ())]) {
+        return Some(Action::Help(help));
+    }
     let words: Vec<String> = text.split_whitespace().map(str::to_lowercase).collect();
     match words.split_first()? {
-        (first, []) if first == HELP => Some(Action::Help),
         (first, rest) if matches(first, LINK) && rest.iter().all(|word| after_link(word)) => {
             Some(Action::Link)
         }
@@ -88,11 +96,16 @@ impl<A: Accounts> LinkCommands<A> {
         (link_commands, listener)
     }
 
-    async fn answer(&self, command: LinkCommand) -> String {
+    async fn answer(&self, command: LinkCommand) -> Handling {
         match (command.action, command.reply_to) {
-            (Action::Help, _) => HELP_ANSWER.to_owned(),
-            (Action::Link, Conversation::Topic { .. }) => DIRECT_ONLY.to_owned(),
-            (Action::Link, Conversation::Direct { .. }) => self.link(&command.sender).await,
+            (Action::Help(Help::Contents), _) => Handling::Contents(&CONTENTS),
+            (Action::Help(Help::Page(())), _) => Handling::answered(HELP_PAGE.to_owned()),
+            (Action::Link, Conversation::Topic { .. }) => {
+                Handling::answered(DIRECT_ONLY.to_owned())
+            }
+            (Action::Link, Conversation::Direct { .. }) => {
+                Handling::answered(self.link(&command.sender).await)
+            }
         }
     }
 
@@ -127,7 +140,7 @@ impl<A: Accounts> Message<LinkCommand> for LinkCommands<A> {
         command: LinkCommand,
         _: &mut Context<Self, Self::Reply>,
     ) -> Handling {
-        Handling::Answered(OutgoingMessage::new(self.answer(command).await))
+        self.answer(command).await
     }
 }
 

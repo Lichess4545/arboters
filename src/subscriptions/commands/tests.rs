@@ -664,7 +664,7 @@ async fn an_edit_of_a_refused_command_runs_it_again(pool: PgPool) {
 async fn help_lists_the_commands_and_the_active_leagues(pool: PgPool) {
     let commands = started(pool);
 
-    let help = reply(&commands, dm(MEMBER, "help")).await;
+    let help = reply(&commands, dm(MEMBER, "help tell")).await;
 
     for expected in [
         "`tell me when <event> in <league>`",
@@ -688,19 +688,19 @@ async fn help_lists_the_commands_and_the_active_leagues(pool: PgPool) {
 #[sqlx::test]
 async fn help_ends_with_what_the_sender_can_do_where_they_asked(pool: PgPool) {
     let commands = started(pool);
-    let moderating = "You are a moderator, so you can remove any subscription from anywhere. You can also subscribe someone else with `tell @**user** when <event> in <league>`.";
+    let moderating = "You are a moderator, so you can remove any subscription from anywhere.";
 
     for (asked, permissions) in [
         (
-            in_games(MEMBER, "help"),
+            in_games(MEMBER, "help subscription"),
             "In this topic you can list and remove any subscription that posts here. You can remove the ones you made from anywhere.",
         ),
         (
-            dm(MEMBER, "help"),
+            dm(MEMBER, "help subscription"),
             "You can list and remove the subscriptions you made and the ones that send you direct messages.",
         ),
-        (in_games(MODERATOR, "help"), moderating),
-        (dm(MODERATOR, "help"), moderating),
+        (in_games(MODERATOR, "help subscription"), moderating),
+        (dm(MODERATOR, "help subscription"), moderating),
     ] {
         let help = reply(&commands, asked).await;
         assert!(help.ends_with(&format!("\n{permissions}")), "{help}");

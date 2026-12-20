@@ -1,3 +1,4 @@
+use crate::commands::asked_for_help;
 use crate::heltour::league::WrittenLeague;
 
 use super::super::model::{Intent, RegistrationId};
@@ -16,11 +17,15 @@ pub enum Mistake {
     Id,
 }
 
+const HELP_PAGES: [(&str, ()); 2] = [("register", ()), ("registration", ())];
+
 pub fn parse(text: &str) -> Option<Action> {
+    if let Some(help) = asked_for_help(text, HELP_PAGES) {
+        return Some(Action::Help(help));
+    }
     let lowered = text.to_lowercase();
     let words: Vec<&str> = lowered.split_whitespace().collect();
     match words.as_slice() {
-        ["help"] => Some(Action::Help),
         ["register", rest @ ..] => Some(register(rest).unwrap_or_else(Action::Mistake)),
         ["registration" | "registrations", rest @ ..] => {
             Some(registration(rest).unwrap_or_else(Action::Mistake))

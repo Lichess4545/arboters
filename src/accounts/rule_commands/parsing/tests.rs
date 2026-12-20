@@ -1,4 +1,5 @@
 use super::*;
+use crate::commands::Help;
 
 fn setting(league: &str, rule: Rule) -> Action {
     Action::Set {
@@ -87,5 +88,5 @@ fn other_messages_are_left_to_other_commands() {
     ] {
         assert_eq!(parse(text), None, "{text}");
     }
-    assert_eq!(parse("help"), Some(Action::Help));
+    assert_eq!(parse("help"), Some(Action::Help(Help::Contents)));
 }

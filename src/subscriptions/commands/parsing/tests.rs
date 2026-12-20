@@ -1,4 +1,5 @@
 use super::*;
+use crate::commands::Help;
 use crate::lichess;
 use crate::testing::user_id;
 
@@ -184,7 +185,6 @@ fn typos_in_keywords_events_and_here_are_corrected() {
     ] {
         assert_eq!(told(text), expected, "{text}");
     }
-    assert_eq!(parse("hlep"), Some(Action::Help));
     assert_eq!(parse("subscripton lsit"), Some(Action::List));
     assert_eq!(
         parse("subscription remvoe 3"),
@@ -345,21 +345,17 @@ fn any_other_subscription_command_is_a_subscription_mistake() {
 }
 
 #[test]
-fn help_is_parsed() {
-    assert_eq!(parse("help"), Some(Action::Help));
-    assert_eq!(parse("Help me"), Some(Action::Help));
+fn help_with_tell_or_subscription_asks_for_their_page() {
+    assert_eq!(parse("help"), Some(Action::Help(Help::Contents)));
+    assert_eq!(parse("Help me"), Some(Action::Help(Help::Contents)));
+    for text in ["help tell", "help subscription", "help subscriptions"] {
+        assert_eq!(parse(text), Some(Action::Help(Help::Page(()))), "{text}");
+    }
 }
 
 #[test]
 fn other_messages_are_not_subscription_commands() {
-    for text in [
-        "",
-        "   ",
-        "hello",
-        "who is playing today?",
-        "telling me",
-        "hell",
-    ] {
+    for text in ["", "   ", "hello", "who is playing today?", "telling me"] {
         assert_eq!(parse(text), None, "{text}");
     }
 }

@@ -23,7 +23,10 @@ async fn answer(pool: &PgPool, command: LinkCommand) -> String {
         public_url(),
         Duration::from_mins(15),
     );
-    LinkCommands::new(links).answer(command).await
+    let Handling::Answered(reply) = LinkCommands::new(links).answer(command).await else {
+        panic!("link commands did not answer");
+    };
+    reply.markdown().to_owned()
 }
 
 #[test]

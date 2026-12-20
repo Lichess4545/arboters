@@ -159,10 +159,13 @@ async fn members_cannot_register_or_list(pool: PgPool) {
     ] {
         assert_eq!(reply(&commands, said_here(MEMBER, text)).await, REFUSAL);
     }
-    assert_eq!(
-        reply(&commands, said_here(MEMBER, "help")).await,
-        UNRECOGNIZED
-    );
+    for text in ["help", "help register"] {
+        assert_eq!(
+            reply(&commands, said_here(MEMBER, text)).await,
+            UNRECOGNIZED,
+            "{text}"
+        );
+    }
 }
 
 #[sqlx::test]
@@ -210,14 +213,22 @@ async fn a_league_that_is_not_active_or_could_be_several_is_not_registered(pool:
 }
 
 #[sqlx::test]
-async fn a_moderator_asking_for_help_hears_about_registrations(pool: PgPool) {
+async fn a_moderator_asking_for_help_sees_the_register_line_and_its_page(pool: PgPool) {
     let commands = started(pool);
 
     assert!(
         reply(&commands, said_here(MODERATOR, "help"))
             .await
-            .contains("`registration list`")
+            .contains("- `register`: ")
     );
+    for text in ["help register", "help registration"] {
+        assert!(
+            reply(&commands, said_here(MODERATOR, text))
+                .await
+                .contains("`registration list`"),
+            "{text}"
+        );
+    }
 }
 
 #[sqlx::test]

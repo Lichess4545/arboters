@@ -1,4 +1,5 @@
 use crate::chat::spelling::matches;
+use crate::commands::asked_for_help;
 use crate::heltour::league::WrittenLeague;
 
 use super::super::{Rule, Sharing, Unlinking};
@@ -10,10 +11,12 @@ const UNLINKING: &str = "unlinking";
 const VERBS: [&str; 2] = ["is", "are"];
 
 pub fn parse(text: &str) -> Option<Action> {
+    if let Some(help) = asked_for_help(text, [("league", ())]) {
+        return Some(Action::Help(help));
+    }
     let lowered = text.to_lowercase();
     let words: Vec<&str> = lowered.split_whitespace().collect();
     match words.as_slice() {
-        ["help"] => Some(Action::Help),
         ["league", rest @ ..] => Some(league(rest).unwrap_or(Action::Mistake)),
         _ => None,
     }

@@ -9,8 +9,8 @@ use kameo::actor::{ActorRef, Spawn};
 use kameo::message::{Context, Message};
 use url::Url;
 
-use crate::chat::{ChatUserId, IncomingMessage, MessageId, OutgoingMessage};
-use crate::commands::{Handling, Listener};
+use crate::chat::{ChatUserId, IncomingMessage, MessageId};
+use crate::commands::{Entry, Handling, Help, Listener, Section};
 
 use super::Config;
 use super::link::LinkMistake;
@@ -22,10 +22,15 @@ use parsing::{Mistake, parse};
 const PREVIEW_LENGTH: usize = 60;
 const REFUSAL: &str = "Only moderators can manage saved responses.";
 const FAILURE: &str = "Something went wrong on my side. Please try again later.";
+const CONTENTS: [Entry; 1] = [Entry {
+    section: Section::Moderators,
+    command: "response",
+    summary: "save responses to phrases",
+}];
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Action {
-    Help,
+    Help(Help<()>),
     ResponseHelp,
     Add {
         phrase: Phrase,
@@ -48,7 +53,7 @@ pub struct ResponseCommand {
 impl ResponseCommand {
     fn new(message: &IncomingMessage, action: Option<Action>) -> Option<Self> {
         let action = match action? {
-            Action::Help if !message.role.moderates() => return None,
+            Action::Help(_) if !message.role.moderates() => return None,
             _ if !message.role.moderates() => Action::Refused,
             action => action,
         };
@@ -81,9 +86,10 @@ impl<R: Responses, L: MessageReader> ResponseCommands<R, L> {
         }
     }
 
-    async fn answer(&mut self, command: ResponseCommand) -> String {
+    async fn answer(&mut self, command: ResponseCommand) -> Handling {
         let outcome = match command.action {
-            Action::Help | Action::ResponseHelp => Ok(self.help()),
+            Action::Help(Help::Contents) => return Handling::Contents(&CONTENTS),
+            Action::Help(Help::Page(())) | Action::ResponseHelp => Ok(self.help()),
             Action::Add {
                 phrase,
                 matching,
@@ -97,10 +103,10 @@ impl<R: Responses, L: MessageReader> ResponseCommands<R, L> {
             Action::Mistake(mistake) => Ok(self.explain(mistake)),
             Action::Refused => Ok(REFUSAL.to_owned()),
         };
-        outcome.unwrap_or_else(|error| {
+        Handling::answered(outcome.unwrap_or_else(|error| {
             tracing::error!(error = %error, cause = ?std::error::Error::source(&error), "response command failed");
             FAILURE.to_owned()
-        })
+        }))
     }
 
     async fn add(
@@ -169,13 +175,14 @@ impl<R: Responses, L: MessageReader> ResponseCommands<R, L> {
 
     fn help(&self) -> String {
         format!(
-            "As a moderator, you can also save responses to phrases. When a saved phrase appears in a channel message, I answer in the same topic with one of the phrase's responses, chosen at random.\n\
-             - `response add \"<phrase>\" <message link>` saves a copy of the linked message as a response to the phrase. Later edits to that message do not change the copy.\n\
-             - `response add exact \"<phrase>\" <message link>` does the same, but the phrase then matches only in exactly the case you type it.\n\
-             - `response list` lists the saved responses and their ids. Add `\"<phrase>\"` to list the responses to one phrase.\n\
-             - `response remove <id>` removes a response.\n\
+            "**Responses**\n\
+             Save responses to phrases: when a saved phrase appears in a channel message, I answer in the same topic with one of its responses, chosen at random.\n\
+             - `response add \"<phrase>\" <message link>` saves a copy of the linked message as a response to the phrase, like `response add \"gg\" <message link>`.\n\
+             - `response add exact \"<phrase>\" <message link>` does the same, but the phrase matches only in exactly the case you type, like `response add exact \"GG\" <message link>`.\n\
+             - `response list` lists the saved responses and their ids. Add a phrase to list only its responses, like `response list \"gg\"`.\n\
+             - `response remove <id>` removes a response, like `response remove 3`.\n\
              \n\
-             A phrase matches whole words, in any case unless it was added with `exact`. After I answer a phrase in a topic, I wait {} before I answer it in that topic again.",
+             A phrase matches whole words, in any case unless it was added with `exact`. Later edits to a linked message do not change its copy. After I answer a phrase in a topic, I wait {} before I answer it there again.",
             humantime::format_duration(self.cooldown)
         )
     }
@@ -262,7 +269,7 @@ impl<R: Responses, L: MessageReader> Message<ResponseCommand> for ResponseComman
         command: ResponseCommand,
         _: &mut Context<Self, Self::Reply>,
     ) -> Handling {
-        Handling::Answered(OutgoingMessage::new(self.answer(command).await))
+        self.answer(command).await
     }
 }
 

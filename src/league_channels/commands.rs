@@ -9,8 +9,8 @@ use kameo::message::{Context, Message};
 use tokio::sync::watch;
 
 use crate::chat::spelling::Found;
-use crate::chat::{ChatUserId, Conversation, IncomingMessage, MessageId, OutgoingMessage};
-use crate::commands::{Handling, Listener};
+use crate::chat::{ChatUserId, Conversation, IncomingMessage, MessageId};
+use crate::commands::{Entry, Handling, Help, Listener, Section};
 use crate::game_monitor;
 use crate::heltour::ActiveLeagues;
 use crate::heltour::league::WrittenLeague;
@@ -22,10 +22,15 @@ use parsing::{Mistake, Scope, parse};
 const REFUSAL: &str = "Only moderators can register channels and topics with leagues.";
 const FAILURE: &str = "Something went wrong on my side. Please try again later.";
 const REGISTER: &str = "register this channel for <intent> in <league>";
+const CONTENTS: [Entry; 1] = [Entry {
+    section: Section::Moderators,
+    command: "register",
+    summary: "register channels and topics with leagues",
+}];
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Action {
-    Help,
+    Help(Help<()>),
     Register {
         scope: Scope,
         intent: Intent,
@@ -53,7 +58,7 @@ struct Asker {
 impl LeagueChannelCommand {
     fn new(message: &IncomingMessage, action: Option<Action>) -> Option<Self> {
         let action = match action? {
-            Action::Help if !message.role.moderates() => return None,
+            Action::Help(_) if !message.role.moderates() => return None,
             _ if !message.role.moderates() => Action::Refused,
             action => action,
         };
@@ -88,9 +93,10 @@ impl<C: LeagueChannels> LeagueChannelCommands<C> {
     async fn answer(
         &mut self,
         LeagueChannelCommand { asker, action }: LeagueChannelCommand,
-    ) -> String {
+    ) -> Handling {
         let outcome = match action {
-            Action::Help => Ok(help()),
+            Action::Help(Help::Contents) => return Handling::Contents(&CONTENTS),
+            Action::Help(Help::Page(())) => Ok(help(&self.active_leagues.borrow().example())),
             Action::Register {
                 scope,
                 intent,
@@ -101,10 +107,10 @@ impl<C: LeagueChannels> LeagueChannelCommands<C> {
             Action::Mistake(mistake) => Ok(explain(mistake)),
             Action::Refused => Ok(REFUSAL.to_owned()),
         };
-        outcome.unwrap_or_else(|error| {
+        Handling::answered(outcome.unwrap_or_else(|error| {
             tracing::error!(error = %error, cause = ?std::error::Error::source(&error), "league channel command failed");
             FAILURE.to_owned()
-        })
+        }))
     }
 
     async fn register(
@@ -208,15 +214,17 @@ fn line(registration: &Registration) -> String {
     )
 }
 
-fn help() -> String {
+fn help(league: &str) -> String {
     format!(
-        "As a moderator, you can also register a channel or a topic with a league:\n\
-         - `{REGISTER}` registers the channel where you send it.\n\
-         - `register this topic for <intent> in <league>` registers only the topic where you send it. A topic's registration replaces its channel's for that intent.\n\
+        "**Registrations**\n\
+         Register a channel or a topic with a league, for its games or its scheduling.\n\
+         - `{REGISTER}` registers the channel where you send it, like `register this channel for games in {league}`.\n\
+         - `register this topic for <intent> in <league>` registers only the topic where you send it, like `register this topic for scheduling in {league}`.\n\
          - `registration list` lists the registrations and their ids.\n\
-         - `registration remove <id>` removes a registration.\n\
+         - `registration remove <id>` removes a registration, like `registration remove 3`.\n\
          \n\
-         `<intent>` is `scheduling`, where I read players' messages as the times of their games, or `games`, where the league's games are announced."
+         `<intent>` is `scheduling`, where I read players' messages as the times of their games, or `games`, where the league's games are announced.\n\
+         A topic's registration replaces its channel's for that intent."
     )
 }
 
@@ -267,7 +275,7 @@ impl<C: LeagueChannels> Message<LeagueChannelCommand> for LeagueChannelCommands<
         command: LeagueChannelCommand,
         _: &mut Context<Self, Self::Reply>,
     ) -> Handling {
-        Handling::Answered(OutgoingMessage::new(self.answer(command).await))
+        self.answer(command).await
     }
 }
 

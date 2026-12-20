@@ -2,6 +2,7 @@ use url::Url;
 
 use crate::chat::spelling::{Found, closest, matches};
 use crate::chat::{ChannelName, ChatUserId, TopicName};
+use crate::commands::asked_for_help;
 use crate::heltour::league::WrittenLeague;
 use crate::lichess;
 use crate::subscriptions::{Event, SubscriptionId};
@@ -67,6 +68,7 @@ pub enum Mistake {
 pub const STARTS: &str = "a-game-starts";
 pub const IS_OVER: &str = "a-game-is-over";
 pub const IS_SCHEDULED: &str = "a-game-is-scheduled";
+const HELP_PAGES: [(&str, ()); 2] = [("tell", ()), ("subscription", ())];
 const TOPIC_LINK: &str = "#**";
 const MENTION: &str = "@**";
 const SILENT_MENTION: &str = "@_**";
@@ -101,24 +103,21 @@ const EVENTS: [(&[&str], Event); 14] = [
 
 #[derive(Clone, Copy)]
 enum Verb {
-    Help,
     Tell,
     Subscription,
 }
 
 pub fn parse(text: &str, lichess: &Url) -> Option<Action> {
+    if let Some(help) = asked_for_help(text, HELP_PAGES) {
+        return Some(Action::Help(help));
+    }
     let (text, link) = take_enclosed(text, TOPIC_LINK);
     let (text, mention) = take_enclosed(&text.replacen(SILENT_MENTION, MENTION, 1), MENTION);
     let lowered = text.to_lowercase();
     let words: Vec<&str> = lowered.split_whitespace().collect();
     let (verb, rest) = words.split_first()?;
-    let verbs = [
-        ("help", Verb::Help),
-        ("tell", Verb::Tell),
-        ("subscription", Verb::Subscription),
-    ];
+    let verbs = [("tell", Verb::Tell), ("subscription", Verb::Subscription)];
     match closest(verb, verbs) {
-        Found::One(Verb::Help) => Some(Action::Help),
         Found::One(Verb::Tell) => Some(
             tell(rest, link.as_deref(), mention.as_deref(), lichess)
                 .map_or_else(Action::Mistake, Action::Tell),

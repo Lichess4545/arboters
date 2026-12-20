@@ -1,4 +1,5 @@
 use super::*;
+use crate::commands::Help;
 
 fn registering(scope: Scope, intent: Intent, league: &str) -> Action {
     Action::Register {
@@ -69,5 +70,5 @@ fn other_messages_are_left_to_other_commands() {
     for text in ["", "tell me when a game starts in lonewolf", "registered"] {
         assert_eq!(parse(text), None, "{text}");
     }
-    assert_eq!(parse("help"), Some(Action::Help));
+    assert_eq!(parse("help"), Some(Action::Help(Help::Contents)));
 }

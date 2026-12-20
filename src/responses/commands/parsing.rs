@@ -1,6 +1,7 @@
 use url::Url;
 
 use super::Action;
+use crate::commands::asked_for_help;
 use crate::responses::ResponseId;
 use crate::responses::link::{LinkMistake, linked_message};
 use crate::responses::phrase::{Matching, Phrase};
@@ -19,9 +20,11 @@ const OPENING_QUOTES: [char; 2] = ['"', '\u{201c}'];
 const CLOSING_QUOTES: [char; 2] = ['"', '\u{201d}'];
 
 pub fn parse(text: &str, site: &Url) -> Option<Action> {
+    if let Some(help) = asked_for_help(text, [("response", ())]) {
+        return Some(Action::Help(help));
+    }
     let (first, rest) = first_word(text);
     match first.to_lowercase().as_str() {
-        "help" => Some(Action::Help),
         "response" | "responses" => Some(response(rest, site)),
         _ => None,
     }

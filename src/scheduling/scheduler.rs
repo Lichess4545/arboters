@@ -9,7 +9,7 @@ use crate::chat::{
     ChannelName, ChatUserId, CommandText, Conversation, IncomingMessage, Messenger,
     OutgoingMessage, Overhear, OverheardMessage, TopicName,
 };
-use crate::commands::{Handling, Listener};
+use crate::commands::{Entry, Handling, Help, Listener, Section, asked_for_help};
 use crate::heltour::{ActiveLeagues, League};
 use crate::league_channels::{Intent, LeagueChannels};
 
@@ -21,6 +21,12 @@ use super::words::words_of;
 use super::{GameScheduled, InboxUnavailable, Pairing, Round, Rounds, Scheduled};
 
 const COMMANDS: [&str; 2] = ["schedule", "reschedule"];
+const HELP_PAGES: [(&str, ()); 2] = [("schedule", ()), ("reschedule", ())];
+const CONTENTS: [Entry; 1] = [Entry {
+    section: Section::Everyone,
+    command: "schedule",
+    summary: "schedule your game",
+}];
 
 #[derive(Debug)]
 pub struct Scheduler<C, R, M> {
@@ -33,7 +39,7 @@ pub struct Scheduler<C, R, M> {
 
 #[derive(Debug)]
 enum Action {
-    Help,
+    Help(Help<()>),
     Schedule(Vec<String>),
 }
 
@@ -83,9 +89,12 @@ impl<C: LeagueChannels, R: Rounds, M: Messenger> Scheduler<C, R, M> {
         }
     }
 
-    async fn answer(&self, command: ScheduleCommand) -> Option<String> {
+    async fn answer(&self, command: ScheduleCommand) -> Handling {
         let words = match command.action {
-            Action::Help => return Some(replies::HELP.to_owned()),
+            Action::Help(Help::Contents) => return Handling::Contents(&CONTENTS),
+            Action::Help(Help::Page(())) => {
+                return Handling::answered(replies::help(&self.active_leagues.borrow().example()));
+            }
             Action::Schedule(words) => words,
         };
         let place = match &command.reply_to {
@@ -101,12 +110,18 @@ impl<C: LeagueChannels, R: Rounds, M: Messenger> Scheduler<C, R, M> {
         };
         let active = self.active_leagues.borrow().clone();
         let Some((leagues, rest)) = self.leagues_for(&attempt, &active).await else {
-            return Some(replies::FAILURE.to_owned());
+            return Handling::answered(replies::FAILURE.to_owned());
         };
         if leagues.is_empty() {
-            return Some(replies::which_league(&active.leagues, attempt.asked, &rest));
+            return Handling::answered(replies::which_league(
+                &active.leagues,
+                attempt.asked,
+                &rest,
+            ));
         }
-        self.schedule(&attempt, &leagues, &rest).await
+        self.schedule(&attempt, &leagues, &rest)
+            .await
+            .map_or(Handling::Declined, Handling::answered)
     }
 
     async fn overhear(&self, message: &OverheardMessage) -> Option<String> {
@@ -289,11 +304,11 @@ impl<C: LeagueChannels, R: Rounds, M: Messenger> Scheduler<C, R, M> {
 }
 
 fn parse(text: &str) -> Option<Action> {
+    if let Some(help) = asked_for_help(text, HELP_PAGES) {
+        return Some(Action::Help(help));
+    }
     let words = words_of(text);
     let (command, words) = words.split_first()?;
-    if command.eq_ignore_ascii_case("help") && words.is_empty() {
-        return Some(Action::Help);
-    }
     is_command(command).then(|| Action::Schedule(words.to_vec()))
 }
 
@@ -367,11 +382,7 @@ impl<C: LeagueChannels, R: Rounds, M: Messenger> Message<ScheduleCommand> for Sc
         command: ScheduleCommand,
         _: &mut Context<Self, Self::Reply>,
     ) -> Handling {
-        self.answer(command)
-            .await
-            .map_or(Handling::Declined, |reply| {
-                Handling::Answered(OutgoingMessage::new(reply))
-            })
+        self.answer(command).await
     }
 }
 
