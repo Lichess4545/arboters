@@ -146,11 +146,12 @@ impl Actor for Inbox {
             overheard: actor_ref.clone().recipient::<Overheard>().downgrade(),
             arrived: actor_ref.recipient::<Arrived>().downgrade(),
         };
-        inbox.reading = Some(tokio::spawn(read(
-            inbox.api.clone(),
-            inbox.config.clone(),
-            destinations,
-        )));
+        #[expect(
+            clippy::disallowed_methods,
+            reason = "an actor that needs a task for a stream or a socket owns the task's `JoinHandle` and ends the task when it stops: agents/actors/long-running-work.md"
+        )]
+        let reading = tokio::spawn(read(inbox.api.clone(), inbox.config.clone(), destinations));
+        inbox.reading = Some(reading);
         std::future::ready(Ok(inbox))
     }
 }

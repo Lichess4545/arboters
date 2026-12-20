@@ -108,6 +108,10 @@ impl HealthCheck {
     fn check_every_interval(&self, health: WeakActorRef<Self>) {
         let mut ticks = tokio::time::interval(self.config.interval);
         ticks.set_missed_tick_behavior(MissedTickBehavior::Skip);
+        #[expect(
+            clippy::disallowed_methods,
+            reason = "known deviation, detached timer tasks: they tell their own actor through a weak reference: agents/architecture/known-deviations.md"
+        )]
         tokio::spawn(async move {
             loop {
                 ticks.tick().await;

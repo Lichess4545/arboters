@@ -15,6 +15,7 @@ use tokio::sync::{Mutex, mpsc};
 
 use super::*;
 use crate::chat::{ChannelName, ChatUser, Email, FullName, Role, TopicName};
+use crate::game_monitor::http_client;
 use crate::zulip::BotEmail;
 
 const BOT: u64 = 99;
@@ -246,6 +247,10 @@ impl FakeZulip {
             .with_state(state);
         let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
         let address = listener.local_addr().unwrap();
+        #[expect(
+            clippy::disallowed_methods,
+            reason = "a fake server runs until the test's runtime ends: agents/testing/external-services.md"
+        )]
         tokio::spawn(async move { axum::serve(listener, router).await.unwrap() });
         let config = Config {
             site: format!("http://{address}").parse().unwrap(),
@@ -256,11 +261,11 @@ impl FakeZulip {
                 max_backoff: Duration::from_millis(50),
             },
         };
-        let messenger = ZulipMessenger::new(reqwest::Client::new(), &config);
+        let messenger = ZulipMessenger::new(http_client().unwrap(), &config);
         let (heard, hearing) = mpsc::unbounded_channel();
         let answerer = Answerer::spawn(Answerer { heard });
         let inbox = Inbox::spawn(Inbox::new(
-            reqwest::Client::new(),
+            http_client().unwrap(),
             &config,
             messenger,
             answerer.reply_recipient(),

@@ -245,6 +245,10 @@ fn complete_when_ended<F: FixturesStore, P: PublishedEventsStore>(
     };
     let id = fixtures.id;
     let remaining = Duration::try_from(ends - OffsetDateTime::now_utc()).unwrap_or_default();
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "known deviation, detached timer tasks: they tell their own actor through a weak reference: agents/architecture/known-deviations.md"
+    )]
     tokio::spawn(async move {
         tokio::time::sleep(remaining).await;
         if let Some(monitor) = monitor.upgrade()

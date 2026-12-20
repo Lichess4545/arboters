@@ -46,6 +46,10 @@ struct OtlpPipeline {
 
 impl OtlpPipeline {
     fn from_environment() -> Result<Option<Self>, ExporterBuildError> {
+        #[expect(
+            clippy::disallowed_methods,
+            reason = "OpenTelemetry uses the standard `OTEL_*` variables, outside the `ARBOTERS_` config: agents/operations/telemetry.md"
+        )]
         if std::env::var_os(OTLP_ENDPOINT_VARIABLE).is_none() {
             return Ok(None);
         }

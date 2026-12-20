@@ -40,6 +40,10 @@ fn start_rechecking(
     let site = Url::parse(&lichess.uri()).unwrap();
     let (_, active) = watch::channel(active);
     let (handed, games) = mpsc::unbounded_channel();
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "the test runs it in a task as `app` does, a known deviation: agents/architecture/known-deviations.md"
+    )]
     tokio::spawn(keep_rechecking(
         lichess::Api::new(
             http_client().unwrap(),
