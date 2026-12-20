@@ -178,7 +178,7 @@ impl<A: Accounts> Pages<A> {
             .await?
         {
             LinkOutcome::Linked(_) | LinkOutcome::AlreadyLinked => Ok(self.back_to(token)),
-            LinkOutcome::NotOffered => {
+            LinkOutcome::NotOffered | LinkOutcome::OwnedByAnother => {
                 tracing::info!(user = owner.id.0, slot = ?slot, "an account was used that the page did not offer");
                 Ok(StatusCode::NOT_FOUND.into_response())
             }

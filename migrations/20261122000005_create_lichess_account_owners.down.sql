@@ -1,0 +1,3 @@
+ALTER TABLE league_accounts DROP CONSTRAINT league_accounts_owned_account;
+ALTER TABLE shared_accounts DROP CONSTRAINT shared_accounts_owned_account;
+DROP TABLE lichess_account_owners;

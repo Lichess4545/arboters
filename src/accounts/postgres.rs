@@ -200,6 +200,44 @@ async fn rules_in(connection: &mut PgConnection) -> Result<LeagueRules, sqlx::Er
     ))
 }
 
+async fn owner_after_claiming(
+    transaction: &mut PgConnection,
+    chat_user: i64,
+    account: &lichess::UserId,
+) -> Result<i64, sqlx::Error> {
+    sqlx::query_scalar!(
+        r#"
+        INSERT INTO lichess_account_owners (lichess_user_id, chat_user_id) VALUES ($1, $2)
+        ON CONFLICT (lichess_user_id) DO UPDATE
+            SET chat_user_id = lichess_account_owners.chat_user_id
+        RETURNING chat_user_id
+        "#,
+        account.as_str(),
+        chat_user,
+    )
+    .fetch_one(transaction)
+    .await
+}
+
+async fn free_unlinked(transaction: &mut PgConnection, chat_user: i64) -> Result<(), sqlx::Error> {
+    sqlx::query!(
+        r#"
+        DELETE FROM lichess_account_owners AS owner
+        WHERE owner.chat_user_id = $1
+            AND NOT EXISTS (
+                SELECT FROM shared_accounts WHERE lichess_user_id = owner.lichess_user_id
+            )
+            AND NOT EXISTS (
+                SELECT FROM league_accounts WHERE lichess_user_id = owner.lichess_user_id
+            )
+        "#,
+        chat_user,
+    )
+    .execute(transaction)
+    .await?;
+    Ok(())
+}
+
 async fn insert(
     transaction: &mut PgConnection,
     chat_user: i64,
@@ -276,9 +314,13 @@ impl Accounts for PostgresAccounts {
         let mut transaction = self.pool.begin().await?;
         let links = locked_links_of(&mut transaction, chat_user).await?;
         let outcome = links.link(slot, choice, &rules_in(&mut transaction).await?, open);
-        if let LinkOutcome::Linked(new) = &outcome {
-            insert(&mut transaction, chat_user, new).await?;
+        let LinkOutcome::Linked(new) = &outcome else {
+            return Ok(outcome);
+        };
+        if owner_after_claiming(&mut transaction, chat_user, new.account()).await? != chat_user {
+            return Ok(LinkOutcome::OwnedByAnother);
         }
+        insert(&mut transaction, chat_user, new).await?;
         transaction.commit().await?;
         Ok(outcome)
     }
@@ -295,6 +337,7 @@ impl Accounts for PostgresAccounts {
         let outcome = links.unlink(slot, &rules_in(&mut transaction).await?, open);
         if outcome == UnlinkOutcome::Unlinked {
             delete(&mut transaction, chat_user, slot).await?;
+            free_unlinked(&mut transaction, chat_user).await?;
         }
         transaction.commit().await?;
         Ok(outcome)

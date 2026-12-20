@@ -333,9 +333,72 @@ async fn shared_accounts_linked_at_the_same_time_link_only_one(pool: PgPool) {
     }
 }
 
+#[sqlx::test]
+async fn an_account_one_user_has_linked_links_nowhere_for_anyone_else(pool: PgPool) {
+    set_rule(&pool, &blindfold().league, SEPARATE).await;
+    link(&pool, ALICE, &Slot::Shared, "alice", &open()).await;
+
+    let shared = link(&pool, BOB, &Slot::Shared, "alice", &open()).await;
+    let separate = link(&pool, BOB, &blind(), "alice", &open()).await;
+
+    assert_eq!(
+        (shared, separate),
+        (LinkOutcome::OwnedByAnother, LinkOutcome::OwnedByAnother)
+    );
+    assert_eq!(shared_account(&pool, BOB).await, None);
+}
+
+#[sqlx::test]
+async fn an_account_is_freed_once_its_user_has_unlinked_it_everywhere(pool: PgPool) {
+    set_rule(&pool, &blindfold().league, SEPARATE).await;
+    for league in open() {
+        set_rule(&pool, &league.league, UNLINKING_ALLOWED).await;
+    }
+    link(&pool, ALICE, &Slot::Shared, "alice", &open()).await;
+    use_account(&pool, &blind(), "alice").await;
+
+    unlink(&pool, &Slot::Shared).await;
+    let still_used = link(&pool, BOB, &Slot::Shared, "alice", &open()).await;
+    unlink(&pool, &blind()).await;
+    let freed = link(&pool, BOB, &Slot::Shared, "alice", &open()).await;
+
+    assert_eq!(
+        (still_used, freed),
+        (
+            LinkOutcome::OwnedByAnother,
+            LinkOutcome::Linked(NewLink::Shared(user_id("alice")))
+        )
+    );
+}
+
+#[sqlx::test]
+async fn an_account_two_users_link_at_the_same_time_is_linked_once(pool: PgPool) {
+    let accounts = PostgresAccounts::new(pool.clone());
+
+    for player in 1..=20 {
+        let account = Choice::SignedInAs(user_id(&format!("player{player}")));
+        let (first, second) = tokio::join!(
+            accounts.link(ChatUserId(player), &Slot::Shared, &account, &[]),
+            accounts.link(ChatUserId(player + 100), &Slot::Shared, &account, &[]),
+        );
+
+        let outcomes = [first.unwrap(), second.unwrap()];
+        assert_eq!(
+            outcomes
+                .iter()
+                .filter(|outcome| **outcome == LinkOutcome::OwnedByAnother)
+                .count(),
+            1,
+            "player{player}: {outcomes:?}"
+        );
+    }
+}
+
 static MIGRATOR: Migrator = sqlx::migrate!();
 const BEFORE_SHARED_ACCOUNTS: i64 = 20_261_122_000_002;
 const SHARED_ACCOUNTS: i64 = 20_261_122_000_003;
+const BEFORE_OWNERS: i64 = 20_261_122_000_004;
+const OWNERS: i64 = 20_261_122_000_005;
 
 async fn link_before_shared_accounts(pool: &PgPool, chat_user: i64, key: &str, account: &str) {
     sqlx::query("INSERT INTO league_accounts VALUES ($1, 'heltour', $2, $2, $3)")
@@ -408,6 +471,45 @@ async fn migrating_fails_naming_each_user_with_several_accounts_in_shared_league
         .await
         .unwrap();
     assert_eq!(links, 4);
+}
+
+async fn share_before_owners(pool: &PgPool, chat_user: i64, account: &str) {
+    sqlx::query("INSERT INTO shared_accounts VALUES ($1, $2)")
+        .bind(chat_user)
+        .bind(account)
+        .execute(pool)
+        .await
+        .unwrap();
+}
+
+#[sqlx::test(migrations = false)]
+async fn migrating_makes_each_linked_account_its_users_own(pool: PgPool) {
+    MIGRATOR.run_to(BEFORE_OWNERS, &pool).await.unwrap();
+    share_before_owners(&pool, 23, "alice").await;
+
+    MIGRATOR.run(&pool).await.unwrap();
+
+    assert_eq!(
+        link(&pool, BOB, &Slot::Shared, "alice", &[]).await,
+        LinkOutcome::OwnedByAnother
+    );
+}
+
+#[sqlx::test(migrations = false)]
+async fn migrating_fails_naming_each_lichess_account_linked_by_several_users(pool: PgPool) {
+    MIGRATOR.run_to(BEFORE_OWNERS, &pool).await.unwrap();
+    share_before_owners(&pool, 23, "alice").await;
+    share_before_owners(&pool, 25, "carol").await;
+    link_before_shared_accounts(&pool, 24, "blindfold", "alice").await;
+
+    let failed = MIGRATOR.run_to(OWNERS, &pool).await.unwrap_err();
+
+    assert!(
+        failed.to_string().contains(
+            "Lichess accounts linked by more than one chat user: alice (chat users 23, 24)"
+        ),
+        "{failed}"
+    );
 }
 
 #[sqlx::test(migrations = false)]

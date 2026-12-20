@@ -6,7 +6,8 @@ use crate::chat::{ChatUser, Conversation, Joined, Messenger, OutgoingMessage, Wa
 use crate::lichess;
 
 use super::{
-    Accounts, Choice, EmailMatch, InboxUnavailable, OpenLeagues, PageLink, PageLinks, Players, Slot,
+    Accounts, Choice, EmailMatch, InboxUnavailable, LinkOutcome, OpenLeagues, PageLink, PageLinks,
+    Players, Slot,
 };
 
 fn unidentified_welcome(link: &PageLink) -> String {
@@ -104,6 +105,10 @@ impl<A: Accounts, P: Players, M: Messenger> Linker<A, P, M> {
             .link(user.id, &Slot::Shared, &shared, &open)
             .await
         {
+            Ok(LinkOutcome::OwnedByAnother) => {
+                tracing::info!(user = user.id.0, lichess = %player, "the Lichess account of a user who joined is linked to someone else");
+                self.ask_to_link(user).await;
+            }
             Ok(outcome) => {
                 tracing::info!(user = user.id.0, lichess = %player, outcome = ?outcome, "linked the shared account of a user who joined");
             }
