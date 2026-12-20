@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "\n            INSERT INTO league_account_rules (league_source, league_key, accounts, unlinking)\n            VALUES ($1, $2, COALESCE($3, 'shared'::league_account_sharing),\n                COALESCE($4, 'allowed'::league_unlinking))\n            ON CONFLICT (league_source, league_key) DO UPDATE SET\n                accounts = COALESCE($3, league_account_rules.accounts),\n                unlinking = COALESCE($4, league_account_rules.unlinking)\n            RETURNING accounts AS \"accounts: StoredSharing\", unlinking AS \"unlinking: StoredUnlinking\"\n            ",
+  "query": "\n            INSERT INTO league_account_rules (league_source, league_key, accounts, unlinking)\n            VALUES ($1, $2, COALESCE($3, 'shared'::league_account_sharing),\n                COALESCE($4, 'forbidden'::league_unlinking))\n            ON CONFLICT (league_source, league_key) DO UPDATE SET\n                accounts = COALESCE($3, league_account_rules.accounts),\n                unlinking = COALESCE($4, league_account_rules.unlinking)\n            RETURNING accounts AS \"accounts: StoredSharing\", unlinking AS \"unlinking: StoredUnlinking\"\n            ",
   "describe": {
     "columns": [
       {
@@ -79,5 +79,5 @@
       false
     ]
   },
-  "hash": "430d874fdfa466bfe17fa0f7b470d4e7e2dbce5062dc79d4b54ab096bef54814"
+  "hash": "488693215f25377a66fc39e89a6f833819249cc33d74851f8a34112330ea4455"
 }

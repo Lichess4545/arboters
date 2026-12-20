@@ -70,15 +70,15 @@ async fn a_moderator_sets_a_rule_and_hears_every_rule_now_in_effect_in_that_leag
             said(MODERATOR, "league Blindfold League accounts separate")
         )
         .await,
-        "In `blindfold`, accounts are `separate` and unlinking is `allowed`."
+        "In `blindfold`, accounts are `separate` and unlinking is `forbidden`."
     );
     assert_eq!(
         reply(
             &commands,
-            said(MODERATOR, "league blindfold unlinking forbidden")
+            said(MODERATOR, "league blindfold unlinking allowed")
         )
         .await,
-        "In `blindfold`, accounts are `separate` and unlinking is `forbidden`."
+        "In `blindfold`, accounts are `separate` and unlinking is `allowed`."
     );
 }
 
@@ -88,7 +88,7 @@ async fn league_rules_lists_the_leagues_with_rules_of_their_own_and_the_defaults
 
     assert_eq!(
         reply(&commands, said(MODERATOR, "league rules")).await,
-        "No league has rules of its own, so in every league accounts are `shared` and unlinking is `allowed`."
+        "No league has rules of its own, so in every league accounts are `shared` and unlinking is `forbidden`."
     );
     reply(
         &commands,
@@ -97,7 +97,7 @@ async fn league_rules_lists_the_leagues_with_rules_of_their_own_and_the_defaults
     .await;
     assert_eq!(
         reply(&commands, said(MODERATOR, "league rules")).await,
-        "League rules:\n- In `blindfold`, accounts are `separate` and unlinking is `allowed`\n\nIn every other league, accounts are `shared` and unlinking is `allowed`."
+        "League rules:\n- In `blindfold`, accounts are `separate` and unlinking is `forbidden`\n\nIn every other league, accounts are `shared` and unlinking is `forbidden`."
     );
 }
 
@@ -115,7 +115,7 @@ async fn an_edited_rule_sets_what_the_edit_says(pool: PgPool) {
 
     assert_eq!(
         reply(&commands, edited).await,
-        "In `blindfold`, accounts are `shared` and unlinking is `allowed`."
+        "In `blindfold`, accounts are `shared` and unlinking is `forbidden`."
     );
 }
 

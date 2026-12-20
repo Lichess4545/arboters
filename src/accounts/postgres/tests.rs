@@ -196,6 +196,12 @@ async fn unlinking_empties_only_that_users_slot_in_that_league(pool: PgPool) {
         .await
         .unwrap();
     accounts.fill(BOB, &leagues, &user_id("bob")).await.unwrap();
+    set_rule(
+        &pool,
+        &league("heltour", "team4545"),
+        Rule::Unlinking(Unlinking::Allowed),
+    )
+    .await;
 
     let unlinking = accounts
         .unlink(ALICE, &league("heltour", "team4545"))
@@ -299,10 +305,28 @@ async fn shared_leagues_filled_at_the_same_time_with_different_accounts_take_onl
 }
 
 #[sqlx::test]
-async fn a_league_that_forbids_unlinking_keeps_its_account(pool: PgPool) {
+async fn a_league_with_no_rules_keeps_its_account(pool: PgPool) {
+    fill(&pool, team4545(), "alice").await;
+
+    let unlinking = PostgresAccounts::new(pool.clone())
+        .unlink(ALICE, &league("heltour", "team4545"))
+        .await
+        .unwrap();
+
+    assert_eq!(unlinking, Unlinking::Forbidden);
+    assert_eq!(
+        linked_accounts(&pool, ALICE).await,
+        BTreeMap::from([(league("heltour", "team4545"), user_id("alice"))])
+    );
+}
+
+#[sqlx::test]
+async fn a_league_that_forbids_unlinking_again_keeps_its_account(pool: PgPool) {
+    let team4545_league = league("heltour", "team4545");
+    set_rule(&pool, &team4545_league, Rule::Unlinking(Unlinking::Allowed)).await;
     set_rule(
         &pool,
-        &league("heltour", "team4545"),
+        &team4545_league,
         Rule::Unlinking(Unlinking::Forbidden),
     )
     .await;
@@ -326,23 +350,23 @@ async fn setting_a_rule_keeps_the_leagues_other_rule(pool: PgPool) {
     let team4545 = league("heltour", "team4545");
 
     let separate = accounts.set_rule(&team4545, SEPARATE).await.unwrap();
-    let forbidden = accounts
-        .set_rule(&team4545, Rule::Unlinking(Unlinking::Forbidden))
+    let allowed = accounts
+        .set_rule(&team4545, Rule::Unlinking(Unlinking::Allowed))
         .await
         .unwrap();
 
     let both = Rules {
         accounts: Sharing::Separate,
-        unlinking: Unlinking::Forbidden,
+        unlinking: Unlinking::Allowed,
     };
     assert_eq!(
         separate,
         Rules {
             accounts: Sharing::Separate,
-            unlinking: Unlinking::Allowed,
+            unlinking: Unlinking::Forbidden,
         }
     );
-    assert_eq!(forbidden, both);
+    assert_eq!(allowed, both);
     assert_eq!(
         accounts.rules().await.unwrap(),
         LeagueRules(BTreeMap::from([(team4545, both)]))

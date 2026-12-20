@@ -28,6 +28,7 @@ fn alice() -> ChatUser {
 const LIFETIME: Duration = Duration::from_mins(15);
 const TEAM4545: &str = "source=heltour&key=team4545";
 const SEPARATE: Rule = Rule::Accounts(Sharing::Separate);
+const UNLINKING_ALLOWED: Rule = Rule::Unlinking(Unlinking::Allowed);
 
 fn team4545() -> NamedLeague {
     named_league("heltour", "team4545", "Team 4545")
@@ -260,6 +261,7 @@ async fn a_page_offers_a_sign_in_for_each_empty_open_league_and_an_unlink_for_ea
 ) {
     let site = Site::new(&pool).await;
     set_rule(&pool, &league("spreadsheet", "summer"), SEPARATE).await;
+    set_rule(&pool, &league("spreadsheet", "summer"), UNLINKING_ALLOWED).await;
     link(
         &pool,
         ALICE,
@@ -476,6 +478,7 @@ async fn a_league_that_is_not_open_cannot_be_signed_in_for(pool: PgPool) {
 #[sqlx::test]
 async fn an_account_for_a_league_no_longer_open_can_be_unlinked(pool: PgPool) {
     let site = Site::new(&pool).await;
+    set_rule(&pool, &league("heltour", "lonewolf"), UNLINKING_ALLOWED).await;
     link(
         &pool,
         ALICE,
@@ -500,6 +503,7 @@ async fn an_account_for_a_league_no_longer_open_can_be_unlinked(pool: PgPool) {
 #[sqlx::test]
 async fn neither_an_expired_page_nor_another_users_page_unlinks_an_account(pool: PgPool) {
     let site = Site::new(&pool).await;
+    set_rule(&pool, &league("heltour", "team4545"), UNLINKING_ALLOWED).await;
     link(&pool, ALICE, team4545(), "alice").await;
     let expired = Site {
         lifetime: Duration::ZERO,
@@ -849,14 +853,8 @@ async fn signing_in_with_an_account_the_user_does_not_share_is_explained_and_lin
 }
 
 #[sqlx::test]
-async fn a_league_that_forbids_unlinking_shows_no_unlink_and_refuses_one(pool: PgPool) {
+async fn a_league_with_no_rules_shows_no_unlink_and_refuses_one(pool: PgPool) {
     let site = Site::new(&pool).await;
-    set_rule(
-        &pool,
-        &league("heltour", "team4545"),
-        Rule::Unlinking(Unlinking::Forbidden),
-    )
-    .await;
     link(&pool, ALICE, team4545(), "alice").await;
     let token = site.open_page().await;
 

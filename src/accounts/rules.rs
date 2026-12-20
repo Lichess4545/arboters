@@ -14,8 +14,8 @@ pub enum Sharing {
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum Unlinking {
-    #[default]
     Allowed,
+    #[default]
     Forbidden,
 }
 

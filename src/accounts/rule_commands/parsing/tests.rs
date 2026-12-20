@@ -53,7 +53,7 @@ fn a_rule_is_read_with_small_typos() {
 
 #[test]
 fn league_rules_lists_them() {
-    for text in ["league rules", "League Rules", "leagues rules"] {
+    for text in ["league rules", "League Rules"] {
         assert_eq!(parse(text), Some(Action::List), "{text}");
     }
 }
@@ -82,6 +82,8 @@ fn other_messages_are_left_to_other_commands() {
         "tell me when a game starts",
         "leave me alone",
         "leage rules",
+        "leagues",
+        "leagues rules",
     ] {
         assert_eq!(parse(text), None, "{text}");
     }
