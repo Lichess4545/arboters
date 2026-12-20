@@ -11,3 +11,5 @@ It contains: screaming architecture, public surfaces, and which way dependencies
 - Before handing work back, read the branch's new `use crate::…` lines and check that each one points inward.
 
 What each module owns: [layout](../layout.md). File layout inside a module: [files](../style/files.md).
+
+Enforced by `tests/architecture/main.rs`.

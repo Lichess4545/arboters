@@ -27,6 +27,8 @@ It contains: one line per module with what it depends on, and the flow of messag
 | `flake.nix` | The release build and the container images | |
 | `ci/` | Release hooks, the nixpkgs pin check, and the pull request check | |
 
+Enforced by `tests/architecture/main.rs`.
+
 ## Who sends what
 
 - The heltour sync publishes `ActiveLeagues` on a `watch` channel to `SubscriptionCommands`, `LeagueChannelCommands`, `RuleCommands`, the `Scheduler`, and the `OpenLeagues` that `app` builds for linking. It sends each league's fixtures to the `GameMonitor` as `SubmitFixtures`.

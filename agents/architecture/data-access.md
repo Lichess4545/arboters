@@ -10,3 +10,5 @@ It contains: the data-access layer, where SQL may live, and storing facts once.
 - A transaction may lock and re-check what the domain decided, as `PostgresAccounts::link` does under a lock on the user, so two changes at once cannot break a rule. The rule itself is still decided by the domain type it calls (`Links`).
 
 Migrations and `.sqlx/`: [database](../operations/database.md). Tests: [real dependencies](../testing/real-dependencies.md).
+
+Enforced by `tests/architecture/main.rs`.

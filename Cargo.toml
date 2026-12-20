@@ -53,6 +53,8 @@ uuid = { version = "1", features = ["v4"] }
 
 [dev-dependencies]
 figment = { version = "0.10", features = ["env", "test"] }
+proc-macro2 = { version = "1", features = ["span-locations"] }
+syn = { version = "3", features = ["full", "visit"] }
 time = { version = "0.3", features = ["macros", "serde"] }
 tokio = { version = "1", features = ["macros", "rt-multi-thread", "test-util"] }
 tower = { version = "0.5", features = ["util"] }

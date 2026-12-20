@@ -8,3 +8,5 @@ It contains: `Recipient<M>`, channels for fan-out, and where concrete actor type
 - One publisher with many followers uses a channel the publisher owns: `GameEvent` and the `Reporter`'s `GameReport` on `broadcast` channels, `ActiveLeagues`, `Health`, and the active fixtures on `watch` channels.
 
 Who sends what to whom: [layout](../layout.md#who-sends-what).
+
+Enforced by `tests/architecture/main.rs`.

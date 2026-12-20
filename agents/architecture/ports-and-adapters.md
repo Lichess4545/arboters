@@ -26,3 +26,5 @@ Ports today:
 | `Messenger` | `chat` | `ZulipMessenger` |
 
 Database ports: [data access](data-access.md). Requests to services: [external calls](external-calls.md).
+
+Enforced by `tests/architecture/main.rs`.

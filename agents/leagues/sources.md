@@ -11,3 +11,5 @@ It contains: what a league is outside heltour, and why the set of leagues is not
 - Store a league by its `League` in our tables, as `league_channels` and `accounts` do.
 
 The planned next source: [spreadsheet leagues](spreadsheet-leagues.md). Where the code still uses heltour tags: [known deviations](../architecture/known-deviations.md).
+
+Enforced by `tests/architecture/main.rs`.
