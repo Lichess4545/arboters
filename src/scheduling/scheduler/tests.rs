@@ -1,0 +1,540 @@
+use std::collections::BTreeMap;
+use std::convert::Infallible;
+use std::sync::{Arc, Mutex};
+
+use kameo::actor::Spawn;
+use secrecy::SecretString;
+use serde_json::{Value, json};
+use sqlx::PgPool;
+use url::Url;
+use wiremock::matchers::{method, path, query_param};
+use wiremock::{Mock, MockServer, ResponseTemplate};
+
+use super::*;
+use crate::chat::{
+    ChannelName, CommandText, DeliveryError, FullName, MessageId, MessageText, Revision, Role,
+};
+use crate::commands::{Commands, UNRECOGNIZED};
+use crate::game_monitor::http_client;
+use crate::heltour::{self, Heltour, league};
+use crate::league_channels::{NewRegistration, Place, PostgresLeagueChannels};
+use crate::lichess::{Clock, Variant};
+use crate::testing::tag;
+
+const PLAYER: ChatUserId = ChatUserId(10);
+const SCHEDULED: &str = r#"{"updated": 1, "reversed": false, "white": "alice", "black": "bob", "game_link_changed": false, "result_changed": false}"#;
+
+#[derive(Clone, Debug, Default)]
+struct RecordingMessenger {
+    deliveries: Arc<Mutex<Vec<(Conversation, String)>>>,
+}
+
+impl Messenger for RecordingMessenger {
+    fn send(
+        &self,
+        conversation: &Conversation,
+        message: &OutgoingMessage,
+    ) -> impl Future<Output = Result<(), DeliveryError>> + Send {
+        self.deliveries
+            .lock()
+            .unwrap()
+            .push((conversation.clone(), message.markdown().to_owned()));
+        std::future::ready(Ok(()))
+    }
+}
+
+#[derive(Debug)]
+struct FakeInbox;
+
+impl Actor for FakeInbox {
+    type Args = Self;
+    type Error = Infallible;
+
+    fn on_start(
+        inbox: Self,
+        _: ActorRef<Self>,
+    ) -> impl Future<Output = Result<Self, Self::Error>> + Send {
+        std::future::ready(Ok(inbox))
+    }
+}
+
+impl Message<Overhear> for FakeInbox {
+    type Reply = ();
+
+    async fn handle(&mut self, _: Overhear, _: &mut Context<Self, Self::Reply>) {}
+}
+
+fn league(tag_name: &str, name: &str, minutes: u32) -> League {
+    League {
+        tag: tag(tag_name),
+        name: league::Name::try_new(name).unwrap(),
+        time_control: Some(Clock {
+            initial_seconds: minutes * 60,
+            increment_seconds: minutes,
+        }),
+        variant: Variant::Standard,
+        rated: true,
+    }
+}
+
+fn milliseconds(at: OffsetDateTime) -> i64 {
+    i64::try_from(at.unix_timestamp_nanos() / 1_000_000).unwrap()
+}
+
+fn pairing(white: &str, black: &str) -> Value {
+    let side = |id: &str| json!({"user": {"id": id}});
+    json!({"players": {"white": side(white), "black": side(black)}})
+}
+
+struct Round {
+    starts: OffsetDateTime,
+    ends: OffsetDateTime,
+}
+
+impl Round {
+    fn current() -> Self {
+        let now = OffsetDateTime::now_utc();
+        Self {
+            starts: now - time::Duration::days(2),
+            ends: now + time::Duration::days(5),
+        }
+    }
+
+    fn tomorrow(&self) -> String {
+        (self.starts + time::Duration::days(3)).date().to_string()
+    }
+
+    fn in_ten_days(&self) -> String {
+        (self.ends + time::Duration::days(5)).date().to_string()
+    }
+}
+
+struct Chat {
+    scheduler: ActorRef<Scheduler<PostgresLeagueChannels, Heltour, RecordingMessenger>>,
+    commands: ActorRef<Commands>,
+    channels: PostgresLeagueChannels,
+    messenger: RecordingMessenger,
+    heltour: MockServer,
+    round: Round,
+}
+
+impl Chat {
+    async fn start(pool: PgPool, pairings: &[(&str, &[(&str, &str)])]) -> Self {
+        let round = Round::current();
+        let heltour = MockServer::start().await;
+        for (id, (league, games)) in (1_u32..).zip(pairings) {
+            Mock::given(method("GET"))
+                .and(path(format!("/api/v2/leagues/{league}/rounds/")))
+                .and(query_param("active", "true"))
+                .respond_with(ResponseTemplate::new(200).set_body_json(json!({"rounds": [
+                    {"id": id, "startsAt": milliseconds(round.starts), "endsAt": milliseconds(round.ends)}
+                ]})))
+                .mount(&heltour)
+                .await;
+            let games: Vec<Value> = games
+                .iter()
+                .map(|(white, black)| pairing(white, black))
+                .collect();
+            Mock::given(method("GET"))
+                .and(path(format!("/api/v2/leagues/{league}/rounds/{id}/")))
+                .respond_with(
+                    ResponseTemplate::new(200).set_body_json(json!({ "pairings": games })),
+                )
+                .mount(&heltour)
+                .await;
+        }
+        let config = heltour::Config {
+            base_url: Url::parse(&format!("{}/api/", heltour.uri())).unwrap(),
+            token: SecretString::from("heltour_secret"),
+        };
+        let (_, active_leagues) = watch::channel(ActiveLeagues {
+            leagues: vec![
+                league("lonewolf", "Lone Wolf", 30),
+                league("team4545", "Team 4545 League", 45),
+            ],
+        });
+        let channels = PostgresLeagueChannels::new(pool);
+        let messenger = RecordingMessenger::default();
+        let inbox = FakeInbox::spawn(FakeInbox);
+        let scheduler = Scheduler::spawn((
+            Scheduler::new(
+                channels.clone(),
+                Heltour::new(http_client().unwrap(), &config),
+                messenger.clone(),
+                active_leagues,
+            ),
+            inbox.recipient(),
+        ));
+        scheduler.wait_for_startup().await;
+        let commands = Commands::spawn(Commands::new(vec![Scheduler::listener(scheduler.clone())]));
+        Self {
+            scheduler,
+            commands,
+            channels,
+            messenger,
+            heltour,
+            round,
+        }
+    }
+
+    async fn heltour_answers(&self, body: &str) {
+        Mock::given(method("POST"))
+            .and(path("/api/update_pairing/"))
+            .respond_with(ResponseTemplate::new(200).set_body_string(body))
+            .mount(&self.heltour)
+            .await;
+    }
+
+    async fn register(&self, league: &str, place: Place) {
+        self.channels
+            .register(NewRegistration {
+                league: tag(league).monitored(),
+                intent: Intent::Scheduling,
+                place,
+                registered_by: ChatUserId(11),
+            })
+            .await
+            .unwrap();
+    }
+
+    async fn reply(&self, reply_to: Conversation, text: &str) -> String {
+        self.commands
+            .ask(IncomingMessage {
+                id: MessageId(1),
+                revision: Revision::Original,
+                sender: PLAYER,
+                sender_name: FullName::try_new("Player").unwrap(),
+                role: Role::Member,
+                reply_to,
+                text: CommandText::new(text),
+            })
+            .await
+            .unwrap()
+            .markdown()
+            .to_owned()
+    }
+
+    async fn direct(&self, text: &str) -> String {
+        self.reply(Conversation::Direct { user_id: PLAYER }, text)
+            .await
+    }
+
+    async fn overhear(&self, channel: &str, topic: &str, text: &str) {
+        self.scheduler
+            .ask(OverheardMessage {
+                sender: PLAYER,
+                channel: ChannelName::try_new(channel).unwrap(),
+                topic: TopicName::try_new(topic).unwrap(),
+                text: MessageText::new(text.to_owned()),
+            })
+            .await
+            .unwrap();
+    }
+
+    fn delivered(&self) -> Vec<(Conversation, String)> {
+        self.messenger.deliveries.lock().unwrap().clone()
+    }
+
+    async fn schedules_sent(&self) -> Vec<BTreeMap<String, String>> {
+        self.heltour
+            .received_requests()
+            .await
+            .unwrap()
+            .iter()
+            .filter(|request| request.method.as_str() == "POST")
+            .map(|request| {
+                url::form_urlencoded::parse(&request.body)
+                    .into_owned()
+                    .collect()
+            })
+            .collect()
+    }
+}
+
+fn topic(channel: &str, topic: &str) -> Conversation {
+    Conversation::Topic {
+        channel: ChannelName::try_new(channel).unwrap(),
+        topic: TopicName::try_new(topic).unwrap(),
+    }
+}
+
+fn whole(channel: &str) -> Place {
+    Place::Channel(ChannelName::try_new(channel).unwrap())
+}
+
+fn scheduled_reply(white: &str, black: &str, league: &str, date: &str, text: &str) -> String {
+    format!(
+        "{white} (_white pieces_) vs {black} (_black pieces_) in **{league}** is scheduled for <time:{date}T18:00:00+00:00>. I read the time from:\n> {text}"
+    )
+}
+
+const LONEWOLF: &[(&str, &str)] = &[("alice", "bob"), ("carol", "dave")];
+
+#[sqlx::test]
+async fn a_direct_message_naming_the_league_schedules_the_pairing_in_heltour(pool: PgPool) {
+    let chat = Chat::start(pool, &[("lonewolf", LONEWOLF)]).await;
+    chat.heltour_answers(SCHEDULED).await;
+    let date = chat.round.tomorrow();
+    let text = format!("schedule @Alice v bob {date} 18:00 in lonewolf");
+
+    assert_eq!(
+        chat.direct(&text).await,
+        scheduled_reply("alice", "bob", "Lone Wolf", &date, &text)
+    );
+    assert_eq!(
+        chat.schedules_sent().await,
+        [BTreeMap::from([
+            ("league".to_owned(), "lonewolf".to_owned()),
+            ("white".to_owned(), "alice".to_owned()),
+            ("black".to_owned(), "bob".to_owned()),
+            ("datetime".to_owned(), format!("{date}T18:00:00+00:00")),
+        ])]
+    );
+}
+
+#[sqlx::test]
+async fn colors_heltour_reversed_are_shown_as_heltour_has_them(pool: PgPool) {
+    let chat = Chat::start(pool, &[("lonewolf", LONEWOLF)]).await;
+    chat.heltour_answers(r#"{"updated": 1, "reversed": true, "white": "bob", "black": "alice"}"#)
+        .await;
+    let date = chat.round.tomorrow();
+    let text = format!("reschedule alice v bob {date} 18:00 in Lone Wolf");
+
+    assert_eq!(
+        chat.direct(&text).await,
+        scheduled_reply("bob", "alice", "Lone Wolf", &date, &text)
+    );
+}
+
+#[sqlx::test]
+async fn a_message_overheard_in_a_registered_channel_is_scheduled_and_answered_there(pool: PgPool) {
+    let chat = Chat::start(pool, &[("lonewolf", LONEWOLF)]).await;
+    chat.heltour_answers(SCHEDULED).await;
+    chat.register("lonewolf", whole("lonewolf")).await;
+    let date = chat.round.tomorrow();
+    let text = format!("alice vs bob {date} 18:00 GMT");
+
+    chat.overhear("lonewolf", "round 7", &text).await;
+
+    assert_eq!(
+        chat.delivered(),
+        [(
+            topic("lonewolf", "round 7"),
+            scheduled_reply("alice", "bob", "Lone Wolf", &date, &text)
+        )]
+    );
+}
+
+#[sqlx::test]
+async fn a_registered_topic_overrides_its_channel(pool: PgPool) {
+    let chat = Chat::start(
+        pool,
+        &[("lonewolf", LONEWOLF), ("team4545", &[("alice", "bob")])],
+    )
+    .await;
+    chat.heltour_answers(SCHEDULED).await;
+    chat.register("team4545", whole("scheduling")).await;
+    chat.register(
+        "lonewolf",
+        Place::Topic {
+            channel: ChannelName::try_new("scheduling").unwrap(),
+            topic: TopicName::try_new("lone wolf").unwrap(),
+        },
+    )
+    .await;
+
+    chat.overhear(
+        "scheduling",
+        "lone wolf",
+        &format!("alice v bob {} 18:00", chat.round.tomorrow()),
+    )
+    .await;
+
+    let sent = chat.schedules_sent().await;
+    assert_eq!(sent.len(), 1);
+    assert_eq!(sent[0]["league"], "lonewolf");
+}
+
+#[sqlx::test]
+async fn messages_overheard_elsewhere_or_without_a_schedule_get_no_answer(pool: PgPool) {
+    let chat = Chat::start(pool, &[("lonewolf", LONEWOLF)]).await;
+    chat.heltour_answers(SCHEDULED).await;
+    chat.register("lonewolf", whole("lonewolf")).await;
+    let date = chat.round.tomorrow();
+
+    chat.overhear("general", "chat", &format!("alice v bob {date} 18:00"))
+        .await;
+    chat.overhear("lonewolf", "round 7", "good luck alice and bob")
+        .await;
+    chat.overhear(
+        "lonewolf",
+        "round 7",
+        "alice v bob, maybe around 6 tomorrow?",
+    )
+    .await;
+    chat.overhear("lonewolf", "round 7", &format!("alice v erin {date} 18:00"))
+        .await;
+
+    assert_eq!(chat.delivered(), []);
+    assert_eq!(chat.schedules_sent().await, Vec::<BTreeMap<_, _>>::new());
+}
+
+#[sqlx::test]
+async fn an_overheard_schedule_of_players_who_are_not_paired_is_answered(pool: PgPool) {
+    let chat = Chat::start(pool, &[("lonewolf", LONEWOLF)]).await;
+    chat.register("lonewolf", whole("lonewolf")).await;
+
+    chat.overhear(
+        "lonewolf",
+        "round 7",
+        &format!("alice v carol {} 18:00", chat.round.tomorrow()),
+    )
+    .await;
+
+    assert_eq!(
+        chat.delivered(),
+        [(
+            topic("lonewolf", "round 7"),
+            "I couldn't find your pairing in **Lone Wolf**. Name both players by their Lichess usernames, like `<white> v <black> wed 18:00`.".to_owned()
+        )]
+    );
+}
+
+#[sqlx::test]
+async fn a_time_outside_the_round_is_answered_and_not_sent_to_heltour(pool: PgPool) {
+    let chat = Chat::start(pool, &[("lonewolf", LONEWOLF)]).await;
+    let date = chat.round.in_ten_days();
+    let text = format!("schedule alice v bob {date} 18:00 in lonewolf");
+
+    let reply = chat.direct(&text).await;
+
+    assert!(
+        reply.starts_with("alice vs bob in **Lone Wolf** is to be played between <time:"),
+        "{reply}"
+    );
+    assert!(
+        reply.contains(&format!(
+            "and <time:{date}T18:00:00+00:00> is outside the round, so I did not schedule it."
+        )),
+        "{reply}"
+    );
+    assert_eq!(chat.schedules_sent().await, Vec::<BTreeMap<_, _>>::new());
+}
+
+#[sqlx::test]
+async fn heltours_refusals_are_explained(pool: PgPool) {
+    for (error, reply) in [
+        (
+            "not_found",
+            "I couldn't find your pairing in **Lone Wolf**. Name both players by their Lichess usernames, like `schedule <white> v <black> wed 18:00`.",
+        ),
+        (
+            "no_matching_rounds",
+            "There is currently no active round in **Lone Wolf**. If this is a mistake, contact a moderator.",
+        ),
+        (
+            "ambiguous",
+            "The pairing you are trying to schedule is ambiguous. Please contact a moderator.",
+        ),
+    ] {
+        let chat = Chat::start(pool.clone(), &[("lonewolf", LONEWOLF)]).await;
+        chat.heltour_answers(&format!(r#"{{"updated": 0, "error": "{error}"}}"#))
+            .await;
+
+        assert_eq!(
+            chat.direct(&format!(
+                "schedule alice v bob {} 18:00 in lonewolf",
+                chat.round.tomorrow()
+            ))
+            .await,
+            reply,
+            "{error}"
+        );
+    }
+}
+
+#[sqlx::test]
+async fn a_direct_message_without_a_league_is_asked_for_one(pool: PgPool) {
+    let chat = Chat::start(pool, &[("lonewolf", LONEWOLF)]).await;
+
+    assert_eq!(
+        chat.direct("schedule alice v bob wed 18:00").await,
+        "I can't tell which league this is for. The active leagues are `lonewolf`, `team4545`. Try `schedule alice v bob wed 18:00 in lonewolf` or `schedule alice v bob wed 18:00 in team4545`."
+    );
+}
+
+#[sqlx::test]
+async fn a_mention_in_a_channel_named_for_a_league_schedules_in_that_league(pool: PgPool) {
+    let chat = Chat::start(pool, &[("lonewolf", LONEWOLF)]).await;
+    chat.heltour_answers(SCHEDULED).await;
+    let date = chat.round.tomorrow();
+    let text = format!("schedule alice v bob {date} 18:00");
+
+    assert_eq!(
+        chat.reply(topic("lonewolf-scheduling", "round 7"), &text)
+            .await,
+        scheduled_reply("alice", "bob", "Lone Wolf", &date, &text)
+    );
+}
+
+#[sqlx::test]
+async fn a_pairing_in_two_registered_leagues_asks_which_one(pool: PgPool) {
+    let chat = Chat::start(
+        pool,
+        &[("lonewolf", LONEWOLF), ("team4545", &[("bob", "alice")])],
+    )
+    .await;
+    chat.register("lonewolf", whole("scheduling")).await;
+    chat.register("team4545", whole("scheduling")).await;
+
+    assert_eq!(
+        chat.reply(
+            topic("scheduling", "general"),
+            "schedule alice v bob wed 18:00"
+        )
+        .await,
+        "Those players are paired in more than one league. Try `schedule alice v bob wed 18:00 in lonewolf` or `schedule alice v bob wed 18:00 in team4545`."
+    );
+}
+
+#[sqlx::test]
+async fn a_found_pairing_without_a_readable_time_is_answered(pool: PgPool) {
+    let chat = Chat::start(pool, &[("lonewolf", LONEWOLF)]).await;
+
+    let reply = chat
+        .direct("schedule alice v bob sometime soon in lonewolf")
+        .await;
+
+    assert!(
+        reply.starts_with(
+            "I found alice vs bob in **Lone Wolf**, but I couldn't read a date and time."
+        ),
+        "{reply}"
+    );
+}
+
+#[sqlx::test]
+async fn a_mention_naming_no_pairing_is_answered(pool: PgPool) {
+    let chat = Chat::start(pool, &[("lonewolf", LONEWOLF)]).await;
+
+    assert_eq!(
+        chat.direct("schedule erin v frank wed 18:00 in lonewolf")
+            .await,
+        "I couldn't find your pairing in **Lone Wolf**. Name both players by their Lichess usernames, like `schedule <white> v <black> wed 18:00`."
+    );
+}
+
+#[sqlx::test]
+async fn help_is_answered_and_other_commands_are_unrecognized(pool: PgPool) {
+    let chat = Chat::start(pool, &[]).await;
+
+    assert!(
+        chat.direct("help")
+            .await
+            .starts_with("To schedule your game, send `schedule")
+    );
+    assert_eq!(
+        chat.direct("tell me when a game starts in lonewolf").await,
+        UNRECOGNIZED
+    );
+}

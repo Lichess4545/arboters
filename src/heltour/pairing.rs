@@ -37,5 +37,11 @@ impl Round {
     }
 }
 
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct CurrentRound {
+    pub round: Round,
+    pub pairings: Vec<Pairing>,
+}
+
 #[cfg(test)]
 mod tests;
