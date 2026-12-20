@@ -23,10 +23,10 @@ const MISTAKE: &str = "Write it as `league <league> accounts shared`, `league <l
 const HELP: &str = "As a moderator, you can also set how players link their Lichess accounts in a league:\n\
      - `league <league> accounts shared` makes players link the same Lichess account as in their other leagues with shared accounts.\n\
      - `league <league> accounts separate` lets players link any Lichess account.\n\
-     - `league <league> unlinking forbidden` stops players unlinking their account, and `league <league> unlinking allowed` lets them again.\n\
+     - `league <league> unlinking allowed` lets players unlink their account, and `league <league> unlinking forbidden` stops them again.\n\
      - `league rules` lists the leagues with rules of their own.\n\
      \n\
-     Leagues share accounts and allow unlinking unless set otherwise. Rules apply to accounts linked from then on: accounts already linked stay as they are.";
+     Leagues share accounts and forbid unlinking unless set otherwise. Rules apply to accounts linked from then on: accounts already linked stay as they are.";
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Action {

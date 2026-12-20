@@ -14,7 +14,7 @@ pub fn parse(text: &str) -> Option<Action> {
     let words: Vec<&str> = lowered.split_whitespace().collect();
     match words.as_slice() {
         ["help"] => Some(Action::Help),
-        ["league" | "leagues", rest @ ..] => Some(league(rest).unwrap_or(Action::Mistake)),
+        ["league", rest @ ..] => Some(league(rest).unwrap_or(Action::Mistake)),
         _ => None,
     }
 }

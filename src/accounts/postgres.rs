@@ -304,7 +304,7 @@ impl Accounts for PostgresAccounts {
                 SELECT COALESCE(
                     (SELECT unlinking FROM league_account_rules
                     WHERE league_source = $2 AND league_key = $3),
-                    'allowed'
+                    'forbidden'
                 ) AS unlinking
             ),
             unlinked AS (
@@ -351,7 +351,7 @@ impl Accounts for PostgresAccounts {
             r#"
             INSERT INTO league_account_rules (league_source, league_key, accounts, unlinking)
             VALUES ($1, $2, COALESCE($3, 'shared'::league_account_sharing),
-                COALESCE($4, 'allowed'::league_unlinking))
+                COALESCE($4, 'forbidden'::league_unlinking))
             ON CONFLICT (league_source, league_key) DO UPDATE SET
                 accounts = COALESCE($3, league_account_rules.accounts),
                 unlinking = COALESCE($4, league_account_rules.unlinking)
