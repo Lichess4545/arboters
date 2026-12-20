@@ -4,6 +4,16 @@ Rendered by [git-cliff](https://git-cliff.org) from the conventional commits
 behind each tag. `release` rewrites this file in full on every release, so an
 edit made here is lost — edit the commit messages instead.
 
+## v0.4.0 — 2026-12-20
+
+### Features
+
+- **accounts**: let moderators set per-league account rules ([#40](https://github.com/Lichess4545/arboters/pull/40)) ([65b7596](https://github.com/Lichess4545/arboters/commit/65b7596af9f16794704b8b84e527ac9d35215860))
+
+### Tooling
+
+- **deploy**: deploy production 0.3.0 ([37bde0d](https://github.com/Lichess4545/arboters/commit/37bde0d17858c6f3d57533609db59768b055fb63))
+
 ## v0.3.0 — 2026-12-20
 
 ### Features
