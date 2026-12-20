@@ -4,6 +4,18 @@ Rendered by [git-cliff](https://git-cliff.org) from the conventional commits
 behind each tag. `release` rewrites this file in full on every release, so an
 edit made here is lost — edit the commit messages instead.
 
+## v0.6.0 — 2026-12-20
+
+### Features
+
+- **commands**: answer help with a table of contents ([#47](https://github.com/Lichess4545/arboters/pull/47)) ([2caef1d](https://github.com/Lichess4545/arboters/commit/2caef1d0e4cb2d4a90adc442fb455ffc3f380f69))
+- **accounts**: list the leagues with their rules ([#48](https://github.com/Lichess4545/arboters/pull/48)) ([0203b90](https://github.com/Lichess4545/arboters/commit/0203b909f85f7cfdf54ea8b6bcd7f9904eddbd1e))
+- **accounts**: keep linked accounts in sync with heltour ([#46](https://github.com/Lichess4545/arboters/pull/46)) ([642eb39](https://github.com/Lichess4545/arboters/commit/642eb39cd0f230b3310524ae807507895d90b9bd))
+
+### Tooling
+
+- **deploy**: deploy production 0.5.0 ([384657a](https://github.com/Lichess4545/arboters/commit/384657a68c75cc2972e96f4762250fc012a219c3))
+
 ## v0.5.0 — 2026-12-20
 
 ### Features
