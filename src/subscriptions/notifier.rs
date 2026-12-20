@@ -13,6 +13,7 @@ use crate::game_monitor::{self, GameEvent};
 use crate::heltour::league;
 use crate::lichess;
 use crate::scheduling::GameScheduled;
+use crate::telemetry::{actor_name, cause_of, listed};
 
 use super::{Event, Subscriptions};
 use rendering::{render, render_scheduled};
@@ -82,22 +83,22 @@ impl<R: Subscriptions, M: Messenger> Notifier<R, M> {
         {
             Ok(targets) => targets,
             Err(error) => {
-                tracing::error!(error = %error, ?event, %white, %black, "could not look up notification targets");
+                tracing::error!(error = %error, error.cause = cause_of(&error), subscription_event = ?event, leagues = listed(leagues.iter().map(|tag| tag.monitored())), %white, %black, "could not look up notification targets");
                 return;
             }
         };
         for target in &targets {
             match self.messenger.send(target, notification).await {
                 Ok(()) => {
-                    tracing::debug!(?event, %white, %black, ?target, "notification delivered");
+                    tracing::debug!(subscription_event = ?event, %white, %black, conversation = ?target, "notification delivered");
                 }
                 Err(error) => tracing::warn!(
                     error = %error,
-                    cause = %error.cause,
-                    ?event,
+                    error.cause = cause_of(&error),
+                    subscription_event = ?event,
                     %white,
                     %black,
-                    ?target,
+                    conversation = ?target,
                     "notification delivery failed"
                 ),
             }
@@ -108,6 +109,10 @@ impl<R: Subscriptions, M: Messenger> Notifier<R, M> {
 impl<R: Subscriptions, M: Messenger> Actor for Notifier<R, M> {
     type Args = (Self, broadcast::Receiver<GameEvent>);
     type Error = Infallible;
+
+    fn name() -> &'static str {
+        actor_name::<Self>()
+    }
 
     fn on_start(
         (notifier, events): Self::Args,

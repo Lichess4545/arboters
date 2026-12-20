@@ -12,6 +12,7 @@ use crate::chat::{
 use crate::commands::{Entry, Handling, Help, Listener, Section, asked_for_help};
 use crate::heltour::{ActiveLeagues, League};
 use crate::league_channels::{Intent, LeagueChannels};
+use crate::telemetry::{actor_name, cause_of};
 
 use super::date_time::{self, Reading, Window};
 use super::league_choice;
@@ -192,7 +193,7 @@ impl<C: LeagueChannels, R: Rounds, M: Messenger> Scheduler<C, R, M> {
                     .collect(),
             ),
             Err(error) => {
-                tracing::error!(error = %error, cause = ?std::error::Error::source(&error), "could not look up the leagues registered for scheduling");
+                tracing::error!(error = %error, error.cause = cause_of(&error), "could not look up the leagues registered for scheduling");
                 None
             }
         }
@@ -231,13 +232,14 @@ impl<C: LeagueChannels, R: Rounds, M: Messenger> Scheduler<C, R, M> {
     ) -> Option<Vec<LeagueRounds<'a>>> {
         let mut rounds = Vec::new();
         for league in leagues {
-            match self.rounds.current(&league.tag.monitored(), now).await {
+            let monitored = league.tag.monitored();
+            match self.rounds.current(&monitored, now).await {
                 Ok(current) => rounds.push(LeagueRounds {
                     league,
                     rounds: current,
                 }),
                 Err(error) => {
-                    tracing::warn!(error = %error, cause = ?std::error::Error::source(&error), league = %league.tag, "could not read the current rounds");
+                    tracing::warn!(error = %error, error.cause = cause_of(&error), league_source = %monitored.source, league_key = %monitored.key, "could not read the current rounds");
                     return None;
                 }
             }
@@ -275,7 +277,7 @@ impl<C: LeagueChannels, R: Rounds, M: Messenger> Scheduler<C, R, M> {
         let league = found.league.tag.monitored();
         match self.rounds.schedule(&league, found.pairing, at).await {
             Ok(Scheduled::As(pairing)) => {
-                tracing::info!(%league, white = %pairing.white, black = %pairing.black, at = %at, "game scheduled");
+                tracing::info!(league_source = %league.source, league_key = %league.key, white = %pairing.white, black = %pairing.black, scheduled_at = %at, "game scheduled");
                 let reply = replies::scheduled(&pairing, found.league, at, attempt.text);
                 self.announce(GameScheduled {
                     league,
@@ -286,11 +288,11 @@ impl<C: LeagueChannels, R: Rounds, M: Messenger> Scheduler<C, R, M> {
                 reply
             }
             Ok(Scheduled::Refused(refusal)) => {
-                tracing::info!(%league, ?refusal, "the league declined the schedule");
+                tracing::info!(league_source = %league.source, league_key = %league.key, ?refusal, "the league declined the schedule");
                 replies::refused(refusal, found.league, attempt.asked)
             }
             Err(error) => {
-                tracing::warn!(error = %error, cause = ?std::error::Error::source(&error), %league, "could not schedule the game");
+                tracing::warn!(error = %error, error.cause = cause_of(&error), league_source = %league.source, league_key = %league.key, "could not schedule the game");
                 replies::NOT_UPDATED.to_owned()
             }
         }
@@ -298,7 +300,7 @@ impl<C: LeagueChannels, R: Rounds, M: Messenger> Scheduler<C, R, M> {
 
     async fn announce(&self, scheduled: GameScheduled) {
         if let Err(error) = self.scheduled.tell(scheduled).await {
-            tracing::warn!(error = ?error, "could not announce a scheduled game");
+            tracing::warn!(error = %error, error.cause = cause_of(&error), "could not announce a scheduled game");
         }
     }
 }
@@ -363,6 +365,10 @@ impl<C: LeagueChannels, R: Rounds, M: Messenger> Actor for Scheduler<C, R, M> {
     type Args = (Self, Recipient<Overhear>);
     type Error = InboxUnavailable;
 
+    fn name() -> &'static str {
+        actor_name::<Self>()
+    }
+
     async fn on_start(
         (scheduler, inbox): Self::Args,
         actor_ref: ActorRef<Self>,
@@ -402,7 +408,7 @@ impl<C: LeagueChannels, R: Rounds, M: Messenger> Message<OverheardMessage> for S
             .send(&topic, &OutgoingMessage::new(reply))
             .await
         {
-            tracing::warn!(error = %error, cause = %error.cause, "could not answer a scheduling message");
+            tracing::warn!(error = %error, error.cause = cause_of(&error), "could not answer a scheduling message");
         }
     }
 }

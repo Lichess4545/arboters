@@ -20,6 +20,7 @@ It contains: one line per module with what it depends on, and the flow of messag
 | `src/status/` | The `Status` actor, which posts startup, connection, health, and shutdown messages to `ARBOTERS_STATUS__CHANNEL` | `chat`, `game_monitor`, `health` |
 | `src/zulip/` | The Zulip adapter: `zulip::Api`, `ZulipMessenger`, `ZulipMessageReader`, and the `Inbox` actor | `chat`, `responses` |
 | `src/app/` | Config, database pool, telemetry, the HTTP server with the probes and account pages, and the wiring of every adapter and actor | everything |
+| `src/telemetry.rs` | What every module logs with: `cause_of`, an error's source chain, `listed`, and `actor_name`, an actor's name without its path or type parameters | nothing |
 | `src/testing.rs` | What the tests share | |
 | `migrations/` | `sqlx` migrations | |
 | `flake.nix` | The release build and the container images | |

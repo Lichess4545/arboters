@@ -8,6 +8,7 @@ use kameo::{Actor, Reply};
 
 use crate::chat::spelling::{Found, closest};
 use crate::chat::{IncomingMessage, OutgoingMessage, Role};
+use crate::telemetry::{actor_name, cause_of};
 
 pub(crate) const UNRECOGNIZED: &str =
     "I don't know that command. Send `help` to see the commands I know.";
@@ -33,7 +34,7 @@ where
         let answerer = self.answerer.clone();
         Some(Box::pin(async move {
             answerer.ask(found).await.unwrap_or_else(|error| {
-                tracing::warn!(error = ?error, "listener failed to take a command");
+                tracing::warn!(error = %error, error.cause = cause_of(&error), "listener failed to take a command");
                 Handling::Declined
             })
         }))
@@ -178,6 +179,10 @@ impl Actor for Commands {
     type Args = Self;
     type Error = Infallible;
 
+    fn name() -> &'static str {
+        actor_name::<Self>()
+    }
+
     fn on_start(
         commands: Self,
         _: ActorRef<Self>,
@@ -201,6 +206,11 @@ impl Message<IncomingMessage> for Commands {
         let handlings = join_all(matched).await;
         let answers: Vec<&str> = handlings.iter().filter_map(Handling::answer).collect();
         if !answers.is_empty() {
+            tracing::info!(
+                chat_user_id = message.sender.0,
+                answers = answers.len(),
+                "command answered"
+            );
             return OutgoingMessage::new(answers.join("\n\n"));
         }
         let entries: Vec<Entry> = handlings
@@ -210,8 +220,10 @@ impl Message<IncomingMessage> for Commands {
             .copied()
             .collect();
         if entries.is_empty() {
+            tracing::info!(chat_user_id = message.sender.0, "command not recognized");
             return OutgoingMessage::new(UNRECOGNIZED.to_owned());
         }
+        tracing::info!(chat_user_id = message.sender.0, "help contents sent");
         OutgoingMessage::new(contents(&entries))
     }
 }

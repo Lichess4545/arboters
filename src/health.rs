@@ -16,9 +16,15 @@ use tokio::time::MissedTickBehavior;
 
 use crate::heltour::Heltour;
 use crate::lichess;
+use crate::telemetry::actor_name;
 use crate::zulip;
 use checks::{Failure, Outcome};
 pub use config::Config;
+
+const POSTGRES: &str = "Postgres";
+const HELTOUR: &str = "Heltour";
+const LICHESS: &str = "Lichess";
+const ZULIP: &str = "Zulip";
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Health {
@@ -124,12 +130,12 @@ impl HealthCheck {
     async fn check_everything(&self) -> Result<(), String> {
         let (postgres, heltour, lichess, zulip) =
             tokio::join!(
-                self.check("Postgres", || checks::read_our_tables(&self.pool)),
-                self.check("Heltour", || checks::test_heltour_token(&self.heltour)),
+                self.check(POSTGRES, || checks::read_our_tables(&self.pool)),
+                self.check(HELTOUR, || checks::test_heltour_token(&self.heltour)),
                 OptionFuture::from(self.lichess.as_ref().map(|lichess| {
-                    self.check("Lichess", || checks::lichess_token_owner(lichess))
+                    self.check(LICHESS, || checks::lichess_token_owner(lichess))
                 })),
-                self.check("Zulip", || checks::find_zulip_bot(&self.zulip)),
+                self.check(ZULIP, || checks::find_zulip_bot(&self.zulip)),
             );
         let health = Health {
             postgres: postgres?,
@@ -156,7 +162,7 @@ impl HealthCheck {
             .sleep(tokio::time::sleep)
             .when(|failure| failure.outcome == Outcome::Retry)
             .notify(|failure, delay| {
-                tracing::warn!(%service, error = %failure.error, retry_in = ?delay, "health check failed");
+                tracing::warn!(%service, error = %failure.error, retry_in_seconds = delay.as_secs_f64(), "health check failed");
             })
             .await;
         availability(service, checked)
@@ -164,9 +170,58 @@ impl HealthCheck {
 
     fn publish(&self, health: Health) {
         if self.health.borrow().as_ref() != Some(&health) {
-            tracing::info!(?health, "health changed");
+            log_change(&health);
             self.health.send_replace(Some(health));
         }
+    }
+}
+
+fn log_change(health: &Health) {
+    tracing::info!(
+        postgres = state_of(&health.postgres),
+        heltour = state_of(&health.heltour),
+        lichess = health.lichess.as_ref().map_or("unchecked", state_of),
+        zulip = state_of(&health.zulip),
+        lichess_token_owner = token_owner_of(health).map(display),
+        "health changed"
+    );
+    for (service, unavailable) in unavailable_services(health) {
+        tracing::warn!(service, error = %unavailable.error, recovery = ?unavailable.recovery, "service unavailable");
+    }
+}
+
+fn unavailable_services(health: &Health) -> impl Iterator<Item = (&'static str, &Unavailable)> {
+    [
+        (POSTGRES, health.postgres.unavailable()),
+        (HELTOUR, health.heltour.unavailable()),
+        (
+            LICHESS,
+            health.lichess.as_ref().and_then(Availability::unavailable),
+        ),
+        (ZULIP, health.zulip.unavailable()),
+    ]
+    .into_iter()
+    .filter_map(|(service, unavailable)| Some((service, unavailable?)))
+}
+
+const fn state_of<T>(availability: &Availability<T>) -> &'static str {
+    match availability {
+        Availability::Available(_) => "available",
+        Availability::Unavailable(Unavailable {
+            recovery: Recovery::Recoverable,
+            ..
+        }) => "unavailable",
+        Availability::Unavailable(Unavailable {
+            recovery: Recovery::NeedsAPerson,
+            ..
+        }) => "needs_a_person",
+    }
+}
+
+const fn token_owner_of(health: &Health) -> Option<&lichess::UserId> {
+    match &health.lichess {
+        Some(Availability::Available(TokenOwner(owner))) => Some(owner),
+        _ => None,
     }
 }
 
@@ -208,6 +263,10 @@ fn availability<T>(service: &str, checked: Result<T, Failure>) -> Result<Availab
 impl Actor for HealthCheck {
     type Args = Self;
     type Error = Infallible;
+
+    fn name() -> &'static str {
+        actor_name::<Self>()
+    }
 
     fn on_start(
         health: Self,

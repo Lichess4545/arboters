@@ -32,7 +32,7 @@ fn holder(held: Option<LeagueSiteUser>, chat_user: ChatUserId) -> Holder {
     } else if is_slack_user_id(id) {
         Holder::OldSlackAccount(held)
     } else {
-        tracing::warn!(holder = %held, "heltour links a player to a chat user id that is neither a Zulip nor a Slack user id");
+        tracing::warn!(league_site_user = %held, "heltour links a player to a chat user id that is neither a Zulip nor a Slack user id");
         Holder::AnotherChatUser(held)
     }
 }

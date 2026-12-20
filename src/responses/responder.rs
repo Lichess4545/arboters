@@ -8,6 +8,7 @@ use rand::seq::IndexedRandom;
 use tokio::time::Instant;
 
 use crate::chat::{Conversation, Messenger, OutgoingMessage, Overhear, OverheardMessage};
+use crate::telemetry::{actor_name, cause_of};
 
 use super::Config;
 use super::cooldown::Cooldown;
@@ -37,7 +38,7 @@ impl<R: Responses, M: Messenger> Responder<R, M> {
         let responses = match self.responses.list(None).await {
             Ok(responses) => responses,
             Err(error) => {
-                tracing::error!(error = %error, cause = ?std::error::Error::source(&error), "could not look up responses");
+                tracing::error!(error = %error, error.cause = cause_of(&error), "could not look up responses");
                 return;
             }
         };
@@ -69,7 +70,7 @@ impl<R: Responses, M: Messenger> Responder<R, M> {
             if let Err(error) = self.messenger.send(&topic, &reply).await {
                 tracing::warn!(
                     error = %error,
-                    cause = %error.cause,
+                    error.cause = cause_of(&error),
                     response_id = chosen.id.0,
                     "could not post a response"
                 );
@@ -81,6 +82,10 @@ impl<R: Responses, M: Messenger> Responder<R, M> {
 impl<R: Responses, M: Messenger> Actor for Responder<R, M> {
     type Args = (Self, Recipient<Overhear>);
     type Error = InboxUnavailable;
+
+    fn name() -> &'static str {
+        actor_name::<Self>()
+    }
 
     async fn on_start(
         (responder, inbox): Self::Args,

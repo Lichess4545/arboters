@@ -14,6 +14,7 @@ use crate::game_monitor;
 use crate::heltour::league::WrittenLeague;
 use crate::heltour::{ActiveLeagues, League};
 use crate::lichess::Clock;
+use crate::telemetry::{actor_name, cause_of};
 
 use super::{Accounts, AccountsError, LeagueRules, Rule, Rules, Sharing, Unlinking};
 use parsing::parse;
@@ -108,7 +109,7 @@ impl<A: Accounts> RuleCommands<A> {
             Action::Refused => Ok(REFUSAL.to_owned()),
         };
         Handling::answered(outcome.unwrap_or_else(|error| {
-            tracing::error!(error = %error, cause = ?std::error::Error::source(&error), "league rule command failed");
+            tracing::error!(error = %error, error.cause = cause_of(&error), "league rule command failed");
             FAILURE.to_owned()
         }))
     }
@@ -220,6 +221,10 @@ const fn unlinking_name(unlinking: Unlinking) -> &'static str {
 impl<A: Accounts> Actor for RuleCommands<A> {
     type Args = Self;
     type Error = Infallible;
+
+    fn name() -> &'static str {
+        actor_name::<Self>()
+    }
 
     fn on_start(
         rule_commands: Self,

@@ -11,6 +11,7 @@ use crate::chat::{
     ChannelName, ChatUserId, Conversation, Email, FullName, MessageId, MessageText,
     OutgoingMessage, Role, TopicName,
 };
+use crate::telemetry::cause_of;
 
 use super::{BotEmail, Config};
 
@@ -321,14 +322,14 @@ impl Api {
         };
         for event in events {
             let Ok(numbered) = Numbered::deserialize(&event) else {
-                tracing::warn!(%event, "zulip event without an id or type ignored");
+                tracing::warn!(zulip_event = %event, "zulip event without an id or type ignored");
                 continue;
             };
             batch.last_event_id = batch.last_event_id.max(Some(numbered.id));
             match read_event(numbered.kind, &event) {
                 Some(Ok(read)) => batch.events.push(read),
                 Some(Err(error)) => {
-                    tracing::warn!(%error, event_id = numbered.id.0, "unreadable zulip event ignored");
+                    tracing::warn!(error = %error, error.cause = cause_of(&error), zulip_event_id = numbered.id.0, "unreadable zulip event ignored");
                 }
                 None => {}
             }

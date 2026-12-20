@@ -15,6 +15,7 @@ use uuid::Uuid;
 use crate::chat::{Conversation, Messenger, OutgoingMessage, TopicName, TopicNameError};
 use crate::game_monitor::StreamConnected;
 use crate::health::{Availability, Health, Recovery, Unavailable};
+use crate::telemetry::{actor_name, cause_of};
 
 pub use config::Config;
 
@@ -105,7 +106,7 @@ impl<M: Messenger> Status<M> {
         if let Err(error) = self.messenger.send(conversation, &message).await {
             tracing::warn!(
                 error = %error,
-                cause = %error.cause,
+                error.cause = cause_of(&error),
                 instance = %self.instance,
                 ?conversation,
                 "status delivery failed"
@@ -183,6 +184,10 @@ fn topic_for(instance: InstanceId, started: SystemTime) -> Result<TopicName, Top
 impl<M: Messenger> Actor for Status<M> {
     type Args = (Self, watch::Receiver<Option<Health>>);
     type Error = Infallible;
+
+    fn name() -> &'static str {
+        actor_name::<Self>()
+    }
 
     async fn on_start(
         (status, health): Self::Args,

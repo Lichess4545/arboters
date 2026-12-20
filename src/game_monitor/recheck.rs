@@ -6,6 +6,7 @@ use tokio::sync::watch;
 use tokio::time::MissedTickBehavior;
 
 use crate::lichess::{self, GameState, GamesUserError, GamesUserQuery};
+use crate::telemetry::cause_of;
 
 use super::fixtures::{Fixture, Fixtures};
 
@@ -55,21 +56,22 @@ async fn recheck_fixture(
         .await
     {
         Ok(finished) => {
+            tracing::debug!(white = %fixture.white, black = %fixture.black, games = finished.len(), "finished games rechecked");
             for game in finished {
                 if let Err(error) = games.tell(game).await {
-                    tracing::warn!(error = ?error, "could not hand a rechecked game to the game monitor");
+                    tracing::warn!(error = %error, error.cause = cause_of(&error), "could not hand a rechecked game to the game monitor");
                 }
             }
         }
         Err(GamesUserError::RateLimited) => {
-            tracing::warn!(retry_in = ?config.rate_limit_backoff, white = %fixture.white, black = %fixture.black, "rate limited by lichess while rechecking finished games");
+            tracing::warn!(retry_in_seconds = config.rate_limit_backoff.as_secs_f64(), white = %fixture.white, black = %fixture.black, "rate limited by lichess while rechecking finished games");
             tokio::time::sleep(config.rate_limit_backoff).await;
         }
         Err(error @ GamesUserError::Undecodable { .. }) => {
-            tracing::error!(error = ?error, white = %fixture.white, black = %fixture.black, "could not read the finished games");
+            tracing::error!(error = %error, error.cause = cause_of(&error), white = %fixture.white, black = %fixture.black, "could not read the finished games");
         }
         Err(error) => {
-            tracing::warn!(error = ?error, white = %fixture.white, black = %fixture.black, "could not recheck finished games");
+            tracing::warn!(error = %error, error.cause = cause_of(&error), white = %fixture.white, black = %fixture.black, "could not recheck finished games");
         }
     }
 }

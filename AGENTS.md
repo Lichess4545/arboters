@@ -82,6 +82,8 @@ Each guide starts with when to read it. Read only the ones your change needs.
 - [configuration](agents/operations/configuration.md): You add or change a setting.
 - [secrets](agents/operations/secrets.md): A setting is a token, key, or password.
 - [telemetry](agents/operations/telemetry.md): You log, trace, or record a metric.
+- [log-fields](agents/operations/log-fields.md): You choose the name of a field in a log event.
+- [log-levels](agents/operations/log-levels.md): You choose the level of a log event.
 - [probes](agents/operations/probes.md): You touch `/livez`, `/readyz`, or what the health check reads.
 - [devenv](agents/operations/devenv.md): You need to start services, run arboters, or run a check.
 - [database](agents/operations/database.md): You add a migration, regenerate `.sqlx/`, or reset the local database.

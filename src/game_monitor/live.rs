@@ -3,6 +3,7 @@ use kameo::actor::{Recipient, WeakRecipient};
 use tokio::task::JoinHandle;
 
 use crate::lichess::{self, FeedError, FeedEvent, GameFeed, GameState};
+use crate::telemetry::cause_of;
 
 use super::StreamConnected;
 
@@ -55,13 +56,13 @@ async fn supervise(
             .await
         {
             Ok(feed) => {
-                tracing::info!(users = user_ids.len(), "game feed connected");
+                tracing::info!(watched_users = user_ids.len(), "game feed connected");
                 let report = StreamConnected {
                     players: user_ids.len(),
                 };
                 if connected.tell(report).await.is_err() {
                     tracing::warn!(
-                        users = user_ids.len(),
+                        watched_users = user_ids.len(),
                         "stream connection listener is not running"
                     );
                 }
@@ -80,13 +81,17 @@ async fn supervise(
         };
         match &failure {
             Some(error @ (FeedError::Undecodable { .. } | FeedError::LineTooLong { .. })) => {
-                tracing::error!(error = ?error, retry_in = ?delay, users = user_ids.len(), "could not read the game feed");
+                tracing::error!(error = %error, error.cause = cause_of(error), retry_in_seconds = delay.as_secs_f64(), watched_users = user_ids.len(), "could not read the game feed");
             }
             Some(error) => {
-                tracing::warn!(error = ?error, retry_in = ?delay, users = user_ids.len(), "game feed failed");
+                tracing::warn!(error = %error, error.cause = cause_of(error), retry_in_seconds = delay.as_secs_f64(), watched_users = user_ids.len(), "game feed failed");
             }
             None => {
-                tracing::info!(retry_in = ?delay, users = user_ids.len(), "game feed ended");
+                tracing::info!(
+                    retry_in_seconds = delay.as_secs_f64(),
+                    watched_users = user_ids.len(),
+                    "game feed ended"
+                );
             }
         }
         tokio::time::sleep(delay).await;

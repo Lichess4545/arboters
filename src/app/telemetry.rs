@@ -11,6 +11,8 @@ use tracing_subscriber::layer::SubscriberExt;
 use tracing_subscriber::util::{SubscriberInitExt, TryInitError};
 use tracing_subscriber::{EnvFilter, Layer, fmt};
 
+use crate::telemetry::cause_of;
+
 pub use config::{Config, LogFormat};
 
 const SERVICE_NAME: &str = env!("CARGO_PKG_NAME");
@@ -63,10 +65,10 @@ impl OtlpPipeline {
 
     fn shutdown(self) {
         if let Err(error) = self.traces.shutdown() {
-            tracing::warn!(error = %error, "trace exporter did not shut down cleanly");
+            tracing::warn!(error = %error, error.cause = cause_of(&error), "trace exporter did not shut down cleanly");
         }
         if let Err(error) = self.logs.shutdown() {
-            tracing::warn!(error = %error, "log exporter did not shut down cleanly");
+            tracing::warn!(error = %error, error.cause = cause_of(&error), "log exporter did not shut down cleanly");
         }
     }
 }
@@ -74,7 +76,11 @@ impl OtlpPipeline {
 pub fn init(config: &Config) -> Result<Telemetry, TelemetryError> {
     let otlp = OtlpPipeline::from_environment()?;
     let console = match config.log_format {
-        LogFormat::Json => fmt::layer().json().boxed(),
+        LogFormat::Json => fmt::layer()
+            .json()
+            .flatten_event(true)
+            .with_span_list(false)
+            .boxed(),
         LogFormat::Pretty => fmt::layer().pretty().boxed(),
     };
     let span_export = otlp.as_ref().map(|pipeline| {

@@ -9,7 +9,9 @@ use tokio::sync::{oneshot, watch};
 use tokio::time::MissedTickBehavior;
 
 use crate::game_monitor::{Fixture, NewFixtures, Period, SubmitFixtures};
+use crate::telemetry::cause_of;
 
+use super::league::MONITORED_SOURCE;
 use super::pairing::{Pairing, Round};
 use super::{ActiveLeagues, Heltour, League, ReadError};
 
@@ -47,7 +49,7 @@ async fn refresh(
     let leagues = match heltour.active_leagues(timeout).await {
         Ok(leagues) => leagues,
         Err(error) => {
-            tracing::warn!(error = ?error, "keeping the previous leagues and fixtures");
+            tracing::warn!(error = %error, error.cause = cause_of(&error), "keeping the previous leagues and fixtures");
             return Ok(());
         }
     };
@@ -69,11 +71,11 @@ async fn refresh_fixtures_of(
     match current_fixtures(heltour, league, timeout).await {
         Ok(Some(fixtures)) => submit(monitor, fixtures).await,
         Ok(None) => {
-            tracing::debug!(league = %league.tag, "no current round");
+            tracing::debug!(league_source = MONITORED_SOURCE, league_key = %league.tag, "no current round");
             Ok(())
         }
         Err(error) => {
-            tracing::warn!(error = ?error, league = %league.tag, "keeping the previous fixtures");
+            tracing::warn!(error = %error, error.cause = cause_of(&error), league_source = MONITORED_SOURCE, league_key = %league.tag, "keeping the previous fixtures");
             Ok(())
         }
     }
@@ -139,9 +141,9 @@ async fn submit(
         .await
         .map_err(|_| MonitorStopped)?;
     if let Ok(id) = id.await {
-        tracing::debug!(league = %league, fixtures = %id, "fixtures submitted");
+        tracing::debug!(league_source = %league.source, league_key = %league.key, fixtures_id = %id, "fixtures submitted");
     } else {
-        tracing::warn!(league = %league, "the game monitor did not store the fixtures");
+        tracing::warn!(league_source = %league.source, league_key = %league.key, "the game monitor did not store the fixtures");
     }
     Ok(())
 }

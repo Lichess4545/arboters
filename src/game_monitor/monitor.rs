@@ -11,6 +11,7 @@ use tokio_stream::wrappers::WatchStream;
 
 use crate::health::{Availability, Health, TokenOwner};
 use crate::lichess;
+use crate::telemetry::{actor_name, cause_of, listed};
 
 use super::event::{GameChange, GameEvent, MatchedFixture};
 use super::fixtures::{Fixtures, FixturesId, NewFixtures};
@@ -97,7 +98,7 @@ impl<F: FixturesStore, P: PublishedEventsStore> GameMonitor<F, P> {
     ) -> Result<FixturesId, StoreError> {
         let fixtures = self.fixtures_store.store(new).await?;
         let id = fixtures.id;
-        tracing::info!(fixtures = %id, league = %fixtures.league, games = fixtures.games.len(), "fixtures stored");
+        tracing::info!(fixtures_id = %id, league_source = %fixtures.league.source, league_key = %fixtures.league.key, games = fixtures.games.len(), "fixtures stored");
         self.activate(fixtures, monitor);
         self.watch_active_players(monitor);
         Ok(id)
@@ -119,11 +120,11 @@ impl<F: FixturesStore, P: PublishedEventsStore> GameMonitor<F, P> {
             return;
         };
         if let Err(error) = self.fixtures_store.complete(id).await {
-            tracing::error!(error = %error, cause = ?std::error::Error::source(&error), fixtures = %id, "could not mark the fixtures complete");
+            tracing::error!(error = %error, error.cause = cause_of(&error), fixtures_id = %id, "could not mark the fixtures complete");
         }
         self.active.remove(&league);
         self.publish_active_fixtures();
-        tracing::info!(fixtures = %id, league = %league, "fixtures complete");
+        tracing::info!(fixtures_id = %id, league_source = %league.source, league_key = %league.key, "fixtures complete");
         self.watch_active_players(monitor);
     }
 
@@ -170,7 +171,7 @@ impl<F: FixturesStore, P: PublishedEventsStore> GameMonitor<F, P> {
             .collect();
         let users_per_connection = self.config.users_per_connection(self.token_owner.as_ref());
         if players == self.watched && Some(users_per_connection) == self.users_per_connection {
-            tracing::debug!(users = players.len(), "watched players unchanged");
+            tracing::debug!(watched_users = players.len(), "watched players unchanged");
             return;
         }
         self.watched = players;
@@ -198,7 +199,7 @@ impl<F: FixturesStore, P: PublishedEventsStore> GameMonitor<F, P> {
             })
             .collect();
         tracing::info!(
-            users = self.watched.len(),
+            watched_users = self.watched.len(),
             users_per_connection,
             connections = self.connections.len(),
             "watching lichess users"
@@ -209,25 +210,20 @@ impl<F: FixturesStore, P: PublishedEventsStore> GameMonitor<F, P> {
         match self.published_events.record(&event).await {
             Ok(Recorded::First) => self.publish(event),
             Ok(Recorded::Again) => {
-                tracing::debug!(game = %event.game().id, kind = ?event.kind(), "game event already published");
+                tracing::trace!(game_id = %event.game().id, game_event = ?event.kind(), "game event already published");
             }
             Err(error) => {
-                tracing::error!(error = %error, cause = ?std::error::Error::source(&error), game = %event.game().id, kind = ?event.kind(), "could not record the game event, so it is not published");
+                tracing::error!(error = %error, error.cause = cause_of(&error), game_id = %event.game().id, game_event = ?event.kind(), "could not record the game event, so it is not published");
             }
         }
     }
 
     fn publish(&self, event: GameEvent) {
-        let fixtures: Vec<_> = event
-            .matched
-            .iter()
-            .map(|matched| matched.fixtures_id)
-            .collect();
         tracing::info!(
-            game = %event.game().id,
-            kind = ?event.kind(),
-            ?fixtures,
-            leagues = ?event.leagues(),
+            game_id = %event.game().id,
+            game_event = ?event.kind(),
+            fixtures_ids = listed(event.matched.iter().map(|matched| matched.fixtures_id)),
+            leagues = listed(event.leagues()),
             "game event published"
         );
         if self.events.send(event).is_err() {
@@ -250,7 +246,7 @@ fn complete_when_ended<F: FixturesStore, P: PublishedEventsStore>(
         if let Some(monitor) = monitor.upgrade()
             && monitor.tell(FixturesEnded(id)).await.is_err()
         {
-            tracing::debug!(fixtures = %id, "game monitor stopped before the fixtures ended");
+            tracing::debug!(fixtures_id = %id, "game monitor stopped before the fixtures ended");
         }
     });
 }
@@ -258,6 +254,10 @@ fn complete_when_ended<F: FixturesStore, P: PublishedEventsStore>(
 impl<F: FixturesStore, P: PublishedEventsStore> Actor for GameMonitor<F, P> {
     type Args = (Self, watch::Receiver<Option<Health>>);
     type Error = StoreError;
+
+    fn name() -> &'static str {
+        actor_name::<Self>()
+    }
 
     async fn on_start(
         (mut monitor, health): Self::Args,
@@ -284,13 +284,13 @@ impl<F: FixturesStore, P: PublishedEventsStore> Message<SubmitFixtures> for Game
             None => match self.store(fixtures, ctx.actor_ref()).await {
                 Ok(id) => id,
                 Err(error) => {
-                    tracing::error!(error = %error, cause = ?std::error::Error::source(&error), league = %league, "could not store the fixtures");
+                    tracing::error!(error = %error, error.cause = cause_of(&error), league_source = %league.source, league_key = %league.key, "could not store the fixtures");
                     return;
                 }
             },
         };
         if stored.send(id).is_err() {
-            tracing::debug!(fixtures = %id, league = %league, "no one waits for the stored fixtures");
+            tracing::debug!(fixtures_id = %id, league_source = %league.source, league_key = %league.key, "no one waits for the stored fixtures");
         }
     }
 }
