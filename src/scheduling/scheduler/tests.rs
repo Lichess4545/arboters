@@ -16,12 +16,14 @@ use crate::accounts::{PostgresAccounts, Rule, Sharing, Slot};
 use crate::chat::{
     ChannelName, CommandText, DeliveryError, FullName, MessageId, MessageText, Revision, Role,
 };
-use crate::commands::{Commands, UNRECOGNIZED};
+use crate::commands::UNRECOGNIZED;
 use crate::game_monitor::http_client;
 use crate::heltour::{self, Heltour, league};
 use crate::league_channels::{NewRegistration, Place, PostgresLeagueChannels};
 use crate::lichess::{Clock, Variant};
-use crate::testing::{Collector, link, named_league, set_rule, tag, user_id};
+use crate::testing::{
+    Collector, StartedCommands, commands, link, named_league, set_rule, tag, user_id,
+};
 
 const PLAYER: ChatUserId = ChatUserId(10);
 const SCHEDULED: &str = r#"{"updated": 1, "reversed": false, "white": "alice", "black": "bob", "game_link_changed": false, "result_changed": false}"#;
@@ -115,7 +117,7 @@ struct Chat {
     scheduler:
         ActorRef<Scheduler<PostgresLeagueChannels, Heltour, PostgresAccounts, RecordingMessenger>>,
     pool: PgPool,
-    commands: ActorRef<Commands>,
+    commands: StartedCommands,
     channels: PostgresLeagueChannels,
     messenger: RecordingMessenger,
     heltour: MockServer,
@@ -174,7 +176,7 @@ impl Chat {
             inbox.recipient(),
         ));
         scheduler.wait_for_startup().await;
-        let commands = Commands::spawn(Commands::new(vec![Scheduler::listener(scheduler.clone())]));
+        let commands = commands(vec![Scheduler::listener(scheduler.clone())], pool.clone());
         Self {
             scheduler,
             pool,

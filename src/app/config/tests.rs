@@ -50,6 +50,10 @@ fn with_only_the_required_variables_set_every_other_setting_takes_its_default() 
         assert_eq!(config.telemetry.log_format, LogFormat::Json);
         assert!(!config.league_games.report);
         assert_eq!(config.accounts.link_lifetime, Duration::from_mins(15));
+        assert_eq!(
+            config.commands.confirmation_lifetime,
+            Duration::from_hours(1)
+        );
     });
 }
 

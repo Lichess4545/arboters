@@ -1,12 +1,12 @@
-use kameo::actor::Spawn;
 use sqlx::PgPool;
 
 use super::*;
 use crate::chat::{ChannelName, CommandText, FullName, TopicName};
-use crate::commands::{Commands, UNRECOGNIZED};
+use crate::commands::UNRECOGNIZED;
 use crate::heltour::league;
 use crate::lichess::{self, Clock, Variant};
 use crate::subscriptions::PostgresSubscriptions;
+use crate::testing::{StartedCommands, commands};
 
 const MEMBER: ChatUserId = ChatUserId(10);
 const MODERATOR: ChatUserId = ChatUserId(11);
@@ -14,7 +14,7 @@ const OTHER_MEMBER: ChatUserId = ChatUserId(12);
 
 const ACTIVE_LEAGUES: &str = "The active leagues are `classical`, `rapid`, `blitz960`.";
 
-fn started(pool: PgPool) -> ActorRef<Commands> {
+fn started(pool: PgPool) -> StartedCommands {
     let league = |tag, name, minutes| League {
         tag: league::Tag::try_new(tag).unwrap(),
         name: league::Name::try_new(name).unwrap(),
@@ -33,15 +33,15 @@ fn started(pool: PgPool) -> ActorRef<Commands> {
         ],
     });
     let (_, listener) = SubscriptionCommands::new(
-        PostgresSubscriptions::new(pool),
+        PostgresSubscriptions::new(pool.clone()),
         lichess::Config::default().base_url,
         active_leagues,
     )
     .listen();
-    Commands::spawn(Commands::new(vec![listener]))
+    commands(vec![listener], pool)
 }
 
-async fn reply(commands: &ActorRef<Commands>, message: IncomingMessage) -> String {
+async fn reply(commands: &StartedCommands, message: IncomingMessage) -> String {
     commands.ask(message).await.unwrap().markdown().to_owned()
 }
 

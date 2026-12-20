@@ -22,6 +22,7 @@ Ports today:
 | `Rounds` | `scheduling` | `Heltour` |
 | `PlayersOf` | `scheduling` | `PostgresAccounts` |
 | `FixturesStore`, `PublishedEventsStore` | `game_monitor` | `PostgresFixturesStore`, `PostgresPublishedEventsStore` |
+| `Confirmations` | `commands` | `PostgresConfirmations` |
 | `Messenger` | `chat` | `ZulipMessenger` |
 
 Database ports: [data access](data-access.md). Requests to services: [external calls](external-calls.md).

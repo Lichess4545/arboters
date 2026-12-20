@@ -9,13 +9,13 @@ use kameo::message::{Context, Message};
 use tokio::task::JoinHandle;
 
 use crate::chat::{
-    ChatUser, ChatUserId, CommandReply, CommandText, Confirmation, Conversation, FullName,
+    ChatUser, ChatUserId, CommandReply, CommandText, Confirm, Conversation, FullName,
     IncomingMessage, Joined, MessageId, MessageText, OutgoingMessage, Overhear, OverheardMessage,
-    Revision, Role, WatchJoins,
+    Replied, Revision, Role, WatchJoins,
 };
 use crate::telemetry::{actor_name, cause_of};
 
-use super::api::{Api, ApiError, Bot, Delivery, Edit, Event, Flag, Person, Place};
+use super::api::{Api, ApiError, Bot, Delivery, Edit, Event, Flag, Person, Place, Reaction};
 use super::messenger::ZulipMessenger;
 use super::{Config, InboxConfig};
 
@@ -25,18 +25,12 @@ pub struct Inbox {
     config: InboxConfig,
     messenger: ZulipMessenger,
     commands: ReplyRecipient<IncomingMessage, CommandReply>,
+    replies: Recipient<Replied>,
+    confirmations: ReplyRecipient<Confirm, Option<OutgoingMessage>>,
     overhearers: Vec<Recipient<OverheardMessage>>,
     join_watchers: Vec<Recipient<Joined>>,
-    pending: HashMap<MessageId, Pending>,
     exchanges: HashMap<MessageId, Exchange>,
     reading: Option<JoinHandle<()>>,
-}
-
-#[derive(Debug)]
-struct Pending {
-    requester: ChatUserId,
-    conversation: Conversation,
-    confirmations: Vec<Confirmation>,
 }
 
 #[derive(Debug)]
@@ -50,11 +44,7 @@ struct Exchange {
 pub enum Received {
     Sent(IncomingMessage),
     Edited(EditedText),
-    Invalidate(MessageId),
-    Confirm {
-        reply: MessageId,
-        sender: ChatUserId,
-    },
+    Confirmed(Confirm),
 }
 
 #[derive(Debug)]
@@ -85,28 +75,24 @@ impl Inbox {
         config: &Config,
         messenger: ZulipMessenger,
         commands: ReplyRecipient<IncomingMessage, CommandReply>,
+        replies: Recipient<Replied>,
+        confirmations: ReplyRecipient<Confirm, Option<OutgoingMessage>>,
     ) -> Self {
         Self {
             api: Api::new(http, config),
             config: config.inbox.clone(),
             messenger,
             commands,
+            replies,
+            confirmations,
             overhearers: Vec::new(),
             join_watchers: Vec::new(),
-            pending: HashMap::new(),
             exchanges: HashMap::new(),
             reading: None,
         }
     }
 
     async fn reply(&mut self, message: IncomingMessage) {
-        let earlier = self
-            .exchanges
-            .get(&message.id)
-            .and_then(|exchange| exchange.reply);
-        if message.revision == Revision::Original && earlier.is_some() {
-            return;
-        }
         let answer = match self.commands.ask(message.clone()).await {
             Ok(answer) => answer,
             Err(error) => {
@@ -114,37 +100,17 @@ impl Inbox {
                 return;
             }
         };
-        let CommandReply {
-            message: answer,
-            confirmations,
-        } = answer;
-        let reply = match earlier.filter(|_| confirmations.is_empty()) {
-            Some(reply) => match self.messenger.edit(&message.reply_to, reply, &answer).await {
-                Ok(()) => Some(reply),
-                Err(error) => {
-                    tracing::warn!(error = %error, error.cause = cause_of(&error), "could not edit a reply");
-                    Some(reply)
-                }
-            },
-            None => match self.messenger.post(&message.reply_to, &answer).await {
-                Ok(reply) => Some(reply),
-                Err(error) => {
-                    tracing::warn!(error = %error, error.cause = cause_of(&error), "could not reply to a message");
-                    None
-                }
-            },
+        let earlier = self
+            .exchanges
+            .get(&message.id)
+            .and_then(|exchange| exchange.reply);
+        let replied = match earlier {
+            Some(reply) => Some(self.edit_reply(reply, answer).await),
+            None => self.post_reply(&message.reply_to, answer).await,
         };
-        if let Some(reply) = reply
-            && !confirmations.is_empty()
-        {
-            self.pending.insert(
-                reply,
-                Pending {
-                    requester: message.sender,
-                    conversation: message.reply_to.clone(),
-                    confirmations,
-                },
-            );
+        let reply = replied.as_ref().map(|replied| replied.reply);
+        if let Some(replied) = replied {
+            self.await_confirmation(replied).await;
         }
         self.exchanges.insert(
             message.id,
@@ -159,54 +125,56 @@ impl Inbox {
         );
     }
 
-    async fn invalidate(&mut self, original: MessageId) {
-        let Some(exchange) = self.exchanges.get(&original) else {
-            return;
+    async fn edit_reply(&self, reply: MessageId, answer: CommandReply) -> Replied {
+        let proposals = match self.messenger.edit(reply, &answer.message).await {
+            Ok(()) => answer.proposals,
+            Err(error) => {
+                tracing::warn!(error = %error, error.cause = cause_of(&error), zulip_message_id = reply.0, "could not edit a reply");
+                Vec::new()
+            }
         };
-        let Some(reply) = exchange.reply else { return };
-        if self.pending.remove(&reply).is_some() {
-            let notice = OutgoingMessage::new(
-                "This confirmation expired when the command was edited.".to_owned(),
-            );
-            if let Err(error) = self
-                .messenger
-                .edit(&exchange.reply_to, reply, &notice)
-                .await
-            {
-                tracing::warn!(error = %error, "could not mark confirmation expired");
+        Replied {
+            reply,
+            confirmer: answer.confirmer,
+            proposals,
+        }
+    }
+
+    async fn post_reply(
+        &self,
+        conversation: &Conversation,
+        answer: CommandReply,
+    ) -> Option<Replied> {
+        match self.messenger.post(conversation, &answer.message).await {
+            Ok(reply) => Some(Replied {
+                reply,
+                confirmer: answer.confirmer,
+                proposals: answer.proposals,
+            }),
+            Err(error) => {
+                tracing::warn!(error = %error, error.cause = cause_of(&error), "could not reply to a message");
+                None
             }
         }
     }
 
-    async fn confirm(&mut self, reply: MessageId, sender: ChatUserId) {
-        if self
-            .pending
-            .get(&reply)
-            .is_none_or(|pending| pending.requester != sender)
-        {
-            return;
+    async fn await_confirmation(&self, replied: Replied) {
+        if let Err(error) = self.replies.tell(replied).await {
+            tracing::error!(error = %error, error.cause = cause_of(&error), "commands failed to take a reply");
         }
-        let role = match self.api.role_of(sender).await {
-            Ok(role) => role,
+    }
+
+    async fn confirm(&self, confirm: Confirm) {
+        let answer = match self.confirmations.ask(confirm).await {
+            Ok(Some(answer)) => answer,
+            Ok(None) => return,
             Err(error) => {
-                tracing::warn!(error = %error, "could not check the confirming user's role");
+                tracing::error!(error = %error, error.cause = cause_of(&error), "commands failed to take a confirmation");
                 return;
             }
         };
-        let Some(pending) = self.pending.remove(&reply) else {
-            return;
-        };
-        let mut results = Vec::new();
-        for confirmation in pending.confirmations {
-            results.push(confirmation.confirm(role).await.markdown().to_owned());
-        }
-        let answer = OutgoingMessage::new(results.join("\n\n"));
-        if let Err(error) = self
-            .messenger
-            .edit(&pending.conversation, reply, &answer)
-            .await
-        {
-            tracing::warn!(error = %error, "could not update the confirmation prompt");
+        if let Err(error) = self.messenger.edit(confirm.reply, &answer).await {
+            tracing::warn!(error = %error, error.cause = cause_of(&error), zulip_message_id = confirm.reply.0, "could not edit a confirmed reply");
         }
     }
 }
@@ -295,8 +263,7 @@ impl Message<Received> for Inbox {
 
     async fn handle(&mut self, received: Received, _: &mut Context<Self, Self::Reply>) {
         let message = match received {
-            Received::Invalidate(id) => return self.invalidate(id).await,
-            Received::Confirm { reply, sender } => return self.confirm(reply, sender).await,
+            Received::Confirmed(confirm) => return self.confirm(confirm).await,
             Received::Sent(message) => message,
             Received::Edited(edited) => {
                 let Some(exchange) = self
@@ -456,29 +423,20 @@ async fn dispatch(
             Some(message) => pass_on(Overheard(message), &destinations.overheard).await,
             None => hand_over(api, addressed(bot, delivery), &destinations.received).await,
         },
-        Event::Edit(edit) => {
-            if !edit.rendering_only && edit.content.is_some() {
-                pass_on(
-                    Received::Invalidate(edit.message_id),
-                    &destinations.received,
-                )
-                .await?;
-            }
-            hand_over(api, edited(bot, edit), &destinations.received).await
-        }
-        Event::Reaction(reaction) if reaction.confirms() => {
-            pass_on(
-                Received::Confirm {
-                    reply: reaction.message_id,
-                    sender: reaction.user_id,
-                },
-                &destinations.received,
-            )
-            .await
-        }
-        Event::Reaction(_) => ControlFlow::Continue(()),
+        Event::Edit(edit) => hand_over(api, edited(bot, edit), &destinations.received).await,
+        Event::Reaction(reaction) => match confirmation(&reaction) {
+            Some(confirm) => pass_on(Received::Confirmed(confirm), &destinations.received).await,
+            None => ControlFlow::Continue(()),
+        },
         Event::Joined(person) => welcome(person, &destinations.arrived).await,
     }
+}
+
+fn confirmation(reaction: &Reaction) -> Option<Confirm> {
+    reaction.confirms().then_some(Confirm {
+        reply: reaction.message_id,
+        confirmer: reaction.user_id,
+    })
 }
 
 async fn welcome(person: Person, arrived: &WeakRecipient<Arrived>) -> ControlFlow<()> {

@@ -2,7 +2,7 @@ use std::net::Ipv4Addr;
 use std::time::Duration;
 
 use kameo::Actor;
-use kameo::actor::ActorRef;
+use kameo::actor::{ActorRef, Spawn};
 use kameo::message::{Context, Message};
 use sqlx::PgPool;
 use tokio::sync::mpsc;
@@ -13,6 +13,7 @@ use crate::accounts::{
     NamedLeague, PageToken, PostgresAccounts, PublicUrl, Row, Rule, Slot,
 };
 use crate::chat::{ChatUser, ChatUserId, FullName};
+use crate::commands::{Commands, Listener, PostgresConfirmations};
 use crate::game_monitor::{self, Fixture, League};
 use crate::heltour::{self, Heltour, league};
 use crate::lichess::{
@@ -23,6 +24,16 @@ pub const CLASSICAL_CLOCK: Clock = Clock {
     initial_seconds: 2700,
     increment_seconds: 45,
 };
+
+pub type StartedCommands = ActorRef<Commands<PostgresConfirmations>>;
+
+pub fn commands(listeners: Vec<Listener>, pool: PgPool) -> StartedCommands {
+    Commands::spawn(Commands::new(
+        listeners,
+        PostgresConfirmations::new(pool),
+        Duration::from_hours(1),
+    ))
+}
 
 pub fn user_id(name: &str) -> UserId {
     UserId::try_new(name).unwrap()

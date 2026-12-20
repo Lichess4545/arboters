@@ -1,7 +1,6 @@
 use std::collections::BTreeMap;
 use std::sync::atomic::{AtomicU64, Ordering};
 
-use kameo::actor::Spawn;
 use sqlx::PgPool;
 
 use super::*;
@@ -9,8 +8,9 @@ use crate::chat::{
     ChannelName, ChatUserId, CommandText, Conversation, FullName, MessageText, Revision, Role,
     TopicName,
 };
-use crate::commands::{Commands, UNRECOGNIZED};
+use crate::commands::UNRECOGNIZED;
 use crate::responses::PostgresResponses;
+use crate::testing::{StartedCommands, commands};
 
 const MEMBER: ChatUserId = ChatUserId(10);
 const MODERATOR: ChatUserId = ChatUserId(11);
@@ -34,7 +34,7 @@ impl MessageReader for KnownMessages {
 }
 
 struct Bot {
-    commands: ActorRef<Commands>,
+    commands: StartedCommands,
     responses: PostgresResponses,
     next_id: AtomicU64,
 }
@@ -56,7 +56,7 @@ fn games_topic() -> Conversation {
 
 impl Bot {
     fn start(pool: PgPool) -> Self {
-        let responses = PostgresResponses::new(pool);
+        let responses = PostgresResponses::new(pool.clone());
         let messages = KnownMessages(BTreeMap::from([
             (GOOD_GAME, "Good game!"),
             (WELL_PLAYED, "Well played!\n\nSee you next round."),
@@ -69,7 +69,7 @@ impl Bot {
         )
         .listen();
         Self {
-            commands: Commands::spawn(Commands::new(vec![listener])),
+            commands: commands(vec![listener], pool),
             responses,
             next_id: AtomicU64::new(1),
         }

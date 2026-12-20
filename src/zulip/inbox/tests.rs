@@ -14,7 +14,7 @@ use tokio::net::TcpListener;
 use tokio::sync::{Mutex, mpsc};
 
 use super::*;
-use crate::chat::{ChannelName, ChatUser, Email, FullName, Role, TopicName};
+use crate::chat::{ChannelName, ChatUser, Email, FullName, Proposal, Proposer, Role, TopicName};
 use crate::game_monitor::http_client;
 use crate::zulip::BotEmail;
 
@@ -22,6 +22,8 @@ const BOT: u64 = 99;
 const MEMBER: u64 = 10;
 const MODERATOR: u64 = 11;
 const ANSWER: &str = "Subscription `1`: tell you when a-game-starts in classical.";
+const PROPOSE: &str = "schedule alice-bob";
+const CONFIRMED: &str = "Scheduled alice-bob.";
 
 type Form = BTreeMap<String, String>;
 type Reply = (StatusCode, Value);
@@ -124,6 +126,16 @@ async fn edit_message(
 #[derive(Debug)]
 struct Answerer {
     heard: mpsc::UnboundedSender<IncomingMessage>,
+    replied: mpsc::UnboundedSender<Replied>,
+    confirmed: mpsc::UnboundedSender<Confirm>,
+}
+
+fn proposals(text: &str) -> Vec<Proposal> {
+    if text == PROPOSE {
+        vec![Proposal::new(Proposer("scheduling"), json!("alice-bob"))]
+    } else {
+        Vec::new()
+    }
 }
 
 impl Actor for Answerer {
@@ -146,18 +158,39 @@ impl Message<IncomingMessage> for Answerer {
         message: IncomingMessage,
         _: &mut Context<Self, Self::Reply>,
     ) -> impl Future<Output = CommandReply> + Send {
-        let confirmations = if message.text.as_str() == "please confirm" {
-            vec![Confirmation::new(|role| async move {
-                OutgoingMessage::new(format!("confirmed by {role:?}"))
-            })]
-        } else {
-            Vec::new()
+        let reply = CommandReply {
+            message: OutgoingMessage::new(ANSWER.to_owned()),
+            confirmer: message.sender,
+            proposals: proposals(&message.text),
         };
         self.heard.send(message).unwrap();
-        std::future::ready(CommandReply {
-            message: OutgoingMessage::new(ANSWER.to_owned()),
-            confirmations,
-        })
+        std::future::ready(reply)
+    }
+}
+
+impl Message<Replied> for Answerer {
+    type Reply = ();
+
+    fn handle(
+        &mut self,
+        replied: Replied,
+        _: &mut Context<Self, Self::Reply>,
+    ) -> impl Future<Output = ()> + Send {
+        self.replied.send(replied).unwrap();
+        std::future::ready(())
+    }
+}
+
+impl Message<Confirm> for Answerer {
+    type Reply = Option<OutgoingMessage>;
+
+    fn handle(
+        &mut self,
+        confirm: Confirm,
+        _: &mut Context<Self, Self::Reply>,
+    ) -> impl Future<Output = Option<OutgoingMessage>> + Send {
+        self.confirmed.send(confirm).unwrap();
+        std::future::ready(Some(OutgoingMessage::new(CONFIRMED.to_owned())))
     }
 }
 
@@ -228,6 +261,8 @@ struct FakeZulip {
     polls: mpsc::UnboundedReceiver<(String, String)>,
     sent: mpsc::UnboundedReceiver<Form>,
     edits: mpsc::UnboundedReceiver<(u64, Form)>,
+    replied: mpsc::UnboundedReceiver<Replied>,
+    confirmed: mpsc::UnboundedReceiver<Confirm>,
 }
 
 impl FakeZulip {
@@ -273,11 +308,19 @@ impl FakeZulip {
         };
         let messenger = ZulipMessenger::new(http_client().unwrap(), &config);
         let (heard, hearing) = mpsc::unbounded_channel();
-        let answerer = Answerer::spawn(Answerer { heard });
+        let (handing_back, handed_back) = mpsc::unbounded_channel();
+        let (confirming, confirmations) = mpsc::unbounded_channel();
+        let answerer = Answerer::spawn(Answerer {
+            heard,
+            replied: handing_back,
+            confirmed: confirming,
+        });
         let inbox = Inbox::spawn(Inbox::new(
             http_client().unwrap(),
             &config,
             messenger,
+            answerer.clone().reply_recipient(),
+            answerer.clone().recipient(),
             answerer.reply_recipient(),
         ));
         let zulip = Self {
@@ -287,6 +330,8 @@ impl FakeZulip {
             polls,
             sent,
             edits,
+            replied: handed_back,
+            confirmed: confirmations,
         };
         (zulip, hearing)
     }
@@ -868,40 +913,96 @@ async fn a_user_who_joins_without_a_real_email_is_handed_out_without_one() {
     );
 }
 
-fn reaction(id: i64, sender: u64, reply: u64) -> Value {
-    json!({"id": id, "type": "reaction", "op": "add", "user_id": sender,
-           "message_id": reply, "reaction_type": "unicode_emoji", "emoji_code": "1f44d"})
+fn reaction(id: i64, sender: u64, message_id: u64) -> Value {
+    json!({
+        "id": id,
+        "type": "reaction",
+        "op": "add",
+        "user_id": sender,
+        "message_id": message_id,
+        "emoji_name": "+1",
+        "emoji_code": "1f44d",
+        "reaction_type": "unicode_emoji",
+    })
+}
+
+const fn replied(reply: u64, proposals: Vec<Proposal>) -> Replied {
+    Replied {
+        reply: MessageId(reply),
+        confirmer: ChatUserId(MEMBER),
+        proposals,
+    }
 }
 
 #[tokio::test]
-async fn only_the_requesters_added_thumbs_up_confirms_the_current_prompt_once() {
+async fn a_reply_is_handed_back_with_its_proposals_for_its_sender_to_confirm() {
     let (mut zulip, _heard) = FakeZulip::start().await;
-    zulip.deliver(json!([direct_message(1, MEMBER, "please confirm")]));
+
+    zulip.deliver(json!([direct_message(1, MEMBER, PROPOSE)]));
+
     within_a_while(zulip.sent.recv()).await;
-    zulip.deliver(json!([edit(2, 1001, MEMBER, "please confirm", &[])]));
-    within_a_while(zulip.edits.recv()).await;
+    assert_eq!(
+        within_a_while(zulip.replied.recv()).await,
+        replied(5000, proposals(PROPOSE))
+    );
+}
+
+#[tokio::test]
+async fn an_edit_of_a_proposing_command_edits_its_reply_and_replaces_its_proposals() {
+    let (mut zulip, _heard) = FakeZulip::start().await;
+    zulip.deliver(json!([direct_message(1, MEMBER, PROPOSE)]));
     within_a_while(zulip.sent.recv()).await;
-    let mut removed = reaction(5, MEMBER, 5001);
+    within_a_while(zulip.replied.recv()).await;
+
+    zulip.deliver(json!([edit(2, 1001, MEMBER, "help", &[])]));
+
+    let (reply, edited) = within_a_while(zulip.edits.recv()).await;
+    assert_eq!(reply, 5000);
+    assert_eq!(edited["content"], ANSWER);
+    assert_eq!(
+        within_a_while(zulip.replied.recv()).await,
+        replied(5000, Vec::new())
+    );
+    assert!(zulip.sent.try_recv().is_err());
+}
+
+#[tokio::test]
+async fn a_thumbs_up_asks_to_confirm_the_message_for_whoever_added_it_and_edits_in_the_answer() {
+    let (mut zulip, _heard) = FakeZulip::start().await;
+
+    zulip.deliver(json!([reaction(1, MEMBER, 5000)]));
+
+    assert_eq!(
+        within_a_while(zulip.confirmed.recv()).await,
+        Confirm {
+            reply: MessageId(5000),
+            confirmer: ChatUserId(MEMBER),
+        }
+    );
+    let (reply, edited) = within_a_while(zulip.edits.recv()).await;
+    assert_eq!(reply, 5000);
+    assert_eq!(edited["content"], CONFIRMED);
+}
+
+#[tokio::test]
+async fn removed_custom_and_other_reactions_confirm_nothing() {
+    let (mut zulip, mut heard) = FakeZulip::start().await;
+    let mut removed = reaction(1, MEMBER, 5000);
     removed["op"] = json!("remove");
-    let mut custom = reaction(6, MEMBER, 5001);
+    let mut custom = reaction(2, MEMBER, 5000);
     custom["reaction_type"] = json!("realm_emoji");
+    let mut other_emoji = reaction(3, MEMBER, 5000);
+    other_emoji["emoji_code"] = json!("2764");
+
     zulip.deliver(json!([
-        reaction(3, MEMBER, 5000),
-        reaction(4, MODERATOR, 5001),
         removed,
         custom,
-        direct_message(7, MEMBER, "barrier")
+        other_emoji,
+        direct_message(4, MEMBER, "help")
     ]));
-    within_a_while(zulip.sent.recv()).await;
-    assert!(zulip.edits.try_recv().is_err());
-    zulip.deliver(json!([
-        reaction(8, MEMBER, 5001),
-        reaction(9, MEMBER, 5001),
-        direct_message(10, MEMBER, "barrier")
-    ]));
-    let (reply, edit) = within_a_while(zulip.edits.recv()).await;
-    assert_eq!(reply, 5001);
-    assert_eq!(edit["content"], "confirmed by Member");
-    within_a_while(zulip.sent.recv()).await;
+
+    within_a_while(heard.recv()).await;
+    within_a_while(zulip.replied.recv()).await;
+    assert!(zulip.confirmed.try_recv().is_err());
     assert!(zulip.edits.try_recv().is_err());
 }
