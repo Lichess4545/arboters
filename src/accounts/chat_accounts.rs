@@ -1,5 +1,30 @@
+use nutype::nutype;
+
 use crate::chat::ChatUserId;
 use crate::lichess;
+
+#[nutype(
+    sanitize(trim),
+    validate(not_empty),
+    derive(Debug, Clone, PartialEq, Eq, AsRef, Display, Deserialize)
+)]
+pub struct LeagueSiteUser(String);
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Holder {
+    Nobody,
+    ThisChatUser,
+    AnotherChatUser(LeagueSiteUser),
+    OldSlackAccount(LeagueSiteUser),
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum LeagueSiteStatus {
+    Linked,
+    HeldByAnother,
+    OldSlackAccount,
+    Unchecked,
+}
 
 pub trait ChatAccounts: Clone + Send + Sync + 'static {
     type Error: std::error::Error + Send + Sync + 'static;
@@ -7,13 +32,14 @@ pub trait ChatAccounts: Clone + Send + Sync + 'static {
     fn holder(
         &self,
         account: &lichess::UserId,
-    ) -> impl Future<Output = Result<Option<ChatUserId>, Self::Error>> + Send;
+        chat_user: ChatUserId,
+    ) -> impl Future<Output = Result<Holder, Self::Error>> + Send;
 
     fn claim(
         &self,
         account: &lichess::UserId,
         chat_user: ChatUserId,
-    ) -> impl Future<Output = Result<ChatUserId, Self::Error>> + Send;
+    ) -> impl Future<Output = Result<Holder, Self::Error>> + Send;
 
     fn release(
         &self,

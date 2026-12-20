@@ -26,6 +26,14 @@ fn held_by_another_welcome(account: &lichess::UserId, link: &PageLink) -> String
     )
 }
 
+fn old_slack_account_welcome(account: &lichess::UserId, link: &PageLink) -> String {
+    format!(
+        "Welcome! To take part in the leagues, your Zulip account needs to be linked to your Lichess account. The league site still has an old Slack account for `{account}`. Contact a moderator to update it.\nTo link another Lichess account, sign in with Lichess here: {}\nThe link expires in {}. For a new one, send me `link`.",
+        link.url,
+        link.expiry()
+    )
+}
+
 #[derive(Debug)]
 pub struct Linker<A, P, C, M> {
     linking: Linking<A, C>,
@@ -122,6 +130,11 @@ impl<A: Accounts, P: Players, C: ChatAccounts, M: Messenger> Linker<A, P, C, M> 
             Ok(LinkOutcome::OwnedByAnotherOnLeagueSite(account)) => {
                 tracing::info!(user = user.id.0, lichess = %player, "the league site links the Lichess account of a user who joined to someone else");
                 self.ask_to_link(user, |link| held_by_another_welcome(&account, link))
+                    .await;
+            }
+            Ok(LinkOutcome::OldSlackAccountOnLeagueSite(account)) => {
+                tracing::info!(user = user.id.0, lichess = %player, "the league site still links the Lichess account of a user who joined to an old Slack account");
+                self.ask_to_link(user, |link| old_slack_account_welcome(&account, link))
                     .await;
             }
             Ok(outcome) => {

@@ -295,3 +295,21 @@ async fn a_player_whose_account_the_league_site_links_to_someone_else_is_told_so
     );
     assert_eq!(shared_account(&pool, NEWCOMER).await, None);
 }
+
+#[sqlx::test]
+async fn a_player_whose_account_the_league_site_has_for_an_old_slack_account_is_told_so_with_a_link(
+    pool: PgPool,
+) {
+    let heltour = heltour_finding(alice_found(), alice_linked_to(409, "U024BE7LH")).await;
+
+    let sent = join(&pool, &heltour, Some("alice@example.com")).await;
+
+    assert_asked_to_link(&pool, &sent).await;
+    assert!(
+        sent[0]["content"].contains(
+            "The league site still has an old Slack account for `alice`. Contact a moderator to update it."
+        ),
+        "{sent:?}"
+    );
+    assert_eq!(shared_account(&pool, NEWCOMER).await, None);
+}

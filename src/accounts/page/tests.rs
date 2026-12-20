@@ -271,7 +271,7 @@ async fn a_page_shows_the_shared_account_with_its_leagues_and_each_separate_leag
         "<h1>Lichess accounts of Alice</h1>".to_owned(),
         "One Lichess account is shared by every league, except those listed as allowing a separate account.</p>".to_owned(),
         r#"<td><div>Team 4545, Lone Wolf</div><div class="rule">Shared account</div></td>"#.to_owned(),
-        format!(r#"<td><a href="{}/@/alice">alice</a></td>"#, site.lichess.uri()),
+        format!(r#"<td><a href="{}/@/alice">alice</a><div class="league-site">Linked on the league site</div></td>"#, site.lichess.uri()),
         r#"<span class="unlinking-forbidden">Not every league sharing it allows unlinking.</span>"#.to_owned(),
         r#"<td><div>Blindfold</div><div class="rule">Allows a separate account</div></td><td class="not-linked">Not linked</td>"#.to_owned(),
         format!(r#"<form method="post" action="{token}/use"><input type="hidden" name="slot" value="separate"><input type="hidden" name="source" value="heltour"><input type="hidden" name="key" value="blindfold"><input type="hidden" name="account" value="alice"><button class="btn" data-variant="primary" type="submit">Use alice</button></form>"#),
@@ -600,8 +600,6 @@ async fn an_unlink_goes_back_to_the_page_and_a_forbidden_one_is_refused(pool: Pg
     assert!(!linked_in_blindfold(&pool).await);
 }
 
-const BOB: ChatUserId = ChatUserId(24);
-
 async fn site_while(pool: &PgPool, chat_accounts: LeagueSite) -> Site {
     Site {
         chat_accounts,
@@ -609,23 +607,62 @@ async fn site_while(pool: &PgPool, chat_accounts: LeagueSite) -> Site {
     }
 }
 
-#[sqlx::test]
-async fn an_account_the_league_site_links_to_someone_else_shows_an_alert_on_its_row(pool: PgPool) {
-    let site = site_while(&pool, LeagueSite::HeldBy(BOB)).await;
-    link(&pool, ALICE, &Slot::Shared, "alice", &site.open_leagues).await;
+async fn account_cell_while(pool: &PgPool, league_site: LeagueSite) -> (String, String) {
+    let site = site_while(pool, league_site).await;
+    link(pool, ALICE, &Slot::Shared, "alice", &site.open_leagues).await;
     let token = site.open_page().await;
-
     let body = site.get(&format!("/accounts/{token}")).await.body;
+    let account = format!(r#"<td><a href="{}/@/alice">alice</a>"#, site.lichess.uri());
+    (body, account)
+}
+
+#[sqlx::test]
+async fn each_linked_account_shows_its_league_site_status(pool: PgPool) {
+    for (league_site, status) in [
+        (
+            LeagueSite::Linked,
+            r#"<div class="league-site">Linked on the league site</div></td>"#,
+        ),
+        (
+            LeagueSite::LinkedToAnother,
+            r#"<div class="alert" data-variant="destructive"><h2>The league site links it to someone else. Contact a moderator.</h2></div></td>"#,
+        ),
+        (
+            LeagueSite::OldSlackAccount,
+            r#"<div class="alert" data-variant="destructive"><h2>The league site still has an old Slack account for alice. Contact a moderator to update it.</h2></div></td>"#,
+        ),
+        (
+            LeagueSite::Unreachable,
+            r#"<div class="league-site">Couldn't check the league site right now.</div></td>"#,
+        ),
+    ] {
+        let (body, account) = account_cell_while(&pool, league_site).await;
+
+        assert!(
+            body.contains(&format!("{account}{status}")),
+            "{league_site:?}: {body}"
+        );
+    }
+}
+
+#[sqlx::test]
+async fn signing_in_with_an_account_the_league_site_has_for_an_old_slack_account_says_so(
+    pool: PgPool,
+) {
+    let site = site_while(&pool, LeagueSite::OldSlackAccount).await;
+    let sign_in = site.start_sign_in(SHARED).await;
+
+    let body = site.finish(&sign_in).await.body;
 
     assert!(
-        body.contains(&format!(r#"<td><a href="{}/@/alice">alice</a><div class="alert" data-variant="destructive"><h2>The league site links alice to someone else. Contact a moderator.</h2></div></td>"#, site.lichess.uri())),
+        body.contains("The league site still has an old Slack account for alice. Contact a moderator to update it."),
         "{body}"
     );
 }
 
 #[sqlx::test]
 async fn signing_in_with_an_account_the_league_site_links_to_someone_else_says_so(pool: PgPool) {
-    let site = site_while(&pool, LeagueSite::HeldBy(BOB)).await;
+    let site = site_while(&pool, LeagueSite::LinkedToAnother).await;
     let sign_in = site.start_sign_in(SHARED).await;
 
     let body = site.finish(&sign_in).await.body;

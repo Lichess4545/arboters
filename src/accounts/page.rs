@@ -186,6 +186,7 @@ impl<A: Accounts, C: ChatAccounts> Pages<A, C> {
                 Ok(StatusCode::NOT_FOUND.into_response())
             }
             refused @ (LinkOutcome::OwnedByAnotherOnLeagueSite(_)
+            | LinkOutcome::OldSlackAccountOnLeagueSite(_)
             | LinkOutcome::LeagueSiteUnavailable) => {
                 Ok(self.outcome(&Outcome::Link(refused), &slot, &owner).await)
             }
