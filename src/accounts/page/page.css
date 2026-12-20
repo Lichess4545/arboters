@@ -100,7 +100,8 @@ td a {
   display: contents;
 }
 
-.not-linked {
+.not-linked,
+.unlinking-forbidden {
   color: var(--muted-foreground);
 }
 

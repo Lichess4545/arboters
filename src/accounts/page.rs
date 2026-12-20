@@ -1,6 +1,6 @@
 mod html;
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::time::Duration;
 
 use axum::extract::{Path, Query, State};
@@ -17,8 +17,8 @@ use crate::game_monitor::{League, league};
 use crate::lichess::{self, Account, AuthorizationCode, CodeVerifier, OAuthClient};
 
 use super::{
-    Accounts, AccountsError, Config, LeagueAccount, LeagueName, Login, NamedLeague, OpenLeagues,
-    PageLink, PageLinks, PageToken,
+    Accounts, AccountsError, Config, LeagueAccount, LeagueName, LeagueRules, Login, NamedLeague,
+    OpenLeagues, PageLink, PageLinks, PageToken, Sharing, Unlinking,
 };
 
 const PAGE_ROUTE: &str = "/accounts/{token}";
@@ -42,7 +42,53 @@ pub struct Pages<A> {
 struct Row {
     league: League,
     name: LeagueName,
-    profile: Option<Profile>,
+    slot: Slot,
+}
+
+#[derive(Debug)]
+enum Slot {
+    Linked {
+        profile: Profile,
+        unlinking: Unlinking,
+    },
+    Empty(Offer),
+}
+
+#[derive(Debug)]
+struct Offer {
+    accounts: BTreeSet<lichess::UserId>,
+    sign_in: bool,
+}
+
+#[derive(Debug)]
+struct UsableAccounts {
+    every: BTreeSet<lichess::UserId>,
+    shared: BTreeSet<lichess::UserId>,
+}
+
+impl UsableAccounts {
+    fn of(linked: &BTreeMap<League, LeagueAccount>, rules: &LeagueRules) -> Self {
+        Self {
+            every: linked
+                .values()
+                .map(|linked| linked.account.clone())
+                .collect(),
+            shared: rules.shared_accounts(linked),
+        }
+    }
+
+    fn offer_for(&self, sharing: Sharing) -> Offer {
+        match sharing {
+            Sharing::Shared if !self.shared.is_empty() => Offer {
+                accounts: self.shared.clone(),
+                sign_in: false,
+            },
+            Sharing::Shared | Sharing::Separate => Offer {
+                accounts: self.every.clone(),
+                sign_in: true,
+            },
+        }
+    }
 }
 
 #[derive(Debug)]
@@ -100,6 +146,11 @@ enum SignInFailed {
 enum Outcome {
     Linked(lichess::UserId),
     AlreadyLinked,
+    NotShared {
+        signed_in: lichess::UserId,
+        league: LeagueName,
+        shared: BTreeSet<lichess::UserId>,
+    },
     NotSignedIn,
     LichessFailed,
 }
@@ -143,32 +194,41 @@ impl<A: Accounts> Pages<A> {
             return Ok(expired());
         };
         let mut linked = self.accounts.linked(owner.id).await?;
-        let accounts: BTreeSet<lichess::UserId> = linked
-            .values()
-            .map(|linked| linked.account.clone())
-            .collect();
+        let rules = self.accounts.rules().await?;
+        let usable = UsableAccounts::of(&linked, &rules);
         let mut rows: Vec<Row> = self
             .open_leagues
             .now()
             .into_iter()
-            .map(|open| Row {
-                profile: linked
-                    .remove(&open.league)
-                    .map(|linked| self.profile(linked.account)),
-                league: open.league,
-                name: open.name,
+            .map(|open| {
+                let slot = match linked.remove(&open.league) {
+                    Some(linked) => self.linked_slot(linked.account, &rules, &open.league),
+                    None => Slot::Empty(usable.offer_for(rules.of(&open.league).accounts)),
+                };
+                Row {
+                    league: open.league,
+                    name: open.name,
+                    slot,
+                }
             })
             .collect();
         rows.extend(
             linked
                 .into_iter()
                 .map(|(league, LeagueAccount { name, account })| Row {
+                    slot: self.linked_slot(account, &rules, &league),
                     league,
                     name,
-                    profile: Some(self.profile(account)),
                 }),
         );
-        Ok(html::accounts(&owner, token, &rows, &accounts).into_response())
+        Ok(html::accounts(&owner, token, &rows).into_response())
+    }
+
+    fn linked_slot(&self, account: lichess::UserId, rules: &LeagueRules, league: &League) -> Slot {
+        Slot::Linked {
+            profile: self.profile(account),
+            unlinking: rules.of(league).unlinking,
+        }
     }
 
     fn profile(&self, account: lichess::UserId) -> Profile {
@@ -213,8 +273,13 @@ impl<A: Accounts> Pages<A> {
         let Some(owner) = self.accounts.page_owner(token).await? else {
             return Ok(expired());
         };
-        self.accounts.unlink(owner.id, league).await?;
-        Ok(Redirect::to(self.links.url(token).as_str()).into_response())
+        match self.accounts.unlink(owner.id, league).await? {
+            Unlinking::Allowed => Ok(Redirect::to(self.links.url(token).as_str()).into_response()),
+            Unlinking::Forbidden => {
+                tracing::info!(user = owner.id.0, league = %league, "an unlink was asked for in a league that forbids unlinking");
+                Ok(StatusCode::FORBIDDEN.into_response())
+            }
+        }
     }
 
     async fn use_account(
@@ -313,10 +378,26 @@ impl<A: Accounts> Pages<A> {
                 &account.id,
             )
             .await?;
-        Ok(if filled == 0 {
-            Outcome::AlreadyLinked
-        } else {
-            Outcome::Linked(account.id)
+        if filled > 0 {
+            return Ok(Outcome::Linked(account.id));
+        }
+        self.why_not_linked(login, account.id).await
+    }
+
+    async fn why_not_linked(
+        &self,
+        login: &Login,
+        signed_in: lichess::UserId,
+    ) -> Result<Outcome, AccountsError> {
+        let linked = self.accounts.linked(login.chat_user.id).await?;
+        if linked.contains_key(&login.league.league) {
+            return Ok(Outcome::AlreadyLinked);
+        }
+        let rules = self.accounts.rules().await?;
+        Ok(Outcome::NotShared {
+            signed_in,
+            league: login.league.name.clone(),
+            shared: rules.shared_accounts(&linked),
         })
     }
 

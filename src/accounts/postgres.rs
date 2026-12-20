@@ -8,7 +8,10 @@ use crate::chat::{ChatUser, ChatUserId, FullName};
 use crate::game_monitor::{League, league};
 use crate::lichess;
 
-use super::{Accounts, AccountsError, LeagueAccount, LeagueName, Login, NamedLeague, PageToken};
+use super::{
+    Accounts, AccountsError, LeagueAccount, LeagueName, LeagueRules, Login, NamedLeague, PageToken,
+    Rule, Rules, Sharing, Unlinking,
+};
 
 #[derive(Clone, Debug)]
 pub struct PostgresAccounts {
@@ -52,6 +55,70 @@ fn stored_league(source: String, key: String) -> League {
     }
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq, sqlx::Type)]
+#[sqlx(type_name = "league_account_sharing", rename_all = "snake_case")]
+enum StoredSharing {
+    Shared,
+    Separate,
+}
+
+impl From<Sharing> for StoredSharing {
+    fn from(sharing: Sharing) -> Self {
+        match sharing {
+            Sharing::Shared => Self::Shared,
+            Sharing::Separate => Self::Separate,
+        }
+    }
+}
+
+impl From<StoredSharing> for Sharing {
+    fn from(sharing: StoredSharing) -> Self {
+        match sharing {
+            StoredSharing::Shared => Self::Shared,
+            StoredSharing::Separate => Self::Separate,
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, sqlx::Type)]
+#[sqlx(type_name = "league_unlinking", rename_all = "snake_case")]
+enum StoredUnlinking {
+    Allowed,
+    Forbidden,
+}
+
+impl From<Unlinking> for StoredUnlinking {
+    fn from(unlinking: Unlinking) -> Self {
+        match unlinking {
+            Unlinking::Allowed => Self::Allowed,
+            Unlinking::Forbidden => Self::Forbidden,
+        }
+    }
+}
+
+impl From<StoredUnlinking> for Unlinking {
+    fn from(unlinking: StoredUnlinking) -> Self {
+        match unlinking {
+            StoredUnlinking::Allowed => Self::Allowed,
+            StoredUnlinking::Forbidden => Self::Forbidden,
+        }
+    }
+}
+
+fn stored_rule(rule: Rule) -> (Option<StoredSharing>, Option<StoredUnlinking>) {
+    match rule {
+        Rule::Accounts(sharing) => (Some(sharing.into()), None),
+        Rule::Unlinking(unlinking) => (None, Some(unlinking.into())),
+    }
+}
+
+fn stored_rules(accounts: StoredSharing, unlinking: StoredUnlinking) -> Rules {
+    Rules {
+        accounts: accounts.into(),
+        unlinking: unlinking.into(),
+    }
+}
+
 impl Accounts for PostgresAccounts {
     async fn fill(
         &self,
@@ -68,21 +135,41 @@ impl Accounts for PostgresAccounts {
             .map(|named| named.league.key.to_string())
             .collect();
         let names: Vec<String> = leagues.iter().map(|named| named.name.to_string()).collect();
+        let chat_user = stored_user_id(chat_user)?;
+        let mut transaction = self.pool.begin().await?;
+        sqlx::query!("SELECT pg_advisory_xact_lock($1)", chat_user)
+            .execute(&mut *transaction)
+            .await?;
         let filled = sqlx::query!(
             r#"
+            WITH shared AS (
+                SELECT linked.lichess_user_id
+                FROM league_accounts AS linked
+                LEFT JOIN league_account_rules AS rules
+                    ON rules.league_source = linked.league_source
+                    AND rules.league_key = linked.league_key
+                WHERE linked.chat_user_id = $1
+                    AND COALESCE(rules.accounts, 'shared') = 'shared'
+            )
             INSERT INTO league_accounts (chat_user_id, league_source, league_key, league_name, lichess_user_id)
             SELECT $1, league.source, league.key, league.name, $5
             FROM UNNEST($2::TEXT[], $3::TEXT[], $4::TEXT[]) AS league (source, key, name)
+            LEFT JOIN league_account_rules AS rules
+                ON rules.league_source = league.source AND rules.league_key = league.key
+            WHERE rules.accounts = 'separate'
+                OR NOT EXISTS (SELECT FROM shared)
+                OR $5 IN (SELECT lichess_user_id FROM shared)
             ON CONFLICT (chat_user_id, league_source, league_key) DO NOTHING
             "#,
-            stored_user_id(chat_user)?,
+            chat_user,
             &sources,
             &keys,
             &names,
             lichess_user.as_str(),
         )
-        .execute(&self.pool)
+        .execute(&mut *transaction)
         .await?;
+        transaction.commit().await?;
         Ok(filled.rows_affected())
     }
 
@@ -206,19 +293,78 @@ impl Accounts for PostgresAccounts {
         }))
     }
 
-    async fn unlink(&self, chat_user: ChatUserId, league: &League) -> Result<(), AccountsError> {
-        sqlx::query!(
+    async fn unlink(
+        &self,
+        chat_user: ChatUserId,
+        league: &League,
+    ) -> Result<Unlinking, AccountsError> {
+        let unlinking = sqlx::query_scalar!(
             r#"
-            DELETE FROM league_accounts
-            WHERE chat_user_id = $1 AND league_source = $2 AND league_key = $3
+            WITH rule AS (
+                SELECT COALESCE(
+                    (SELECT unlinking FROM league_account_rules
+                    WHERE league_source = $2 AND league_key = $3),
+                    'allowed'
+                ) AS unlinking
+            ),
+            unlinked AS (
+                DELETE FROM league_accounts
+                WHERE chat_user_id = $1 AND league_source = $2 AND league_key = $3
+                    AND (SELECT unlinking FROM rule) = 'allowed'
+            )
+            SELECT unlinking AS "unlinking!: StoredUnlinking" FROM rule
             "#,
             stored_user_id(chat_user)?,
             league.source.as_str(),
             league.key.as_str(),
         )
-        .execute(&self.pool)
+        .fetch_one(&self.pool)
         .await?;
-        Ok(())
+        Ok(unlinking.into())
+    }
+
+    async fn rules(&self) -> Result<LeagueRules, AccountsError> {
+        let rows = sqlx::query!(
+            r#"
+            SELECT league_source, league_key,
+                accounts AS "accounts: StoredSharing", unlinking AS "unlinking: StoredUnlinking"
+            FROM league_account_rules
+            "#
+        )
+        .fetch_all(&self.pool)
+        .await?;
+        Ok(LeagueRules(
+            rows.into_iter()
+                .map(|row| {
+                    (
+                        stored_league(row.league_source, row.league_key),
+                        stored_rules(row.accounts, row.unlinking),
+                    )
+                })
+                .collect(),
+        ))
+    }
+
+    async fn set_rule(&self, league: &League, rule: Rule) -> Result<Rules, AccountsError> {
+        let (accounts, unlinking) = stored_rule(rule);
+        let set = sqlx::query!(
+            r#"
+            INSERT INTO league_account_rules (league_source, league_key, accounts, unlinking)
+            VALUES ($1, $2, COALESCE($3, 'shared'::league_account_sharing),
+                COALESCE($4, 'allowed'::league_unlinking))
+            ON CONFLICT (league_source, league_key) DO UPDATE SET
+                accounts = COALESCE($3, league_account_rules.accounts),
+                unlinking = COALESCE($4, league_account_rules.unlinking)
+            RETURNING accounts AS "accounts: StoredSharing", unlinking AS "unlinking: StoredUnlinking"
+            "#,
+            league.source.as_str(),
+            league.key.as_str(),
+            accounts as Option<StoredSharing>,
+            unlinking as Option<StoredUnlinking>,
+        )
+        .fetch_one(&self.pool)
+        .await?;
+        Ok(stored_rules(set.accounts, set.unlinking))
     }
 }
 

@@ -12,8 +12,8 @@ use crate::chat::spelling::Found;
 use crate::chat::{ChatUserId, Conversation, IncomingMessage, MessageId, OutgoingMessage};
 use crate::commands::{Handling, Listener};
 use crate::game_monitor;
+use crate::heltour::ActiveLeagues;
 use crate::heltour::league::WrittenLeague;
-use crate::heltour::{ActiveLeagues, League};
 
 use super::model::{Intent, NewRegistration, Place, Registration, RegistrationId};
 use super::{LeagueChannels, LeagueChannelsError};
@@ -120,7 +120,7 @@ impl<C: LeagueChannels> LeagueChannelCommands<C> {
         let active = self.active_leagues.borrow().clone();
         let league = match active.find(written) {
             Found::One(league) => league.tag.monitored(),
-            found => return Ok(unknown_league(written, &found, &active)),
+            found => return Ok(active.not_found(written, &found)),
         };
         let registration = NewRegistration {
             league,
@@ -171,30 +171,6 @@ fn place_of(conversation: &Conversation, scope: Scope) -> Option<Place> {
             topic: topic.clone(),
         },
     })
-}
-
-fn unknown_league(
-    written: &WrittenLeague,
-    found: &Found<&League>,
-    active: &ActiveLeagues,
-) -> String {
-    match found {
-        Found::Several(leagues) => format!(
-            "`{written}` could be {}. Write its tag.",
-            tags(leagues.iter().copied()).join(" or ")
-        ),
-        Found::One(_) | Found::Nothing if active.leagues.is_empty() => {
-            format!("`{written}` is not an active league. No league is active right now.")
-        }
-        Found::One(_) | Found::Nothing => format!(
-            "`{written}` is not an active league. The active leagues are {}.",
-            tags(active.leagues.iter()).join(", ")
-        ),
-    }
-}
-
-fn tags<'a>(leagues: impl Iterator<Item = &'a League>) -> Vec<String> {
-    leagues.map(|league| format!("`{}`", league.tag)).collect()
 }
 
 const fn intent_name(intent: Intent) -> &'static str {

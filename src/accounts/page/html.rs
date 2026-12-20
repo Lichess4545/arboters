@@ -2,8 +2,8 @@ use std::collections::BTreeSet;
 
 use maud::{DOCTYPE, Markup, PreEscaped, html};
 
-use super::{Outcome, Row};
-use crate::accounts::{PageLink, PageToken};
+use super::{Offer, Outcome, Row, Slot};
+use crate::accounts::{PageLink, PageToken, Unlinking};
 use crate::chat::ChatUser;
 use crate::game_monitor::League;
 use crate::lichess;
@@ -59,7 +59,10 @@ dark.addEventListener('change', follow);";
 const SIGN_IN: &str = "Sign in with Lichess";
 const SIGN_IN_WITH_ANOTHER: &str = "Sign in with another Lichess account";
 const UNLINK: &str = "Unlink";
+const UNLINKING_FORBIDDEN: &str = "This league does not allow unlinking.";
 const NOT_LINKED: &str = "Not linked";
+const ONE_ACCOUNT_EACH: &str = "Link one Lichess account to each league. Leagues use the same account unless they allow a separate one.";
+const UNLINK_TO_CHANGE: &str = "To change an account, unlink it first.";
 const NOTHING_TO_LINK: &str =
     "No league is open for linking right now, and you have no Lichess accounts linked.";
 
@@ -93,12 +96,7 @@ fn page(title: &str, body: &Markup) -> Markup {
     }
 }
 
-pub fn accounts(
-    owner: &ChatUser,
-    token: &PageToken,
-    rows: &[Row],
-    linked: &BTreeSet<lichess::UserId>,
-) -> Markup {
+pub fn accounts(owner: &ChatUser, token: &PageToken, rows: &[Row]) -> Markup {
     page(
         &format!("Lichess accounts of {}", owner.name),
         &html! {
@@ -109,14 +107,29 @@ pub fn accounts(
             @if rows.is_empty() {
                 p { (NOTHING_TO_LINK) }
             } @else {
-                p { "Link one Lichess account to each league. To change one, unlink it first." }
-                (leagues(token, rows, linked))
+                p {
+                    (ONE_ACCOUNT_EACH)
+                    @if any_unlinkable(rows) { " " (UNLINK_TO_CHANGE) }
+                }
+                (leagues(token, rows))
             }
         },
     )
 }
 
-fn leagues(token: &PageToken, rows: &[Row], linked: &BTreeSet<lichess::UserId>) -> Markup {
+fn any_unlinkable(rows: &[Row]) -> bool {
+    rows.iter().any(|row| {
+        matches!(
+            row.slot,
+            Slot::Linked {
+                unlinking: Unlinking::Allowed,
+                ..
+            }
+        )
+    })
+}
+
+fn leagues(token: &PageToken, rows: &[Row]) -> Markup {
     html! {
         table class="table" {
             thead {
@@ -130,14 +143,14 @@ fn leagues(token: &PageToken, rows: &[Row], linked: &BTreeSet<lichess::UserId>) 
                 @for row in rows {
                     tr {
                         td { (row.name) }
-                        @match &row.profile {
-                            Some(profile) => {
+                        @match &row.slot {
+                            Slot::Linked { profile, unlinking } => {
                                 td { a href=(profile.url) { (profile.account) } }
-                                td { div class="actions" { (unlink(token, &row.league)) } }
+                                td { div class="actions" { (linked_league_action(token, &row.league, *unlinking)) } }
                             }
-                            None => {
+                            Slot::Empty(offer) => {
                                 td class="not-linked" { (NOT_LINKED) }
-                                td { (empty_league_actions(token, &row.league, linked)) }
+                                td { (empty_league_actions(token, &row.league, offer)) }
                             }
                         }
                     }
@@ -147,20 +160,27 @@ fn leagues(token: &PageToken, rows: &[Row], linked: &BTreeSet<lichess::UserId>) 
     }
 }
 
-fn empty_league_actions(
-    token: &PageToken,
-    league: &League,
-    linked: &BTreeSet<lichess::UserId>,
-) -> Markup {
+fn linked_league_action(token: &PageToken, league: &League, unlinking: Unlinking) -> Markup {
+    match unlinking {
+        Unlinking::Allowed => unlink(token, league),
+        Unlinking::Forbidden => {
+            html! { span class="unlinking-forbidden" { (UNLINKING_FORBIDDEN) } }
+        }
+    }
+}
+
+fn empty_league_actions(token: &PageToken, league: &League, offer: &Offer) -> Markup {
     html! {
         div class="actions" {
-            @for account in linked {
+            @for account in &offer.accounts {
                 (use_account(token, league, account))
             }
-            @if linked.is_empty() {
-                (sign_in(league, SIGN_IN, Variant::Primary))
-            } @else {
-                (sign_in(league, SIGN_IN_WITH_ANOTHER, Variant::Outline))
+            @if offer.sign_in {
+                @if offer.accounts.is_empty() {
+                    (sign_in(league, SIGN_IN, Variant::Primary))
+                } @else {
+                    (sign_in(league, SIGN_IN_WITH_ANOTHER, Variant::Outline))
+                }
             }
         }
     }
@@ -220,6 +240,7 @@ pub fn outcome(outcome: &Outcome, owner: &ChatUser, back: Option<&PageLink>) -> 
     let (title, explanation) = match outcome {
         Outcome::Linked(account) => ("Account linked", format!("Your Lichess account {account} is linked to {}.", owner.name)),
         Outcome::AlreadyLinked => ("Already linked", "That league already has a Lichess account linked, so nothing changed. To change it, unlink it first.".to_owned()),
+        Outcome::NotShared { signed_in, league, shared } => ("Not linked", format!("{league} uses the same Lichess account as your other leagues: {}. You signed in as {signed_in}, so it was not linked.", either(shared))),
         Outcome::NotSignedIn => ("Not signed in", "You didn't sign in with Lichess, so nothing changed.".to_owned()),
         Outcome::LichessFailed => ("Something went wrong", "Lichess didn't tell us which account you signed in with, so nothing changed. Please try again.".to_owned()),
     };
@@ -233,6 +254,14 @@ pub fn outcome(outcome: &Outcome, owner: &ChatUser, back: Option<&PageLink>) -> 
             }
         },
     )
+}
+
+fn either(accounts: &BTreeSet<lichess::UserId>) -> String {
+    accounts
+        .iter()
+        .map(ToString::to_string)
+        .collect::<Vec<_>>()
+        .join(" or ")
 }
 
 pub fn expired() -> Markup {
