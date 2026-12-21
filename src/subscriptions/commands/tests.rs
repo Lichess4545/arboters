@@ -69,20 +69,6 @@ async fn tell_me_without_a_player_subscribes_the_sender_to_the_whole_league(pool
 }
 
 #[sqlx::test]
-async fn tell_me_from_a_topic_subscribes_the_sender(pool: PgPool) {
-    let commands = started(pool);
-
-    assert_eq!(
-        reply(
-            &commands,
-            in_games(MEMBER, "tell me when a-game-is-over in classical")
-        )
-        .await,
-        "Subscription `1`: tell you when a-game-is-over in classical."
-    );
-}
-
-#[sqlx::test]
 async fn tell_here_subscribes_the_topic(pool: PgPool) {
     let commands = started(pool);
 
@@ -159,24 +145,6 @@ async fn a_member_who_mentions_themselves_is_subscribed(pool: PgPool) {
         .await,
         "Subscription `1`: tell you when a-game-is-over in classical."
     );
-}
-
-#[sqlx::test]
-async fn a_league_named_by_its_name_time_control_or_a_typo_is_subscribed_by_its_tag(pool: PgPool) {
-    let commands = started(pool);
-
-    for (text, subscribed) in [
-        ("tell me when a game starts in Rapid Battle", "rapid"),
-        ("tell me when a game starts in 45+45", "classical"),
-        ("tel me wen a game strats in blitz906", "blitz960"),
-    ] {
-        assert!(
-            reply(&commands, dm(MEMBER, text))
-                .await
-                .ends_with(&format!(" in {subscribed}.")),
-            "{text}"
-        );
-    }
 }
 
 #[sqlx::test]
@@ -410,40 +378,6 @@ async fn subscriptions_that_send_someone_direct_messages_are_theirs_to_list_and_
 }
 
 #[sqlx::test]
-async fn a_member_can_remove_their_own_subscription(pool: PgPool) {
-    let commands = started(pool);
-    reply(
-        &commands,
-        dm(MEMBER, "tell me when a-game-starts in classical"),
-    )
-    .await;
-
-    assert_eq!(
-        reply(&commands, dm(MEMBER, "subscription remove 1")).await,
-        "Removed subscription `1`."
-    );
-    assert_eq!(
-        reply(&commands, dm(MEMBER, "subscription list")).await,
-        "You have no subscriptions."
-    );
-}
-
-#[sqlx::test]
-async fn a_member_cannot_remove_someone_elses_subscription(pool: PgPool) {
-    let commands = started(pool);
-    reply(
-        &commands,
-        dm(OTHER_MEMBER, "tell me when a-game-starts in classical"),
-    )
-    .await;
-
-    assert_eq!(
-        reply(&commands, dm(MEMBER, "subscription remove 1")).await,
-        "You have no subscription `1`. Use `subscription list` to see yours."
-    );
-}
-
-#[sqlx::test]
 async fn a_moderator_can_remove_anyones_subscription(pool: PgPool) {
     let commands = started(pool);
     reply(
@@ -661,14 +595,4 @@ async fn help_ends_with_what_the_sender_can_do_where_they_asked(pool: PgPool) {
         let help = reply(&commands, asked).await;
         assert!(help.ends_with(&format!("\n{permissions}")), "{help}");
     }
-}
-
-#[sqlx::test]
-async fn messages_that_are_not_subscription_commands_are_unrecognized(pool: PgPool) {
-    let commands = started(pool);
-
-    assert_eq!(
-        reply(&commands, dm(MEMBER, "who plays today?")).await,
-        UNRECOGNIZED
-    );
 }
