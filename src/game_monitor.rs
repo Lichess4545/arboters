@@ -15,9 +15,11 @@ use tokio_stream::wrappers::errors::BroadcastStreamRecvError;
 pub use event::{
     Decision, Draw, GameChange, GameEvent, GameEventKind, MatchedFixture, VoidReason, Win,
 };
-pub use fixtures::{Difference, Fixture, Fixtures, FixturesId, NewFixtures, Period};
+use fixtures::Fixtures;
+pub use fixtures::{Difference, Fixture, FixturesId, NewFixtures, Period};
 pub use league::League;
 pub use monitor::GameMonitor;
+pub use recheck::Rechecker;
 pub use stores::{
     FixturesStore, PostgresFixturesStore, PostgresPublishedEventsStore, PostgresRecheckStore,
     PublishedEventsStore, RecheckStore, Recorded, StoreError,

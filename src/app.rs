@@ -19,10 +19,9 @@ use crate::accounts::{
     PostgresAccounts, RuleCommands,
 };
 use crate::commands::{Commands, Listener, PostgresConfirmations};
-use crate::game_monitor::recheck::Rechecker;
 use crate::game_monitor::{
     GameEvent, GameMonitor, PostgresFixturesStore, PostgresPublishedEventsStore,
-    PostgresRecheckStore, http_client, http_client_without_redirects,
+    PostgresRecheckStore, Rechecker, http_client, http_client_without_redirects,
 };
 use crate::health::{Health, HealthCheck};
 use crate::heltour::{self, ActiveLeagues, Heltour};

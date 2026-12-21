@@ -95,8 +95,7 @@ pub enum GameChange {
 }
 
 impl GameChange {
-    #[must_use]
-    pub fn of(state: GameState) -> Option<Self> {
+    pub(super) fn of(state: GameState) -> Option<Self> {
         let game = state.game;
         match state.status {
             GameStatus::Created => None,
