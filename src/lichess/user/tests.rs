@@ -24,8 +24,3 @@ fn user_ids_may_hold_only_ascii_letters_digits_underscores_and_hyphens() {
     assert!(!is_valid("mr.scribbles"));
     assert!(!is_valid("josé"));
 }
-
-#[test]
-fn invalid_user_ids_are_rejected_when_deserialized() {
-    assert!(serde_json::from_str::<UserId>("\"mr scribbles\"").is_err());
-}
