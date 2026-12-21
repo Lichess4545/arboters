@@ -4,6 +4,39 @@ Rendered by [git-cliff](https://git-cliff.org) from the conventional commits
 behind each tag. `release` rewrites this file in full on every release, so an
 edit made here is lost — edit the commit messages instead.
 
+## v0.7.0 — 2026-12-21
+
+### Features
+
+- **telemetry**: consistent log fields and a Grafana dashboard ([#63](https://github.com/Lichess4545/arboters/pull/63)) ([1b052fb](https://github.com/Lichess4545/arboters/commit/1b052fb59b3dc0d5a39d4f3388d770bf5cb6fe34))
+- **scheduling**: schedule your own game with just a time, and reschedule with schedule ([#56](https://github.com/Lichess4545/arboters/pull/56)) ([59eee1e](https://github.com/Lichess4545/arboters/commit/59eee1e97179b2b3f59aa020ac1003f186e1d308))
+- **subscriptions**: tell league subscribers whether each finished game counted ([#65](https://github.com/Lichess4545/arboters/pull/65)) ([a2f7fe0](https://github.com/Lichess4545/arboters/commit/a2f7fe08f8e2baa88d9f83950ca6f8f586a19ec0))
+- **league_games**: accept a game link dropped in a league's games channel ([#57](https://github.com/Lichess4545/arboters/pull/57)) ([7ea4006](https://github.com/Lichess4545/arboters/commit/7ea400689f4c7e126263d4ae7a6d28cad0f71f00))
+- **zulip**: confirm a proposed command with a thumbs-up reaction ([#32](https://github.com/Lichess4545/arboters/pull/32)) ([f1ad3c6](https://github.com/Lichess4545/arboters/commit/f1ad3c6c2659988e94c61acd9de7849f75608dba))
+
+### Fixes
+
+- **scheduling**: explain how channels are registered for scheduling ([#55](https://github.com/Lichess4545/arboters/pull/55)) ([1959b8c](https://github.com/Lichess4545/arboters/commit/1959b8c03bb36addb09aa95f14382fc2fe24d1ad))
+- **game_monitor**: pace finished-game rechecks and fetch only new games ([#61](https://github.com/Lichess4545/arboters/pull/61)) ([4a8b98c](https://github.com/Lichess4545/arboters/commit/4a8b98c3d3b7e6308af84137cd667b739fd5f965))
+- heltour retries ([#29](https://github.com/Lichess4545/arboters/pull/29)) ([28cb571](https://github.com/Lichess4545/arboters/commit/28cb57123057b86dc95adb1c16f94f681ab2e5d7))
+
+### Documentation
+
+- split agent instructions into focused guides ([#51](https://github.com/Lichess4545/arboters/pull/51)) ([3ce2dc1](https://github.com/Lichess4545/arboters/commit/3ce2dc1de2906b64bce9923bedde133641304635))
+- **agents**: add a review rubric and a skill that applies it ([#53](https://github.com/Lichess4545/arboters/pull/53)) ([aa628f2](https://github.com/Lichess4545/arboters/commit/aa628f2dfa0518252936d2aa2fb3a9b8775d3b65))
+
+### Tests
+
+- **architecture**: enforce module, adapter, and style rules from the guides ([#60](https://github.com/Lichess4545/arboters/pull/60)) ([5f3b61b](https://github.com/Lichess4545/arboters/commit/5f3b61bc86117b2a9f8716b735600ab047814bd6))
+
+### Tooling
+
+- **deploy**: deploy production 0.6.1 ([9254531](https://github.com/Lichess4545/arboters/commit/925453144ff4dbcaa9dee80b625f7ffe23d18bdf))
+- **deploy**: remove the unused Kubernetes manifests ([#62](https://github.com/Lichess4545/arboters/pull/62)) ([cf8e105](https://github.com/Lichess4545/arboters/commit/cf8e105a64b9273faf7e2f8df8cee03a7d499c3f))
+- port the nixpkgs pin check to nushell ([#64](https://github.com/Lichess4545/arboters/pull/64)) ([7199349](https://github.com/Lichess4545/arboters/commit/71993497de631447c111d7f25a9426496b32d45f))
+- check pull request titles, bodies, and commit messages against the guides ([#52](https://github.com/Lichess4545/arboters/pull/52)) ([eca6248](https://github.com/Lichess4545/arboters/commit/eca6248eb586afa28e78aa5a21da7617b0095396))
+- **lints**: enforce guide rules with clippy disallowed lists ([#59](https://github.com/Lichess4545/arboters/pull/59)) ([950732f](https://github.com/Lichess4545/arboters/commit/950732fdf11b5ee5e6f83b62793036c727efc760))
+
 ## v0.6.1 — 2026-12-20
 
 ### Fixes
