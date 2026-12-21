@@ -1,13 +1,36 @@
-Read this when: a guide is missing, vague, or wrong, or contradicts another guide or the code you are told to follow.
-It contains: fixing a guide as part of the change that found it, and how a guide is written.
+Read this when: you are about to change a file in `agents/` or `AGENTS.md`, or write a new guide.
+It contains: the only reasons a guide changes, what never goes in one, and how one is written.
 
 # Guides
 
-- Leave the guides better than you found them. A rule that is missing, vague, or contradicted gets fixed in the same pull request as the change that found it, in its own `docs(agents)` commit.
-- One topic per guide, short enough to read whole. It opens with two lines, "Read this when:" and "It contains:", and the "Read this when" line is copied into the index in [AGENTS.md](../../AGENTS.md).
+Guides hold rules, not a description of the code. A guide changes only when its guidance is wrong or must be improved, never because the code changed how it works.
+
+## When a guide changes
+
+That happens when:
+
+- a maintainer decides a new rule, or changes one;
+- work went wrong in a way the guides allowed, and a new or clearer rule is what would have prevented it;
+- its example no longer matches the code: replace the example, or drop it;
+- a known deviation is found, narrowed, or fixed;
+- a tool starts or stops enforcing a rule;
+- a module is added, split, or removed, which changes its line in [layout](../layout.md).
+
+Bringing code in line with a guide never needs the guide to change. When a code change forces a guide edit for none of these reasons, the guide is naming code it should not: make the rule general instead of updating the name.
+
+## What never goes in a guide
+
+- Lists of what exists, such as types, messages, channels, ports, actors, files, or sanctioned uses. They live in the code, or in the table of the tool that checks them.
+- How one module works inside, or what one change did. That belongs in the code and the pull request.
+- A second example of a rule.
+- Paths, types, and functions, except in the one example or where the name is the rule.
+- The state of the world around the code: [diary notes](diary-notes.md).
+
+## How a guide is written
+
+- One topic, short enough to read whole. It opens with two lines, "Read this when:" and "It contains:", and the "Read this when" line is copied into the index in [AGENTS.md](../../AGENTS.md).
 - `AGENTS.md` is only an index. Rules live in guides.
-- Lead with the general rule, then give arboters' current cases as examples.
+- The general rule comes first, then at most one example, taken from code unlikely to change.
 - Each rule lives in one guide. Other guides link to it instead of restating it.
 - Code that breaks a rule goes in [known deviations](../architecture/known-deviations.md), never as an exception written into the rule.
 - When a tool enforces the rule, the guide ends by naming it, as in "Enforced by `tests/architecture/main.rs`."
-- Guides describe the code, not the state of the world around it: [diary notes](diary-notes.md).
