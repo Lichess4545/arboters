@@ -15,6 +15,7 @@ use crate::chat::{
 };
 use crate::commands::{Entry, Handling, Help, Listener, Section};
 use crate::heltour::{ActiveLeagues, League, league, quoted_tags};
+use crate::telemetry::{actor_name, cause_of};
 
 use super::model::{Event, NewSubscription, Remover, SubscriptionId, SubscriptionSource};
 use super::{Subscriptions, SubscriptionsError};
@@ -132,7 +133,7 @@ impl<R: Subscriptions> SubscriptionCommands<R> {
             }
         };
         Handling::answered(outcome.unwrap_or_else(|error| {
-            tracing::error!(error = %error, cause = ?std::error::Error::source(&error), "subscription command failed");
+            tracing::error!(error = %error, error.cause = cause_of(&error), "subscription command failed");
             "Something went wrong on my side. Please try again later.".to_owned()
         }))
     }
@@ -471,6 +472,10 @@ impl<R: Subscriptions> SubscriptionCommands<R> {
 impl<R: Subscriptions> Actor for SubscriptionCommands<R> {
     type Args = Self;
     type Error = Infallible;
+
+    fn name() -> &'static str {
+        actor_name::<Self>()
+    }
 
     fn on_start(
         subscription_commands: Self,

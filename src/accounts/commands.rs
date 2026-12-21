@@ -7,6 +7,7 @@ use kameo::message::{Context, Message};
 use crate::chat::spelling::matches;
 use crate::chat::{ChatUser, Conversation, IncomingMessage};
 use crate::commands::{Entry, Handling, Help, Listener, Section, asked_for_help};
+use crate::telemetry::{actor_name, cause_of};
 
 use super::{Accounts, PageLink, PageLinks};
 
@@ -113,7 +114,7 @@ impl<A: Accounts> LinkCommands<A> {
         match self.links.new_link(sender).await {
             Ok(link) => here_is(&link),
             Err(error) => {
-                tracing::error!(error = %error, cause = ?std::error::Error::source(&error), user = sender.id.0, "could not open an account page");
+                tracing::error!(error = %error, error.cause = cause_of(&error), chat_user_id = sender.id.0, "could not open an account page");
                 FAILED.to_owned()
             }
         }
@@ -123,6 +124,10 @@ impl<A: Accounts> LinkCommands<A> {
 impl<A: Accounts> Actor for LinkCommands<A> {
     type Args = Self;
     type Error = Infallible;
+
+    fn name() -> &'static str {
+        actor_name::<Self>()
+    }
 
     fn on_start(
         link_commands: Self,

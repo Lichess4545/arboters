@@ -13,6 +13,7 @@ use serde::Deserialize;
 use crate::chat::ChatUser;
 use crate::game_monitor::{League, league};
 use crate::lichess::{self, Account, AuthorizationCode, CodeVerifier, OAuthClient};
+use crate::telemetry::cause_of;
 
 use super::{
     Accounts, AccountsError, ChatAccounts, Choice, Config, LinkOutcome, Linking, Login,
@@ -159,7 +160,12 @@ impl<A: Accounts, C: ChatAccounts> Pages<A, C> {
         match self.linking.unlink(owner.id, slot, &open).await? {
             UnlinkOutcome::Unlinked { .. } | UnlinkOutcome::NotLinked => Ok(self.back_to(token)),
             UnlinkOutcome::Forbidden => {
-                tracing::info!(user = owner.id.0, slot = ?slot, "an unlink was asked for that the leagues forbid");
+                tracing::info!(
+                    chat_user_id = owner.id.0,
+                    league_source = slot.league().map(|league| display(&league.source)),
+                    league_key = slot.league().map(|league| display(&league.key)),
+                    "an unlink was asked for that the leagues forbid"
+                );
                 Ok(StatusCode::FORBIDDEN.into_response())
             }
         }
@@ -182,7 +188,12 @@ impl<A: Accounts, C: ChatAccounts> Pages<A, C> {
         {
             LinkOutcome::Linked(_) | LinkOutcome::AlreadyLinked => Ok(self.back_to(token)),
             LinkOutcome::NotOffered | LinkOutcome::OwnedByAnother => {
-                tracing::info!(user = owner.id.0, slot = ?slot, "an account was used that the page did not offer");
+                tracing::info!(
+                    chat_user_id = owner.id.0,
+                    league_source = slot.league().map(|league| display(&league.source)),
+                    league_key = slot.league().map(|league| display(&league.key)),
+                    "an account was used that the page did not offer"
+                );
                 Ok(StatusCode::NOT_FOUND.into_response())
             }
             refused @ (LinkOutcome::OwnedByAnotherOnLeagueSite(_)
@@ -236,7 +247,7 @@ impl<A: Accounts, C: ChatAccounts> Pages<A, C> {
             .new_link(chat_user)
             .await
             .inspect_err(|error| {
-                tracing::error!(error = %error, cause = ?std::error::Error::source(error), user = chat_user.id.0, "could not open a page to link back to after a sign-in");
+                tracing::error!(error = %error, error.cause = cause_of(error), chat_user_id = chat_user.id.0, "could not open a page to link back to after a sign-in");
             })
             .ok()
     }
@@ -249,7 +260,7 @@ impl<A: Accounts, C: ChatAccounts> Pages<A, C> {
         let account = match self.account_signed_in(code, &login.verifier).await {
             Ok(account) => account,
             Err(error) => {
-                tracing::warn!(error = %error, user = login.chat_user.id.0, "could not read the Lichess account a user signed in with");
+                tracing::warn!(error = %error, error.cause = cause_of(&error), chat_user_id = login.chat_user.id.0, "could not read the Lichess account a user signed in with");
                 return Ok(Outcome::LichessFailed);
             }
         };
@@ -274,7 +285,7 @@ impl<A: Accounts, C: ChatAccounts> Pages<A, C> {
         let token = self.lichess.token(&self.client, code, verifier).await?;
         let account = self.lichess.account(&token).await;
         if let Err(error) = self.lichess.delete_token(&token).await {
-            tracing::warn!(error = %error, "could not revoke the Lichess token of a user who signed in");
+            tracing::warn!(error = %error, error.cause = cause_of(&error), "could not revoke the Lichess token of a user who signed in");
         }
         Ok(account?)
     }
@@ -353,7 +364,7 @@ fn expired() -> Response {
 }
 
 fn failed(error: &AccountsError) -> Response {
-    tracing::error!(error = %error, cause = ?std::error::Error::source(error), "could not answer on an account page");
+    tracing::error!(error = %error, error.cause = cause_of(error), "could not answer on an account page");
     (StatusCode::INTERNAL_SERVER_ERROR, html::failed()).into_response()
 }
 

@@ -2,6 +2,7 @@ use std::collections::BTreeMap;
 
 use crate::chat::ChatUserId;
 use crate::lichess;
+use crate::telemetry::cause_of;
 
 use super::{
     Accounts, AccountsError, ChatAccounts, Choice, Holder, LeagueSiteStatus, LinkOutcome,
@@ -56,7 +57,7 @@ impl<A: Accounts, C: ChatAccounts> Linking<A, C> {
         let owners = match self.accounts.owners().await {
             Ok(owners) => owners,
             Err(error) => {
-                tracing::error!(error = %error, cause = ?std::error::Error::source(&error), "could not read the linked accounts to fill on the league site");
+                tracing::error!(error = %error, error.cause = cause_of(&error), "could not read the linked accounts to fill on the league site");
                 return;
             }
         };
@@ -82,6 +83,9 @@ impl<A: Accounts, C: ChatAccounts> Linking<A, C> {
             Err(refused) => return Ok(refused),
         };
         let recorded = self.accounts.link(chat_user, slot, choice, open).await;
+        if let Ok(LinkOutcome::Linked(new)) = &recorded {
+            log_linked(chat_user, slot, new.account());
+        }
         if claim == Claim::JustMade && !matches!(recorded, Ok(LinkOutcome::Linked(_))) {
             self.release(new.account(), chat_user).await;
         }
@@ -95,6 +99,9 @@ impl<A: Accounts, C: ChatAccounts> Linking<A, C> {
         open: &[NamedLeague],
     ) -> Result<UnlinkOutcome, AccountsError> {
         let outcome = self.accounts.unlink(chat_user, slot, open).await?;
+        if matches!(outcome, UnlinkOutcome::Unlinked { .. }) {
+            log_unlinked(chat_user, slot);
+        }
         if let UnlinkOutcome::Unlinked {
             freed: Some(account),
         } = &outcome
@@ -112,16 +119,16 @@ impl<A: Accounts, C: ChatAccounts> Linking<A, C> {
         match held {
             Ok(Holder::ThisChatUser) => LeagueSiteStatus::Linked,
             Ok(Holder::AnotherChatUser(holder)) => {
-                tracing::info!(user = owner.0, lichess = %account, holder = %holder, "the league site links a linked Lichess account to someone else");
+                tracing::info!(chat_user_id = owner.0, lichess_user = %account, league_site_user = %holder, "the league site links a linked Lichess account to someone else");
                 LeagueSiteStatus::HeldByAnother
             }
             Ok(Holder::OldSlackAccount(holder)) => {
-                tracing::info!(user = owner.0, lichess = %account, holder = %holder, "the league site still links a linked Lichess account to an old Slack account");
+                tracing::info!(chat_user_id = owner.0, lichess_user = %account, league_site_user = %holder, "the league site still links a linked Lichess account to an old Slack account");
                 LeagueSiteStatus::OldSlackAccount
             }
             Ok(Holder::Nobody) => LeagueSiteStatus::Unchecked,
             Err(error) => {
-                tracing::warn!(error = %error, cause = ?std::error::Error::source(&error), user = owner.0, lichess = %account, "could not check whom the league site links a Lichess account to");
+                tracing::warn!(error = %error, error.cause = cause_of(&error), chat_user_id = owner.0, lichess_user = %account, "could not check whom the league site links a Lichess account to");
                 LeagueSiteStatus::Unchecked
             }
         }
@@ -151,7 +158,7 @@ impl<A: Accounts, C: ChatAccounts> Linking<A, C> {
             }
             Ok((Holder::Nobody, _)) => Err(LinkOutcome::LeagueSiteUnavailable),
             Err(error) => {
-                tracing::warn!(error = %error, cause = ?std::error::Error::source(&error), user = chat_user.0, lichess = %account, "could not link a Lichess account on the league site");
+                tracing::warn!(error = %error, error.cause = cause_of(&error), chat_user_id = chat_user.0, lichess_user = %account, "could not link a Lichess account on the league site");
                 Err(LinkOutcome::LeagueSiteUnavailable)
             }
         }
@@ -159,9 +166,30 @@ impl<A: Accounts, C: ChatAccounts> Linking<A, C> {
 
     async fn release(&self, account: &lichess::UserId, chat_user: ChatUserId) {
         if let Err(error) = self.chat_accounts.release(account, chat_user).await {
-            tracing::warn!(error = %error, cause = ?std::error::Error::source(&error), user = chat_user.0, lichess = %account, "could not unlink a Lichess account on the league site");
+            tracing::warn!(error = %error, error.cause = cause_of(&error), chat_user_id = chat_user.0, lichess_user = %account, "could not unlink a Lichess account on the league site");
         }
     }
+}
+
+fn log_linked(chat_user: ChatUserId, slot: &Slot, account: &lichess::UserId) {
+    let league = slot.league();
+    tracing::info!(
+        chat_user_id = chat_user.0,
+        lichess_user = %account,
+        league_source = league.map(|league| display(&league.source)),
+        league_key = league.map(|league| display(&league.key)),
+        "Lichess account linked"
+    );
+}
+
+fn log_unlinked(chat_user: ChatUserId, slot: &Slot) {
+    let league = slot.league();
+    tracing::info!(
+        chat_user_id = chat_user.0,
+        league_source = league.map(|league| display(&league.source)),
+        league_key = league.map(|league| display(&league.key)),
+        "Lichess account unlinked"
+    );
 }
 
 #[cfg(test)]

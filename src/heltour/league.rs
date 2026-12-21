@@ -4,7 +4,7 @@ use serde::Deserialize;
 use crate::game_monitor;
 use crate::lichess;
 
-const MONITORED_SOURCE: &str = "heltour";
+pub(super) const MONITORED_SOURCE: &str = "heltour";
 
 /// ```
 /// use arboters::heltour::league::Tag;
@@ -35,7 +35,7 @@ impl Tag {
         }
         Self::try_new(league.key.as_str())
             .inspect_err(|error| {
-                tracing::error!(error = %error, league = %league, "a heltour league's key is not a heltour tag");
+                tracing::error!(error = %error, league_source = %league.source, league_key = %league.key, "a heltour league's key is not a heltour tag");
             })
             .ok()
     }

@@ -12,6 +12,7 @@ use crate::chat::{
     ChatUser, ChatUserId, CommandText, Conversation, FullName, IncomingMessage, Joined, MessageId,
     MessageText, OutgoingMessage, Overhear, OverheardMessage, Revision, Role, WatchJoins,
 };
+use crate::telemetry::{actor_name, cause_of};
 
 use super::api::{Api, ApiError, Bot, Delivery, Edit, Event, Flag, Person, Place};
 use super::messenger::ZulipMessenger;
@@ -87,7 +88,7 @@ impl Inbox {
         let answer = match self.commands.ask(message.clone()).await {
             Ok(answer) => answer,
             Err(error) => {
-                tracing::error!(error = ?error, "commands failed to take a message");
+                tracing::error!(error = %error, error.cause = cause_of(&error), "commands failed to take a message");
                 return;
             }
         };
@@ -99,14 +100,14 @@ impl Inbox {
             Some(reply) => match self.messenger.edit(&message.reply_to, reply, &answer).await {
                 Ok(()) => Some(reply),
                 Err(error) => {
-                    tracing::warn!(error = %error, cause = %error.cause, "could not edit a reply");
+                    tracing::warn!(error = %error, error.cause = cause_of(&error), "could not edit a reply");
                     Some(reply)
                 }
             },
             None => match self.messenger.post(&message.reply_to, &answer).await {
                 Ok(reply) => Some(reply),
                 Err(error) => {
-                    tracing::warn!(error = %error, cause = %error.cause, "could not reply to a message");
+                    tracing::warn!(error = %error, error.cause = cause_of(&error), "could not reply to a message");
                     None
                 }
             },
@@ -136,6 +137,10 @@ impl Drop for Inbox {
 impl Actor for Inbox {
     type Args = Self;
     type Error = Infallible;
+
+    fn name() -> &'static str {
+        actor_name::<Self>()
+    }
 
     fn on_start(
         mut inbox: Self,
@@ -169,7 +174,7 @@ impl Message<Overheard> for Inbox {
     async fn handle(&mut self, Overheard(message): Overheard, _: &mut Context<Self, Self::Reply>) {
         for overhearer in &self.overhearers {
             if let Err(error) = overhearer.tell(message.clone()).await {
-                tracing::warn!(error = ?error, "overhearer failed to take a message");
+                tracing::warn!(error = %error, error.cause = cause_of(&error), "overhearer failed to take a message");
             }
         }
     }
@@ -193,7 +198,7 @@ impl Message<Arrived> for Inbox {
     async fn handle(&mut self, Arrived(joined): Arrived, _: &mut Context<Self, Self::Reply>) {
         for watcher in &self.join_watchers {
             if let Err(error) = watcher.tell(joined.clone()).await {
-                tracing::warn!(error = ?error, "join watcher failed to take a user who joined");
+                tracing::warn!(error = %error, error.cause = cause_of(&error), "join watcher failed to take a user who joined");
             }
         }
     }
@@ -253,7 +258,7 @@ impl Retry {
 
     async fn wait(&mut self, error: &ApiError, doing: &'static str) {
         let delay = self.upcoming.next().unwrap_or(self.max_backoff);
-        tracing::warn!(error = %error, cause = ?std::error::Error::source(error), retry_in = ?delay, doing, "zulip request failed");
+        tracing::warn!(error = %error, error.cause = cause_of(error), retry_in_seconds = delay.as_secs_f64(), doing, "zulip request failed");
         tokio::time::sleep(delay).await;
     }
 }
@@ -275,7 +280,7 @@ async fn read(api: Api, config: InboxConfig, destinations: Destinations) {
                 continue;
             }
         };
-        tracing::info!(queue_id = %queue.id, "zulip event queue registered");
+        tracing::info!(zulip_queue_id = %queue.id, "zulip event queue registered");
         loop {
             match api.events(&queue).await {
                 Ok(batch) => {
@@ -288,7 +293,7 @@ async fn read(api: Api, config: InboxConfig, destinations: Destinations) {
                     }
                 }
                 Err(ApiError::BadEventQueue) => {
-                    tracing::info!(queue_id = %queue.id, "zulip event queue expired");
+                    tracing::info!(zulip_queue_id = %queue.id, "zulip event queue expired");
                     break;
                 }
                 Err(error) => retry.wait(&error, "reading events").await,
@@ -394,7 +399,7 @@ async fn hand_over(
     let role = match api.role_of(sender).await {
         Ok(role) => role,
         Err(error) => {
-            tracing::warn!(error = %error, sender = sender.0, "could not look up the sender's role; message dropped");
+            tracing::warn!(error = %error, error.cause = cause_of(&error), chat_user_id = sender.0, "could not look up the sender's role; message dropped");
             return ControlFlow::Continue(());
         }
     };
@@ -491,7 +496,7 @@ async fn with_user_ids(api: &Api, text: &CommandText) -> Option<CommandText> {
     let members = match api.members().await {
         Ok(members) => members,
         Err(error) => {
-            tracing::warn!(error = %error, "could not look up the users a message mentions");
+            tracing::warn!(error = %error, error.cause = cause_of(&error), "could not look up the users a message mentions");
             return None;
         }
     };

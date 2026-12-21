@@ -32,6 +32,7 @@ use crate::responses::{PostgresResponses, Responder, ResponseCommands};
 use crate::scheduling::Scheduler;
 use crate::status::{Shutdown, Signal, Status};
 use crate::subscriptions::{Notifier, PostgresSubscriptions, SubscriptionCommands};
+use crate::telemetry::cause_of;
 use crate::zulip::{self, Inbox, ZulipMessageReader, ZulipMessenger};
 use config::Config;
 
@@ -357,8 +358,9 @@ fn exit_with(down: anyhow::Result<Signal>, http_exit: anyhow::Result<()>) -> any
         }
         Err(error) => {
             if let Err(http_error) = http_exit {
-                tracing::warn!(error = %http_error, "http server failed while shutting down");
+                tracing::warn!(error = %http_error, error.cause = cause_of(&*http_error), "http server failed while shutting down");
             }
+            tracing::error!(error = %error, error.cause = cause_of(&*error), "arboters stopped");
             Err(error)
         }
     }
@@ -658,7 +660,7 @@ async fn shutdown_requested() -> Signal {
                 terminations.recv().await;
             }
             Err(error) => {
-                tracing::warn!(error = %error, "cannot listen for SIGTERM");
+                tracing::warn!(error = %error, error.cause = cause_of(&error), "cannot listen for SIGTERM");
                 std::future::pending::<()>().await;
             }
         }

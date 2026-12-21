@@ -14,6 +14,7 @@ use crate::commands::{Entry, Handling, Help, Listener, Section};
 use crate::game_monitor;
 use crate::heltour::ActiveLeagues;
 use crate::heltour::league::WrittenLeague;
+use crate::telemetry::{actor_name, cause_of};
 
 use super::model::{Intent, NewRegistration, Place, Registration, RegistrationId};
 use super::{LeagueChannels, LeagueChannelsError};
@@ -108,7 +109,7 @@ impl<C: LeagueChannels> LeagueChannelCommands<C> {
             Action::Refused => Ok(REFUSAL.to_owned()),
         };
         Handling::answered(outcome.unwrap_or_else(|error| {
-            tracing::error!(error = %error, cause = ?std::error::Error::source(&error), "league channel command failed");
+            tracing::error!(error = %error, error.cause = cause_of(&error), "league channel command failed");
             FAILURE.to_owned()
         }))
     }
@@ -258,6 +259,10 @@ impl<C: LeagueChannels> LeagueChannelCommands<C> {
 impl<C: LeagueChannels> Actor for LeagueChannelCommands<C> {
     type Args = Self;
     type Error = Infallible;
+
+    fn name() -> &'static str {
+        actor_name::<Self>()
+    }
 
     fn on_start(
         league_channel_commands: Self,

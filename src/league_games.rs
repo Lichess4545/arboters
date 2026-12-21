@@ -13,6 +13,7 @@ use crate::game_monitor::{
     self, Decision, Difference, Draw, Fixture, GameChange, GameEvent, VoidReason, Win,
 };
 use crate::heltour::{Heltour, PairingResult, PairingUpdate, UpdatePairingError, league};
+use crate::telemetry::{actor_name, cause_of};
 
 pub use config::Config;
 
@@ -44,12 +45,12 @@ impl Reporter {
             let result = match judge(&event.change, &matched.fixture) {
                 Ok(result) => result,
                 Err(breach) => {
-                    tracing::info!(game = %game.id, league = %league, ?breach, "game not reported to Heltour");
+                    tracing::info!(game_id = %game.id, league_source = %matched.league.source, league_key = %matched.league.key, ?breach, "game not reported to heltour");
                     continue;
                 }
             };
             let update = PairingUpdate {
-                league: league.clone(),
+                league,
                 white: game.white.user_id.clone(),
                 black: game.black.user_id.clone(),
                 game_link: game.id.link(&self.lichess),
@@ -57,13 +58,13 @@ impl Reporter {
             };
             match self.heltour.update_pairing(&update).await {
                 Ok(()) => {
-                    tracing::info!(game = %game.id, league = %league, ?result, "game reported to Heltour");
+                    tracing::info!(game_id = %game.id, league_source = %matched.league.source, league_key = %matched.league.key, pairing_result = result.map(debug), "game reported to heltour");
                 }
                 Err(UpdatePairingError::Refused(refusal)) => {
-                    tracing::info!(game = %game.id, league = %league, ?refusal, "Heltour declined the game");
+                    tracing::info!(game_id = %game.id, league_source = %matched.league.source, league_key = %matched.league.key, ?refusal, "heltour declined the game");
                 }
                 Err(error) => {
-                    tracing::warn!(error = %error, cause = ?std::error::Error::source(&error), game = %game.id, "could not report the game to Heltour");
+                    tracing::warn!(error = %error, error.cause = cause_of(&error), game_id = %game.id, league_source = %matched.league.source, league_key = %matched.league.key, "could not report the game to heltour");
                 }
             }
         }
@@ -119,6 +120,10 @@ const fn counts_as_draw(draw: Draw) -> bool {
 impl Actor for Reporter {
     type Args = (Self, broadcast::Receiver<GameEvent>);
     type Error = Infallible;
+
+    fn name() -> &'static str {
+        actor_name::<Self>()
+    }
 
     fn on_start(
         (reporter, events): Self::Args,

@@ -12,6 +12,7 @@ pub mod responses;
 pub mod scheduling;
 pub mod status;
 pub mod subscriptions;
+pub mod telemetry;
 #[cfg(test)]
 mod testing;
 pub mod zulip;

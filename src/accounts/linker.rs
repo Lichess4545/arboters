@@ -4,6 +4,7 @@ use kameo::message::{Context, Message};
 
 use crate::chat::{ChatUser, Conversation, Joined, Messenger, OutgoingMessage, WatchJoins};
 use crate::lichess;
+use crate::telemetry::{actor_name, cause_of};
 
 use super::{
     Accounts, ChatAccounts, Choice, EmailMatch, InboxUnavailable, LinkOutcome, Linking,
@@ -73,26 +74,29 @@ impl<A: Accounts, P: Players, C: ChatAccounts, M: Messenger> Linker<A, P, C, M> 
                 self.ask_to_link(&joined.user, unidentified_welcome).await;
             }
             Err(error) => {
-                tracing::warn!(error = %error, cause = ?std::error::Error::source(&error), user = joined.user.id.0, "could not find the player of a user who joined");
+                tracing::warn!(error = %error, error.cause = cause_of(&error), chat_user_id = joined.user.id.0, "could not find the player of a user who joined");
             }
         }
     }
 
     async fn identity_of(&self, joined: &Joined) -> Result<Identity, P::Error> {
-        let user = joined.user.id.0;
+        let chat_user_id = joined.user.id.0;
         let Some(email) = &joined.email else {
-            tracing::info!(user, "a user joined whose real email the bot cannot see");
+            tracing::info!(
+                chat_user_id,
+                "a user joined whose real email the bot cannot see"
+            );
             return Ok(Identity::Unknown);
         };
         match self.players.with_email(email).await? {
             EmailMatch::One(player) => Ok(Identity::Player(player)),
             EmailMatch::NoOne => {
-                tracing::info!(user, "no player has the email of a user who joined");
+                tracing::info!(chat_user_id, "no player has the email of a user who joined");
                 Ok(Identity::Unknown)
             }
             EmailMatch::Several => {
                 tracing::info!(
-                    user,
+                    chat_user_id,
                     "more than one player has the email of a user who joined"
                 );
                 Ok(Identity::Unknown)
@@ -104,14 +108,14 @@ impl<A: Accounts, P: Players, C: ChatAccounts, M: Messenger> Linker<A, P, C, M> 
         let link = match self.links.new_link(user).await {
             Ok(link) => link,
             Err(error) => {
-                tracing::error!(error = %error, cause = ?std::error::Error::source(&error), user = user.id.0, "could not open an account page for a user who joined unidentified");
+                tracing::error!(error = %error, error.cause = cause_of(&error), chat_user_id = user.id.0, "could not open an account page for a user who joined unidentified");
                 return;
             }
         };
         let conversation = Conversation::Direct { user_id: user.id };
         let welcome = OutgoingMessage::new(welcome(&link));
         if let Err(error) = self.messenger.send(&conversation, &welcome).await {
-            tracing::warn!(error = %error, cause = %error.cause, user = user.id.0, "could not welcome a user who joined unidentified");
+            tracing::warn!(error = %error, error.cause = cause_of(&error), chat_user_id = user.id.0, "could not welcome a user who joined unidentified");
         }
     }
 
@@ -124,24 +128,24 @@ impl<A: Accounts, P: Players, C: ChatAccounts, M: Messenger> Linker<A, P, C, M> 
             .await
         {
             Ok(LinkOutcome::OwnedByAnother) => {
-                tracing::info!(user = user.id.0, lichess = %player, "the Lichess account of a user who joined is linked to someone else");
+                tracing::info!(chat_user_id = user.id.0, lichess_user = %player, "the Lichess account of a user who joined is linked to someone else");
                 self.ask_to_link(user, unidentified_welcome).await;
             }
             Ok(LinkOutcome::OwnedByAnotherOnLeagueSite(account)) => {
-                tracing::info!(user = user.id.0, lichess = %player, "the league site links the Lichess account of a user who joined to someone else");
+                tracing::info!(chat_user_id = user.id.0, lichess_user = %player, "the league site links the Lichess account of a user who joined to someone else");
                 self.ask_to_link(user, |link| held_by_another_welcome(&account, link))
                     .await;
             }
             Ok(LinkOutcome::OldSlackAccountOnLeagueSite(account)) => {
-                tracing::info!(user = user.id.0, lichess = %player, "the league site still links the Lichess account of a user who joined to an old Slack account");
+                tracing::info!(chat_user_id = user.id.0, lichess_user = %player, "the league site still links the Lichess account of a user who joined to an old Slack account");
                 self.ask_to_link(user, |link| old_slack_account_welcome(&account, link))
                     .await;
             }
             Ok(outcome) => {
-                tracing::info!(user = user.id.0, lichess = %player, outcome = ?outcome, "linked the shared account of a user who joined");
+                tracing::info!(chat_user_id = user.id.0, lichess_user = %player, outcome = ?outcome, "linked the shared account of a user who joined");
             }
             Err(error) => {
-                tracing::error!(error = %error, cause = ?std::error::Error::source(&error), user = user.id.0, lichess = %player, "could not link a user who joined to their Lichess account");
+                tracing::error!(error = %error, error.cause = cause_of(&error), chat_user_id = user.id.0, lichess_user = %player, "could not link a user who joined to their Lichess account");
             }
         }
     }
@@ -150,6 +154,10 @@ impl<A: Accounts, P: Players, C: ChatAccounts, M: Messenger> Linker<A, P, C, M> 
 impl<A: Accounts, P: Players, C: ChatAccounts, M: Messenger> Actor for Linker<A, P, C, M> {
     type Args = (Self, Recipient<WatchJoins>);
     type Error = InboxUnavailable;
+
+    fn name() -> &'static str {
+        actor_name::<Self>()
+    }
 
     async fn on_start(
         (linker, inbox): Self::Args,

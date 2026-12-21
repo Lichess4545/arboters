@@ -11,6 +11,7 @@ use url::Url;
 
 use crate::chat::{ChatUserId, IncomingMessage, MessageId};
 use crate::commands::{Entry, Handling, Help, Listener, Section};
+use crate::telemetry::{actor_name, cause_of};
 
 use super::Config;
 use super::link::LinkMistake;
@@ -104,7 +105,7 @@ impl<R: Responses, L: MessageReader> ResponseCommands<R, L> {
             Action::Refused => Ok(REFUSAL.to_owned()),
         };
         Handling::answered(outcome.unwrap_or_else(|error| {
-            tracing::error!(error = %error, cause = ?std::error::Error::source(&error), "response command failed");
+            tracing::error!(error = %error, error.cause = cause_of(&error), "response command failed");
             FAILURE.to_owned()
         }))
     }
@@ -123,7 +124,7 @@ impl<R: Responses, L: MessageReader> ResponseCommands<R, L> {
                 return Ok("I can't read that message. It may have been deleted, or it may be in a private channel that I am not subscribed to.".to_owned());
             }
             Err(ReadError::Failed(cause)) => {
-                tracing::warn!(cause = %cause, message_id = source.0, "could not read a linked message");
+                tracing::warn!(error = %cause, error.cause = cause_of(&*cause), zulip_message_id = source.0, "could not read a linked message");
                 return Ok(FAILURE.to_owned());
             }
         };
@@ -252,6 +253,10 @@ impl<R: Responses, L: MessageReader> ResponseCommands<R, L> {
 impl<R: Responses, L: MessageReader> Actor for ResponseCommands<R, L> {
     type Args = Self;
     type Error = Infallible;
+
+    fn name() -> &'static str {
+        actor_name::<Self>()
+    }
 
     fn on_start(
         response_commands: Self,

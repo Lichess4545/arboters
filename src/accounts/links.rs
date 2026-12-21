@@ -12,6 +12,16 @@ pub enum Slot {
     Separate(League),
 }
 
+impl Slot {
+    #[must_use]
+    pub const fn league(&self) -> Option<&League> {
+        match self {
+            Self::Separate(league) => Some(league),
+            Self::Shared => None,
+        }
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Choice {
     SignedInAs(lichess::UserId),
