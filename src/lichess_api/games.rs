@@ -5,20 +5,19 @@ use reqwest::header::{ACCEPT, HeaderValue};
 use serde::Deserialize;
 use time::OffsetDateTime;
 
-use crate::lichess::game::{ImpossibleStatus, StatusName};
-use crate::lichess::{
-    Clock, Color, Game, GameId, GameState, GameStatus, Player, Speed, UserId, Variant,
-};
+use crate::game_monitor::{LichessError, PlayedGames};
+use crate::lichess::{Clock, Color, Game, GameId, GameState, Player, Speed, UserId, Variant};
 
-use super::Api;
+use super::Lichess;
+use super::status::{ImpossibleStatus, StatusName};
 
 const GAMES_USER_PATH: &str = "api/games/user/";
 const NDJSON: HeaderValue = HeaderValue::from_static("application/x-ndjson");
 
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub struct GamesUserQuery {
-    pub vs: UserId,
-    pub since: OffsetDateTime,
+struct GamesUserQuery {
+    vs: UserId,
+    since: OffsetDateTime,
 }
 
 impl GamesUserQuery {
@@ -38,7 +37,7 @@ const fn epoch_millis(at: OffsetDateTime) -> i128 {
 }
 
 #[derive(Debug, thiserror::Error)]
-pub enum GamesUserError {
+enum GamesUserError {
     #[error("rate limited by lichess")]
     RateLimited,
     #[error("lichess answered with status {0}")]
@@ -53,8 +52,36 @@ pub enum GamesUserError {
     },
 }
 
-impl Api {
-    pub async fn games_user(
+impl From<GamesUserError> for LichessError {
+    fn from(error: GamesUserError) -> Self {
+        match error {
+            GamesUserError::RateLimited => Self::RateLimited,
+            GamesUserError::Undecodable { .. } => Self::Undecodable(Box::new(error)),
+            GamesUserError::UnexpectedStatus(_) | GamesUserError::Request(_) => {
+                Self::Unavailable(Box::new(error))
+            }
+        }
+    }
+}
+
+impl PlayedGames for Lichess {
+    async fn between(
+        &self,
+        white: &UserId,
+        black: &UserId,
+        since: OffsetDateTime,
+        timeout: Duration,
+    ) -> Result<Vec<GameState>, LichessError> {
+        let query = GamesUserQuery {
+            vs: black.clone(),
+            since,
+        };
+        Ok(self.games_user(white, &query, timeout).await?)
+    }
+}
+
+impl Lichess {
+    async fn games_user(
         &self,
         username: &UserId,
         query: &GamesUserQuery,
@@ -137,7 +164,7 @@ impl TryFrom<ExportedGame> for GameState {
 
     fn try_from(game: ExportedGame) -> Result<Self, Self::Error> {
         Ok(Self {
-            status: GameStatus::new(game.status, game.winner)?,
+            status: game.status.with_winner(game.winner)?,
             game: Game {
                 id: game.id,
                 white: game.players.white.into(),

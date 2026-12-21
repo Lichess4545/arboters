@@ -16,6 +16,7 @@ use tokio::time::MissedTickBehavior;
 
 use crate::heltour::Heltour;
 use crate::lichess;
+use crate::lichess_api::Lichess;
 use crate::telemetry::actor_name;
 use crate::zulip;
 use checks::{Failure, Outcome};
@@ -75,7 +76,7 @@ pub struct HealthCheck {
     token_owner: watch::Sender<Option<lichess::UserId>>,
     pool: PgPool,
     heltour: Heltour,
-    lichess: Option<lichess::Api>,
+    lichess: Option<Lichess>,
     zulip: zulip::Api,
 }
 
@@ -85,7 +86,7 @@ impl HealthCheck {
         config: Config,
         pool: PgPool,
         heltour: Heltour,
-        lichess: Option<lichess::Api>,
+        lichess: Option<Lichess>,
         zulip: zulip::Api,
     ) -> Self {
         Self {

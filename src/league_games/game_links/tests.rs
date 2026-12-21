@@ -9,13 +9,14 @@ use super::*;
 use crate::chat::{ChannelName, ChatUserId, MessageText, TopicName};
 use crate::http_client;
 use crate::league_channels::{NewRegistration, Place, PostgresLeagueChannels};
+use crate::lichess_api::Lichess;
 use crate::testing::{Collector, alice_beat_bob, tag};
 
 const GAMES: &str = "lonewolf games";
 
 struct Harness {
     lichess: MockServer,
-    game_links: ActorRef<GameLinks<PostgresLeagueChannels>>,
+    game_links: ActorRef<GameLinks<PostgresLeagueChannels, Lichess>>,
     handed: mpsc::UnboundedReceiver<GameState>,
     asked: mpsc::UnboundedReceiver<GameAsked>,
 }
@@ -48,7 +49,7 @@ impl Harness {
             .await
             .unwrap();
         let site = Url::parse(&lichess.uri()).unwrap();
-        let api = lichess::Api::new(
+        let api = Lichess::new(
             http_client::new().unwrap(),
             http_client::without_redirects().unwrap(),
             &site,

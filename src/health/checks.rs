@@ -3,7 +3,7 @@ use sqlx::PgPool;
 use sqlx::postgres::{PgDatabaseError, PgSeverity};
 
 use crate::heltour::Heltour;
-use crate::lichess;
+use crate::lichess_api::Lichess;
 use crate::zulip;
 
 use super::TokenOwner;
@@ -46,7 +46,7 @@ pub async fn test_heltour_token(heltour: &Heltour) -> Result<(), Failure> {
     heltour.test_token().await.map_err(failed_request)
 }
 
-pub async fn lichess_token_owner(lichess: &lichess::Api) -> Result<TokenOwner, Failure> {
+pub async fn lichess_token_owner(lichess: &Lichess) -> Result<TokenOwner, Failure> {
     lichess
         .token_test()
         .await

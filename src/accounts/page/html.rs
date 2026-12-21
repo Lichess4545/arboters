@@ -1,6 +1,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use maud::{DOCTYPE, Markup, PreEscaped, html};
+use url::Url;
 
 use super::Outcome;
 use crate::accounts::{
@@ -106,7 +107,7 @@ pub fn accounts(
     owner: &ChatUser,
     token: &PageToken,
     accounts_page: &AccountsPage,
-    lichess: &lichess::Api,
+    lichess: &Url,
 ) -> Markup {
     let rows = &accounts_page.rows;
     page(
@@ -150,7 +151,7 @@ fn league_row(
     token: &PageToken,
     row: &Row,
     league_site: &BTreeMap<lichess::UserId, LeagueSiteStatus>,
-    lichess: &lichess::Api,
+    lichess: &Url,
 ) -> Markup {
     let slot = row.slot();
     html! {
@@ -170,7 +171,7 @@ fn league_row(
             @match row.holding() {
                 Holding::Linked { account, unlinking } => {
                     td {
-                        a href=(lichess.profile(account)) { (account) }
+                        a href=(account.profile(lichess)) { (account) }
                         @if let Some(status) = league_site.get(account) {
                             (league_site_status(account, *status))
                         }

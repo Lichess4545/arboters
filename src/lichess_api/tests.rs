@@ -1,16 +1,19 @@
 use std::collections::BTreeMap;
 use std::time::Duration;
 
+use futures::StreamExt;
 use reqwest::header::{ACCEPT, AUTHORIZATION, CONTENT_TYPE, USER_AGENT};
 use time::macros::datetime;
 use wiremock::matchers::{body_string, header, method, path, query_param};
 use wiremock::{Mock, MockBuilder, MockServer, ResponseTemplate};
 
 use super::*;
+use crate::accounts::SignIn;
+use crate::accounts::sign_in::{AuthorizationCode, ClientId, CodeVerifier, OAuthClient};
+use crate::game_monitor::{FeedEvent, GameFeeds, LichessError, PlayedGames};
 use crate::http_client;
-use crate::lichess::{
-    AccessToken, Account, AuthorizationCode, ClientId, CodeVerifier, GameId, GameState, OAuthClient,
-};
+use crate::league_games::Games;
+use crate::lichess::{GameId, GameState};
 use crate::testing::{alice_beat_bob, user_id, user_ids};
 
 const GAME_LINE: &str = r#"{"id":"g1","rated":true,"variant":"standard","speed":"classical","status":20,"statusName":"started","players":{"white":{"userId":"alice"},"black":{"userId":"bob"}}}"#;
@@ -19,14 +22,14 @@ const INACTIVITY_TIMEOUT: Duration = Duration::from_secs(60);
 const MAX_LINE_BYTES: usize = 1024;
 const TIMEOUT: Duration = Duration::from_secs(5);
 
-async fn lichess_answering(request: Mock, token: Option<&str>) -> (MockServer, Api) {
+async fn lichess_answering(request: Mock, token: Option<&str>) -> (MockServer, Lichess) {
     let server = MockServer::start().await;
     request.mount(&server).await;
     let site = Url::parse(&server.uri()).unwrap();
     let token = token.map(SecretString::from);
     (
         server,
-        Api::new(
+        Lichess::new(
             http_client::new().unwrap(),
             http_client::without_redirects().unwrap(),
             &site,
@@ -46,11 +49,11 @@ fn games_by_users() -> MockBuilder {
     Mock::given(method("POST")).and(path("/api/stream/games-by-users"))
 }
 
-async fn feed_streaming(body: String) -> (MockServer, GameFeed) {
+async fn feed_streaming(body: String) -> (MockServer, <Lichess as GameFeeds>::Feed) {
     let answer = games_by_users().respond_with(ResponseTemplate::new(200).set_body_string(body));
     let (server, lichess) = lichess_answering(answer, None).await;
     let feed = lichess
-        .stream_games_by_users(&user_ids(&["alice"]), INACTIVITY_TIMEOUT, MAX_LINE_BYTES)
+        .follow(&user_ids(&["alice"]), INACTIVITY_TIMEOUT, MAX_LINE_BYTES)
         .await
         .unwrap();
     (server, feed)
@@ -65,14 +68,14 @@ async fn connecting_posts_the_usernames_comma_separated_with_the_bearer_token_an
         .respond_with(ResponseTemplate::new(200));
     let (_server, lichess) = lichess_answering(request, Some("lip_secret")).await;
 
-    lichess
-        .stream_games_by_users(
+    let followed = lichess
+        .follow(
             &user_ids(&["alice", "bob"]),
             INACTIVITY_TIMEOUT,
             MAX_LINE_BYTES,
         )
-        .await
-        .unwrap();
+        .await;
+    assert!(followed.is_ok());
 }
 
 #[tokio::test]
@@ -81,9 +84,9 @@ async fn a_429_stream_answer_is_reported_as_rate_limited() {
     let (_server, lichess) = lichess_answering(answer, None).await;
     assert!(matches!(
         lichess
-            .stream_games_by_users(&user_ids(&["alice"]), INACTIVITY_TIMEOUT, MAX_LINE_BYTES)
+            .follow(&user_ids(&["alice"]), INACTIVITY_TIMEOUT, MAX_LINE_BYTES)
             .await,
-        Err(FeedError::RateLimited)
+        Err(LichessError::RateLimited)
     ));
 }
 
@@ -93,36 +96,30 @@ async fn any_other_failing_stream_answer_is_reported_as_unavailable() {
     let (_server, lichess) = lichess_answering(answer, None).await;
     assert!(matches!(
         lichess
-            .stream_games_by_users(&user_ids(&["alice"]), INACTIVITY_TIMEOUT, MAX_LINE_BYTES)
+            .follow(&user_ids(&["alice"]), INACTIVITY_TIMEOUT, MAX_LINE_BYTES)
             .await,
-        Err(FeedError::Unavailable(_))
+        Err(LichessError::Unavailable(_))
     ));
 }
 
 #[tokio::test]
 async fn a_game_line_streamed_by_lichess_is_a_game() {
     let (_server, mut feed) = feed_streaming(format!("{GAME_LINE}\n")).await;
-    assert!(matches!(
-        feed.next_event().await,
-        Some(Ok(FeedEvent::Game(_)))
-    ));
+    assert!(matches!(feed.next().await, Some(Ok(FeedEvent::Game(_)))));
 }
 
 #[tokio::test]
 async fn a_blank_keepalive_line_is_a_heartbeat() {
     let (_server, mut feed) = feed_streaming("\n".to_owned()).await;
-    assert!(matches!(
-        feed.next_event().await,
-        Some(Ok(FeedEvent::Heartbeat))
-    ));
+    assert!(matches!(feed.next().await, Some(Ok(FeedEvent::Heartbeat))));
 }
 
 #[tokio::test]
 async fn an_undecodable_line_is_an_error() {
     let (_server, mut feed) = feed_streaming(format!("{{garbage}}\n{GAME_LINE}\n")).await;
     assert!(matches!(
-        feed.next_event().await,
-        Some(Err(FeedError::Undecodable { line, .. })) if line == "{garbage}"
+        feed.next().await,
+        Some(Err(LichessError::Undecodable(error))) if error.to_string() == "could not read a lichess game: {garbage}"
     ));
 }
 
@@ -131,10 +128,8 @@ async fn an_oversized_line_is_an_error() {
     let oversized = "x".repeat(MAX_LINE_BYTES + 1);
     let (_server, mut feed) = feed_streaming(format!("{oversized}\n{GAME_LINE}\n")).await;
     assert!(matches!(
-        feed.next_event().await,
-        Some(Err(FeedError::LineTooLong {
-            max_bytes: MAX_LINE_BYTES
-        }))
+        feed.next().await,
+        Some(Err(LichessError::Undecodable(error))) if error.to_string() == format!("lichess sent a line longer than {MAX_LINE_BYTES} bytes")
     ));
 }
 
@@ -145,13 +140,13 @@ async fn a_stream_silent_for_the_inactivity_timeout_is_reported_inactive() {
     let (_server, lichess) = lichess_answering(silent, None).await;
     assert!(matches!(
         lichess
-            .stream_games_by_users(
+            .follow(
                 &user_ids(&["alice"]),
                 Duration::from_millis(50),
                 MAX_LINE_BYTES
             )
             .await,
-        Err(FeedError::Inactive(_))
+        Err(LichessError::Unavailable(error)) if error.to_string() == "lichess sent nothing for 50ms"
     ));
 }
 
@@ -159,12 +154,15 @@ fn games_of_alice() -> MockBuilder {
     Mock::given(method("GET")).and(path("/api/games/user/alice"))
 }
 
-async fn games_of_alice_against_bob(lichess: &Api) -> Result<Vec<GameState>, GamesUserError> {
-    let query = GamesUserQuery {
-        vs: user_id("bob"),
-        since: datetime!(2026-11-02 18:00:00.123 UTC),
-    };
-    lichess.games_user(&user_id("alice"), &query, TIMEOUT).await
+async fn games_of_alice_against_bob(lichess: &Lichess) -> Result<Vec<GameState>, LichessError> {
+    lichess
+        .between(
+            &user_id("alice"),
+            &user_id("bob"),
+            datetime!(2026-11-02 18:00:00.123 UTC),
+            TIMEOUT,
+        )
+        .await
 }
 
 #[tokio::test]
@@ -207,7 +205,7 @@ async fn an_undecodable_game_of_a_user_is_an_error() {
 
     assert!(matches!(
         games_of_alice_against_bob(&lichess).await,
-        Err(GamesUserError::Undecodable { line, .. }) if line == "{garbage}"
+        Err(LichessError::Undecodable(error)) if error.to_string() == "could not read a lichess game: {garbage}"
     ));
 }
 
@@ -218,7 +216,7 @@ async fn a_429_games_answer_is_reported_as_rate_limited() {
 
     assert!(matches!(
         games_of_alice_against_bob(&lichess).await,
-        Err(GamesUserError::RateLimited)
+        Err(LichessError::RateLimited)
     ));
 }
 
@@ -272,14 +270,14 @@ fn pairs(entries: &[(&str, &str)]) -> BTreeMap<String, String> {
 
 #[test]
 fn signing_in_sends_the_user_to_lichess_as_the_client_with_a_challenge_and_the_state() {
-    let lichess = Api::new(
+    let lichess = Lichess::new(
         http_client::new().unwrap(),
         http_client::without_redirects().unwrap(),
         &Url::parse("https://lichess.example.com").unwrap(),
         None,
     );
 
-    let authorization = lichess.oauth(&oauth_client());
+    let authorization = lichess.authorization(&oauth_client());
 
     let mut sent = form(authorization.url.query().unwrap().as_bytes());
     let challenge = sent.remove("code_challenge");
@@ -321,26 +319,26 @@ async fn a_code_exchange_does_not_follow_a_redirect() {
         .mount(&server)
         .await;
     let site = Url::parse(&server.uri()).unwrap();
-    let lichess = Api::new(
+    let lichess = Lichess::new(
         http_client::new().unwrap(),
         http_client::without_redirects().unwrap(),
         &site,
         None,
     );
 
-    let token = lichess
-        .token(
+    let account = lichess
+        .account_signed_in(
             &oauth_client(),
             &AuthorizationCode::new("liu_code"),
             &CodeVerifier::new("v1"),
         )
         .await;
 
-    assert!(token.is_err());
+    assert!(account.is_err());
 }
 
 #[tokio::test]
-async fn a_code_is_exchanged_with_its_verifier_for_the_token_that_reads_the_account() {
+async fn a_code_is_exchanged_with_its_verifier_for_a_token_that_reads_the_account_and_is_revoked() {
     let server = MockServer::start().await;
     let expected = pairs(&[
         ("grant_type", "authorization_code"),
@@ -370,16 +368,23 @@ async fn a_code_is_exchanged_with_its_verifier_for_the_token_that_reads_the_acco
         )
         .mount(&server)
         .await;
+    Mock::given(method("DELETE"))
+        .and(path("/api/token"))
+        .and(header(AUTHORIZATION, "Bearer lio_user"))
+        .respond_with(ResponseTemplate::new(204))
+        .expect(1)
+        .mount(&server)
+        .await;
     let site = Url::parse(&server.uri()).unwrap();
-    let lichess = Api::new(
+    let lichess = Lichess::new(
         http_client::new().unwrap(),
         http_client::without_redirects().unwrap(),
         &site,
         Some("lip_bot".into()),
     );
 
-    let token = lichess
-        .token(
+    let account = lichess
+        .account_signed_in(
             &oauth_client(),
             &AuthorizationCode::new("liu_code"),
             &CodeVerifier::new("v1"),
@@ -387,27 +392,7 @@ async fn a_code_is_exchanged_with_its_verifier_for_the_token_that_reads_the_acco
         .await
         .unwrap();
 
-    assert_eq!(
-        lichess.account(&token).await.unwrap(),
-        Account {
-            id: user_id("alice")
-        }
-    );
-}
-
-#[tokio::test]
-async fn a_token_is_revoked_by_deleting_it_with_itself() {
-    let request = Mock::given(method("DELETE"))
-        .and(path("/api/token"))
-        .and(header(AUTHORIZATION, "Bearer lio_user"))
-        .respond_with(ResponseTemplate::new(204))
-        .expect(1);
-    let (_server, lichess) = lichess_answering(request, Some("lip_bot")).await;
-    let token = AccessToken {
-        secret: SecretString::from("lio_user"),
-    };
-
-    lichess.delete_token(&token).await.unwrap();
+    assert_eq!(account, user_id("alice"));
 }
 
 #[tokio::test]
@@ -422,10 +407,7 @@ async fn a_game_is_exported_as_json_without_its_moves() {
     let (_server, lichess) = lichess_answering(request, None).await;
 
     assert_eq!(
-        lichess
-            .game_export(&GameId::new("g1"), TIMEOUT)
-            .await
-            .unwrap(),
+        lichess.state(&GameId::new("g1"), TIMEOUT).await.unwrap(),
         alice_beat_bob()
     );
 }

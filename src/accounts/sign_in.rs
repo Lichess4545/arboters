@@ -1,9 +1,7 @@
 use nutype::nutype;
-use secrecy::SecretString;
-use serde::Deserialize;
 use url::Url;
 
-use super::UserId;
+use crate::lichess;
 
 #[nutype(
     sanitize(trim),
@@ -34,12 +32,15 @@ pub struct Authorization {
     pub verifier: CodeVerifier,
 }
 
-#[derive(Debug)]
-pub struct AccessToken {
-    pub(super) secret: SecretString,
-}
+pub trait SignIn: Clone + Send + Sync + 'static {
+    type Error: std::error::Error + Send + Sync + 'static;
 
-#[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
-pub struct Account {
-    pub id: UserId,
+    fn authorization(&self, client: &OAuthClient) -> Authorization;
+
+    fn account_signed_in(
+        &self,
+        client: &OAuthClient,
+        code: &AuthorizationCode,
+        verifier: &CodeVerifier,
+    ) -> impl Future<Output = Result<lichess::UserId, Self::Error>> + Send;
 }

@@ -9,11 +9,11 @@ use oauth2::{
 };
 use secrecy::{ExposeSecret, SecretString};
 
-use crate::lichess::{
-    AccessToken, Authorization, AuthorizationCode, CodeVerifier, OAuthClient, State,
+use crate::accounts::sign_in::{
+    Authorization, AuthorizationCode, CodeVerifier, OAuthClient, State,
 };
 
-use super::Api;
+use super::Lichess;
 
 const OAUTH_PATH: &str = "oauth";
 const TOKEN_PATH: &str = "api/token";
@@ -22,15 +22,19 @@ const OAUTH_TIMEOUT: Duration = Duration::from_secs(10);
 type LichessOAuth =
     BasicClient<EndpointSet, EndpointNotSet, EndpointNotSet, EndpointNotSet, EndpointSet>;
 
+#[derive(Debug)]
+pub(super) struct AccessToken {
+    pub(super) secret: SecretString,
+}
+
 #[derive(Debug, thiserror::Error)]
 #[error("Lichess did not trade the authorization code for a token")]
 pub struct TokenError(
     #[from] RequestTokenError<HttpClientError<reqwest::Error>, BasicErrorResponse>,
 );
 
-impl Api {
-    #[must_use]
-    pub fn oauth(&self, client: &OAuthClient) -> Authorization {
+impl Lichess {
+    pub(super) fn oauth(&self, client: &OAuthClient) -> Authorization {
         let (challenge, verifier) = PkceCodeChallenge::new_random_sha256();
         let (url, state) = self
             .oauth_client(client)
@@ -44,7 +48,7 @@ impl Api {
         }
     }
 
-    pub async fn token(
+    pub(super) async fn token(
         &self,
         client: &OAuthClient,
         code: &AuthorizationCode,
@@ -62,7 +66,7 @@ impl Api {
     }
 
     #[expect(clippy::expect_used)]
-    pub async fn delete_token(&self, token: &AccessToken) -> reqwest::Result<()> {
+    pub(super) async fn delete_token(&self, token: &AccessToken) -> reqwest::Result<()> {
         self.http
             .delete(self.site.join(TOKEN_PATH).expect("constant path"))
             .timeout(OAUTH_TIMEOUT)

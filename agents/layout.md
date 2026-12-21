@@ -6,7 +6,8 @@ It contains: one line per module with what it owns.
 | Path | Owns |
 | --- | --- |
 | `src/chat/` | Chat concepts: users, conversations, messages, joins, sending messages, and reading small typos |
-| `src/lichess/` | Lichess's concepts, and every request to Lichess, including the OAuth sign-in |
+| `src/lichess/` | Lichess's concepts: its games, players, and settings, with no requests |
+| `src/lichess_api/` | The Lichess adapter: every request to Lichess, including the OAuth sign-in |
 | `src/commands/` | Handing each chat command to the domains that answer it, and keeping a reply's proposals until its sender confirms them |
 | `src/game_monitor/` | Fixtures in, game events out: finding a league's pairings among Lichess games, live and on recheck |
 | `src/health/` | Checking Postgres, heltour, Lichess, and Zulip, and publishing what it finds |

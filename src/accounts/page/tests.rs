@@ -14,6 +14,7 @@ use super::*;
 use crate::accounts::{Holding, NamedLeague, PostgresAccounts, Row, Rule, Sharing, Unlinking};
 use crate::chat::ChatUserId;
 use crate::http_client;
+use crate::lichess_api::Lichess;
 use crate::testing::{
     LeagueSite, accounts_config, chat_user, link, named_league, page_owner, public_url, rows,
     set_rule, shared_account, user_id,
@@ -100,10 +101,11 @@ impl Site {
     }
 
     fn router(&self) -> Router {
-        let lichess = lichess::Api::new(
+        let site = Url::parse(&self.lichess.uri()).unwrap();
+        let lichess = Lichess::new(
             http_client::new().unwrap(),
             http_client::without_redirects().unwrap(),
-            &Url::parse(&self.lichess.uri()).unwrap(),
+            &site,
             None,
         );
         let accounts = PostgresAccounts::new(self.pool.clone());
@@ -111,6 +113,7 @@ impl Site {
             accounts.clone(),
             Linking::new(accounts, self.chat_accounts),
             lichess,
+            site,
             &accounts_config(self.lifetime),
             OpenLeagues::new({
                 let open_leagues = self.open_leagues.clone();
@@ -432,7 +435,7 @@ async fn a_sign_in_is_finished_once(pool: PgPool) {
 async fn coming_back_with_a_state_no_sign_in_started_asks_lichess_nothing(pool: PgPool) {
     let site = Site::new(&pool).await;
     site.start_sign_in(SHARED).await;
-    let unknown = lichess::State::new("unknown");
+    let unknown = sign_in::State::new("unknown");
     let cookie = format!("{}={}", login_cookie_name(&unknown), unknown.as_ref());
 
     let answer = site.come_back(unknown.as_ref(), Some(&cookie)).await;

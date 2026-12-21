@@ -22,6 +22,7 @@ use crate::game_monitor::{
 };
 use crate::http_client;
 use crate::lichess::{Game, GameId, GameStatus};
+use crate::lichess_api::Lichess;
 use crate::testing::{Collector, alice_vs_bob, fixture, league, player, user_id, user_ids};
 
 const STARTED: &str = r#"{"id":"g1","rated":true,"variant":"standard","speed":"classical","status":20,"statusName":"started","players":{"white":{"userId":"alice"},"black":{"userId":"bob"}}}"#;
@@ -117,7 +118,7 @@ impl FakeLichess {
 struct Harness {
     lichess: FakeLichess,
     fixtures_store: PostgresFixturesStore,
-    monitor: ActorRef<GameMonitor<PostgresFixturesStore, PostgresPublishedEventsStore>>,
+    monitor: ActorRef<GameMonitor<Lichess, PostgresFixturesStore, PostgresPublishedEventsStore>>,
     events: broadcast::Receiver<GameEvent>,
     active_fixtures: watch::Receiver<Vec<Fixtures>>,
     connections: mpsc::UnboundedReceiver<StreamConnected>,
@@ -213,7 +214,7 @@ async fn harness_with_token(
     let (token_owner_sender, token_owner) = watch::channel(None);
     let fixtures_store = PostgresFixturesStore::new(pool.clone());
     let monitor = GameMonitor::new(
-        lichess::Api::new(
+        Lichess::new(
             http_client::new().unwrap(),
             http_client::without_redirects().unwrap(),
             &config.base_url,

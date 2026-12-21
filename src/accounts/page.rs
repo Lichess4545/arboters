@@ -9,15 +9,17 @@ use axum::response::{IntoResponse, Redirect, Response};
 use axum::routing::{get, post};
 use axum::{Form, Router};
 use serde::Deserialize;
+use url::Url;
 
 use crate::chat::ChatUser;
 use crate::game_monitor::{League, league};
-use crate::lichess::{self, Account, AuthorizationCode, CodeVerifier, OAuthClient};
+use crate::lichess;
 use crate::telemetry::cause_of;
 
 use super::{
     Accounts, AccountsError, ChatAccounts, Choice, Config, LinkOutcome, Linking, Login,
-    OpenLeagues, PageLink, PageLinks, PageToken, Slot, UnlinkOutcome,
+    OpenLeagues, PageLink, PageLinks, PageToken, SignIn, Slot, UnlinkOutcome,
+    sign_in::{self, AuthorizationCode, OAuthClient},
 };
 
 const PAGE_ROUTE: &str = "/accounts/{token}";
@@ -28,11 +30,12 @@ const SIGNED_IN_PATH: &str = "lichess/signed-in";
 const LOGIN_COOKIE: &str = "arboters_lichess_login";
 
 #[derive(Clone, Debug)]
-pub struct Pages<A, C> {
+pub struct Pages<A, C, S> {
     accounts: A,
     linking: Linking<A, C>,
     links: PageLinks<A>,
-    lichess: lichess::Api,
+    sign_in: S,
+    lichess: Url,
     client: OAuthClient,
     login_lifetime: Duration,
     open_leagues: OpenLeagues,
@@ -66,16 +69,8 @@ struct UseForm {
 
 #[derive(Debug, Deserialize)]
 struct SignedIn {
-    state: lichess::State,
+    state: sign_in::State,
     code: Option<AuthorizationCode>,
-}
-
-#[derive(Debug, thiserror::Error)]
-enum SignInFailed {
-    #[error(transparent)]
-    Token(#[from] lichess::TokenError),
-    #[error("Lichess did not tell which account the token belongs to")]
-    Account(#[from] reqwest::Error),
 }
 
 #[derive(Debug)]
@@ -85,12 +80,13 @@ enum Outcome {
     LichessFailed,
 }
 
-impl<A: Accounts, C: ChatAccounts> Pages<A, C> {
+impl<A: Accounts, C: ChatAccounts, S: SignIn> Pages<A, C, S> {
     #[must_use]
     pub fn new(
         accounts: A,
         linking: Linking<A, C>,
-        lichess: lichess::Api,
+        sign_in: S,
+        lichess: Url,
         config: &Config,
         open_leagues: OpenLeagues,
     ) -> Self {
@@ -102,6 +98,7 @@ impl<A: Accounts, C: ChatAccounts> Pages<A, C> {
             ),
             accounts,
             linking,
+            sign_in,
             lichess,
             client: OAuthClient {
                 id: config.lichess_client_id.clone(),
@@ -114,10 +111,10 @@ impl<A: Accounts, C: ChatAccounts> Pages<A, C> {
 
     pub fn router(self) -> Router {
         Router::new()
-            .route(PAGE_ROUTE, get(show::<A, C>).post(sign_in::<A, C>))
-            .route(UNLINK_ROUTE, post(unlink::<A, C>))
-            .route(USE_ROUTE, post(use_account::<A, C>))
-            .route(SIGNED_IN_ROUTE, get(signed_in::<A, C>))
+            .route(PAGE_ROUTE, get(show::<A, C, S>).post(sign_in::<A, C, S>))
+            .route(UNLINK_ROUTE, post(unlink::<A, C, S>))
+            .route(USE_ROUTE, post(use_account::<A, C, S>))
+            .route(SIGNED_IN_ROUTE, get(signed_in::<A, C, S>))
             .with_state(self)
     }
 
@@ -136,7 +133,7 @@ impl<A: Accounts, C: ChatAccounts> Pages<A, C> {
         let Some(owner) = self.accounts.page_owner(token).await? else {
             return Ok(expired());
         };
-        let authorization = self.lichess.oauth(&self.client);
+        let authorization = self.sign_in.authorization(&self.client);
         let login = Login {
             chat_user: owner,
             slot,
@@ -208,7 +205,7 @@ impl<A: Accounts, C: ChatAccounts> Pages<A, C> {
         Redirect::to(self.links.url(token).as_str()).into_response()
     }
 
-    fn login_cookie(&self, state: &lichess::State) -> String {
+    fn login_cookie(&self, state: &sign_in::State) -> String {
         format!(
             "{}={}; Path={}; Max-Age={}; HttpOnly; Secure; SameSite=Lax",
             login_cookie_name(state),
@@ -257,7 +254,11 @@ impl<A: Accounts, C: ChatAccounts> Pages<A, C> {
         login: &Login,
         code: &AuthorizationCode,
     ) -> Result<Outcome, AccountsError> {
-        let account = match self.account_signed_in(code, &login.verifier).await {
+        let account = match self
+            .sign_in
+            .account_signed_in(&self.client, code, &login.verifier)
+            .await
+        {
             Ok(account) => account,
             Err(error) => {
                 tracing::warn!(error = %error, error.cause = cause_of(&error), chat_user_id = login.chat_user.id.0, "could not read the Lichess account a user signed in with");
@@ -270,29 +271,16 @@ impl<A: Accounts, C: ChatAccounts> Pages<A, C> {
             .link(
                 login.chat_user.id,
                 &login.slot,
-                &Choice::SignedInAs(account.id),
+                &Choice::SignedInAs(account),
                 &open,
             )
             .await?;
         Ok(Outcome::Link(outcome))
     }
-
-    async fn account_signed_in(
-        &self,
-        code: &AuthorizationCode,
-        verifier: &CodeVerifier,
-    ) -> Result<Account, SignInFailed> {
-        let token = self.lichess.token(&self.client, code, verifier).await?;
-        let account = self.lichess.account(&token).await;
-        if let Err(error) = self.lichess.delete_token(&token).await {
-            tracing::warn!(error = %error, error.cause = cause_of(&error), "could not revoke the Lichess token of a user who signed in");
-        }
-        Ok(account?)
-    }
 }
 
-async fn show<A: Accounts, C: ChatAccounts>(
-    State(pages): State<Pages<A, C>>,
+async fn show<A: Accounts, C: ChatAccounts, S: SignIn>(
+    State(pages): State<Pages<A, C, S>>,
     Path(token): Path<PageToken>,
 ) -> Response {
     pages
@@ -301,8 +289,8 @@ async fn show<A: Accounts, C: ChatAccounts>(
         .unwrap_or_else(|error| failed(&error))
 }
 
-async fn sign_in<A: Accounts, C: ChatAccounts>(
-    State(pages): State<Pages<A, C>>,
+async fn sign_in<A: Accounts, C: ChatAccounts, S: SignIn>(
+    State(pages): State<Pages<A, C, S>>,
     Path(token): Path<PageToken>,
     Form(slot): Form<SlotForm>,
 ) -> Response {
@@ -312,8 +300,8 @@ async fn sign_in<A: Accounts, C: ChatAccounts>(
         .unwrap_or_else(|error| failed(&error))
 }
 
-async fn unlink<A: Accounts, C: ChatAccounts>(
-    State(pages): State<Pages<A, C>>,
+async fn unlink<A: Accounts, C: ChatAccounts, S: SignIn>(
+    State(pages): State<Pages<A, C, S>>,
     Path(token): Path<PageToken>,
     Form(slot): Form<SlotForm>,
 ) -> Response {
@@ -323,8 +311,8 @@ async fn unlink<A: Accounts, C: ChatAccounts>(
         .unwrap_or_else(|error| failed(&error))
 }
 
-async fn use_account<A: Accounts, C: ChatAccounts>(
-    State(pages): State<Pages<A, C>>,
+async fn use_account<A: Accounts, C: ChatAccounts, S: SignIn>(
+    State(pages): State<Pages<A, C, S>>,
     Path(token): Path<PageToken>,
     Form(form): Form<UseForm>,
 ) -> Response {
@@ -334,8 +322,8 @@ async fn use_account<A: Accounts, C: ChatAccounts>(
         .unwrap_or_else(|error| failed(&error))
 }
 
-async fn signed_in<A: Accounts, C: ChatAccounts>(
-    State(pages): State<Pages<A, C>>,
+async fn signed_in<A: Accounts, C: ChatAccounts, S: SignIn>(
+    State(pages): State<Pages<A, C, S>>,
     browser: HeaderMap,
     Query(signed_in): Query<SignedIn>,
 ) -> Response {
@@ -345,7 +333,7 @@ async fn signed_in<A: Accounts, C: ChatAccounts>(
         .unwrap_or_else(|error| failed(&error))
 }
 
-fn started_in(browser: &HeaderMap, state: &lichess::State) -> bool {
+fn started_in(browser: &HeaderMap, state: &sign_in::State) -> bool {
     browser
         .get_all(COOKIE)
         .iter()
@@ -355,7 +343,7 @@ fn started_in(browser: &HeaderMap, state: &lichess::State) -> bool {
         .any(|(name, value)| name == login_cookie_name(state) && value == state.as_ref())
 }
 
-fn login_cookie_name(state: &lichess::State) -> String {
+fn login_cookie_name(state: &sign_in::State) -> String {
     format!("{LOGIN_COOKIE}_{}", state.as_ref())
 }
 

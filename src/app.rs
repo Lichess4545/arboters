@@ -29,6 +29,7 @@ use crate::http_client;
 use crate::league_channels::{LeagueChannelCommands, PostgresLeagueChannels};
 use crate::league_games::{GameLinks, GameReport, Reporter};
 use crate::lichess;
+use crate::lichess_api::Lichess;
 use crate::responses::{PostgresResponses, Responder, ResponseCommands};
 use crate::scheduling::Scheduler;
 use crate::status::{Shutdown, Signal, Status};
@@ -157,8 +158,8 @@ fn reporter(
     ))
 }
 
-fn lichess_api(config: &lichess::Config, http: &reqwest::Client) -> reqwest::Result<lichess::Api> {
-    Ok(lichess::Api::new(
+fn lichess_api(config: &lichess::Config, http: &reqwest::Client) -> reqwest::Result<Lichess> {
+    Ok(Lichess::new(
         http.clone(),
         http_client::without_redirects()?,
         &config.base_url,
@@ -238,13 +239,14 @@ fn account_pages(
     config: &Config,
     pool: &PgPool,
     linking: &accounts::Linking<PostgresAccounts, Heltour>,
-    lichess: &lichess::Api,
+    lichess: &Lichess,
     active_leagues: &watch::Sender<ActiveLeagues>,
 ) -> Router {
     Pages::new(
         PostgresAccounts::new(pool.clone()),
         linking.clone(),
         lichess.clone(),
+        config.lichess.base_url.clone(),
         &config.accounts,
         open_for_linking(active_leagues.subscribe()),
     )
@@ -263,7 +265,7 @@ impl Checking {
         http: &reqwest::Client,
         pool: &PgPool,
         heltour: Heltour,
-        lichess: &lichess::Api,
+        lichess: &Lichess,
     ) -> Self {
         let health_check = HealthCheck::new(
             config.health,
@@ -300,20 +302,22 @@ impl Checking {
     }
 }
 
+type Monitor = GameMonitor<Lichess, PostgresFixturesStore, PostgresPublishedEventsStore>;
+
 struct Games {
-    monitor: ActorRef<GameMonitor<PostgresFixturesStore, PostgresPublishedEventsStore>>,
+    monitor: ActorRef<Monitor>,
     reporter: Option<ActorRef<Reporter>>,
-    game_links: ActorRef<GameLinks<PostgresLeagueChannels>>,
+    game_links: ActorRef<GameLinks<PostgresLeagueChannels, Lichess>>,
     sync: JoinHandle<()>,
-    rechecker: ActorRef<Rechecker<PostgresRecheckStore>>,
+    rechecker: ActorRef<Rechecker<Lichess, PostgresRecheckStore>>,
 }
 
 impl Games {
     async fn start(
         (config, pool, conversations): (&Config, &PgPool, &Conversations),
-        (heltour, lichess, active_leagues): (Heltour, lichess::Api, watch::Sender<ActiveLeagues>),
+        (heltour, lichess, active_leagues): (Heltour, Lichess, watch::Sender<ActiveLeagues>),
         (monitor, token_owner, reporter): (
-            GameMonitor<PostgresFixturesStore, PostgresPublishedEventsStore>,
+            Monitor,
             watch::Receiver<Option<lichess::UserId>>,
             Option<Reporter>,
         ),

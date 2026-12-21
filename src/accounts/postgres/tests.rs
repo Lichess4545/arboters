@@ -594,11 +594,11 @@ async fn opening_a_page_removes_the_expired_ones(pool: PgPool) {
 #[sqlx::test]
 async fn a_login_is_taken_once(pool: PgPool) {
     let accounts = PostgresAccounts::new(pool);
-    let state = lichess::State::new("s1");
+    let state = sign_in::State::new("s1");
     let login = Login {
         chat_user: alice(),
         slot: Slot::Separate(league("heltour", "team4545")),
-        verifier: lichess::CodeVerifier::new("v1"),
+        verifier: sign_in::CodeVerifier::new("v1"),
     };
     accounts
         .start_login(&state, &login, Duration::from_mins(15))
@@ -614,11 +614,11 @@ async fn a_login_is_taken_once(pool: PgPool) {
 #[sqlx::test]
 async fn an_expired_login_is_not_taken(pool: PgPool) {
     let accounts = PostgresAccounts::new(pool);
-    let state = lichess::State::new("s1");
+    let state = sign_in::State::new("s1");
     let login = Login {
         chat_user: alice(),
         slot: Slot::Separate(league("heltour", "team4545")),
-        verifier: lichess::CodeVerifier::new("v1"),
+        verifier: sign_in::CodeVerifier::new("v1"),
     };
     accounts
         .start_login(&state, &login, Duration::ZERO)
@@ -634,13 +634,13 @@ async fn starting_a_login_removes_the_expired_ones(pool: PgPool) {
     let login = Login {
         chat_user: alice(),
         slot: Slot::Shared,
-        verifier: lichess::CodeVerifier::new("v1"),
+        verifier: sign_in::CodeVerifier::new("v1"),
     };
     accounts
-        .start_login(&lichess::State::new("s1"), &login, Duration::ZERO)
+        .start_login(&sign_in::State::new("s1"), &login, Duration::ZERO)
         .await
         .unwrap();
-    let live = lichess::State::new("s2");
+    let live = sign_in::State::new("s2");
 
     accounts
         .start_login(&live, &login, Duration::from_mins(15))

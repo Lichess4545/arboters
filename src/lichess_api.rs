@@ -2,7 +2,8 @@ mod account;
 mod game_export;
 mod games;
 mod oauth;
-mod profile;
+mod sign_in;
+mod status;
 mod stream;
 mod token;
 
@@ -11,20 +12,19 @@ use secrecy::{ExposeSecret, SecretString};
 use url::Url;
 
 pub use game_export::GameExportError;
-pub use games::{GamesUserError, GamesUserQuery};
-pub use oauth::TokenError;
-pub use stream::{FeedError, FeedEvent, GameFeed};
+use oauth::{AccessToken, TokenError};
+pub use sign_in::SignInError;
 pub use token::TokenInfo;
 
 #[derive(Clone, Debug)]
-pub struct Api {
+pub struct Lichess {
     http: reqwest::Client,
     sign_in_http: reqwest::Client,
     site: Url,
     token: Option<SecretString>,
 }
 
-impl Api {
+impl Lichess {
     #[must_use]
     pub fn new(
         http: reqwest::Client,
