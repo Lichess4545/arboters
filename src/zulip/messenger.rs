@@ -43,10 +43,7 @@ impl Messenger for ZulipMessenger {
 }
 
 fn failure(conversation: &Conversation) -> impl Fn(ApiError) -> DeliveryError + '_ {
-    |error| DeliveryError {
-        conversation: conversation.clone(),
-        cause: Box::new(error),
-    }
+    |error| DeliveryError::new(conversation.clone(), error)
 }
 
 #[cfg(test)]

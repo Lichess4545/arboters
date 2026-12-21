@@ -4,9 +4,22 @@ use super::outgoing::OutgoingMessage;
 #[derive(Debug, thiserror::Error)]
 #[error("failed to deliver message to {conversation:?}")]
 pub struct DeliveryError {
-    pub conversation: Conversation,
+    conversation: Conversation,
     #[source]
-    pub cause: Box<dyn std::error::Error + Send + Sync>,
+    cause: Box<dyn std::error::Error + Send + Sync>,
+}
+
+impl DeliveryError {
+    #[must_use]
+    pub fn new(
+        conversation: Conversation,
+        cause: impl std::error::Error + Send + Sync + 'static,
+    ) -> Self {
+        Self {
+            conversation,
+            cause: Box::new(cause),
+        }
+    }
 }
 
 pub trait Messenger: Send + Sync + 'static {
