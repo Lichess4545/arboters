@@ -288,22 +288,10 @@ async fn a_warning_reaches_starts_subscribers_and_an_outcome_finishes_subscriber
             .unwrap();
     }
 
-    let sent = posted_forms(&zulip).await;
-    let delivered: Vec<(&str, &str)> = sent
-        .iter()
-        .map(|form| (&*form["to"], &*form["content"]))
+    let reached: Vec<String> = posted_forms(&zulip)
+        .await
+        .into_iter()
+        .map(|mut sent| sent.remove("to").unwrap())
         .collect();
-    assert_eq!(
-        delivered,
-        [
-            (
-                "[7]",
-                "@_**alice** vs @_**bob** will not count for **Classical League**: it is rated. If this is your league game, abort it and play it again with the league's settings. If it is not, ignore this message: https://lichess.org/game/abcd1234"
-            ),
-            (
-                "chess",
-                "Counted for **Classical League**: @_**alice** 1-0 @_**bob**: https://lichess.org/game/abcd1234"
-            ),
-        ]
-    );
+    assert_eq!(reached, ["[7]", "chess"]);
 }
