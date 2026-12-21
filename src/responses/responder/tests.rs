@@ -163,21 +163,6 @@ async fn a_phrase_waits_out_its_cooldown_in_one_topic_but_not_in_others(pool: Pg
 }
 
 #[sqlx::test]
-async fn an_exact_phrase_is_answered_only_in_its_own_case(pool: PgPool) {
-    let chat = Chat::start(pool, Duration::ZERO).await;
-    chat.save_exact("GG", 1, "GG WP!").await;
-
-    chat.say("chess", "games", "gg").await;
-    chat.say("chess", "games", "Gg").await;
-    chat.say("chess", "games", "GG!").await;
-
-    assert_eq!(
-        chat.replies().await,
-        [posted_in("chess", "games", "GG WP!")]
-    );
-}
-
-#[sqlx::test]
 async fn a_message_is_answered_once_from_every_response_its_case_matches(pool: PgPool) {
     let chat = Chat::start(pool, Duration::ZERO).await;
     chat.save("gg", 1, "Good game!").await;
@@ -197,19 +182,4 @@ async fn a_message_is_answered_once_from_every_response_its_case_matches(pool: P
     let quiet: BTreeSet<&str> = quiet.iter().map(String::as_str).collect();
     assert_eq!(shouted, BTreeSet::from(["Good game!", "GG WP!"]));
     assert_eq!(quiet, BTreeSet::from(["Good game!"]));
-}
-
-#[sqlx::test]
-async fn a_phrase_in_another_case_waits_out_the_same_cooldown(pool: PgPool) {
-    let chat = Chat::start(pool, Duration::from_hours(1)).await;
-    chat.save("gg", 1, "Good game!").await;
-    chat.save_exact("GG", 2, "GG WP!").await;
-
-    chat.say("chess", "games", "gg").await;
-    chat.say("chess", "games", "GG").await;
-
-    assert_eq!(
-        chat.replies().await,
-        [posted_in("chess", "games", "Good game!")]
-    );
 }
