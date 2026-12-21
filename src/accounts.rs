@@ -20,6 +20,7 @@ mod page_link;
 mod players;
 mod players_of;
 mod postgres;
+mod progress;
 mod rule_commands;
 mod rules;
 
@@ -37,6 +38,7 @@ pub use page::Pages;
 pub use page_link::{PageLink, PageLinks, PageToken};
 pub use players::{EmailMatch, Players};
 pub use postgres::PostgresAccounts;
+pub use progress::{LinkingProgress, LinkingStep};
 pub use rule_commands::{RuleCommand, RuleCommands};
 pub use rules::{LeagueRules, Rule, Rules, Sharing, Unlinking};
 

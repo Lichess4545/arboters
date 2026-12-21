@@ -5,7 +5,7 @@ It contains: one line per module with what it owns.
 
 | Path | Owns |
 | --- | --- |
-| `src/chat/` | Chat concepts: users, conversations, messages, joins, sending messages, and reading small typos |
+| `src/chat/` | Chat concepts: users, conversations, messages, joins and their announcements, sending messages, reactions, and reading small typos |
 | `src/lichess/` | Lichess's concepts, and every request to Lichess, including the OAuth sign-in |
 | `src/commands/` | Handing each chat command to the domains that answer it, and keeping a reply's proposals until its sender confirms them |
 | `src/game_monitor/` | Fixtures in, game events out: finding a league's pairings among Lichess games, live and on recheck |
@@ -17,6 +17,7 @@ It contains: one line per module with what it owns.
 | `src/league_channels/` | Which leagues a channel or topic is registered with, and for what |
 | `src/scheduling/` | When games are played: reading dates and times, and scheduling a pairing's game |
 | `src/league_games/` | Which games count for a league: reporting them, warning about and announcing them, and taking game links posted in a league's channels |
+| `src/signups/` | Showing, on the chat's announcement of each user who joins, how linking their account went |
 | `src/status/` | Posting startup, connection, health, and shutdown messages to the status channel |
 | `src/zulip/` | The Zulip adapter: every request to Zulip, sending messages, and the inbox that reads every event |
 | `src/app/` | Configuration, the database pool, telemetry, the metrics recorder, the HTTP server, and the wiring of every adapter and actor |

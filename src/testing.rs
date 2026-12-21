@@ -2,7 +2,7 @@ use std::net::Ipv4Addr;
 use std::time::Duration;
 
 use kameo::Actor;
-use kameo::actor::{ActorRef, Spawn};
+use kameo::actor::{ActorRef, Recipient, Spawn};
 use kameo::message::{Context, Message};
 use sqlx::PgPool;
 use tokio::sync::mpsc;
@@ -122,6 +122,35 @@ impl<T: Send + 'static> Message<T> for Collector<T> {
 
     async fn handle(&mut self, collected: T, _: &mut Context<Self, Self::Reply>) {
         self.0.send(collected).unwrap();
+    }
+}
+
+pub struct Collected<T: Send + 'static> {
+    collector: ActorRef<Collector<T>>,
+    received: mpsc::UnboundedReceiver<T>,
+}
+
+impl<T: Send + 'static> Collected<T> {
+    pub fn start() -> Self {
+        let (collecting, received) = mpsc::unbounded_channel();
+        Self {
+            collector: Collector::spawn(Collector(collecting)),
+            received,
+        }
+    }
+
+    pub fn recipient(&self) -> Recipient<T> {
+        self.collector.clone().recipient()
+    }
+
+    pub async fn all(mut self) -> Vec<T> {
+        self.collector.stop_gracefully().await.unwrap();
+        self.collector.wait_for_shutdown().await;
+        let mut all = Vec::new();
+        while let Ok(collected) = self.received.try_recv() {
+            all.push(collected);
+        }
+        all
     }
 }
 

@@ -10,6 +10,7 @@ pub mod league_games;
 pub mod lichess;
 pub mod responses;
 pub mod scheduling;
+pub mod signups;
 pub mod status;
 pub mod subscriptions;
 pub mod telemetry;

@@ -1,0 +1,27 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "\n            INSERT INTO sign_ups (chat_user_id, announcement_message_id, linking)\n            VALUES ($1, $2, $3)\n            ON CONFLICT (chat_user_id)\n            DO UPDATE SET\n                announcement_message_id = EXCLUDED.announcement_message_id,\n                linking = EXCLUDED.linking\n            ",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Int8",
+        "Int8",
+        {
+          "Custom": {
+            "name": "sign_up_linking",
+            "kind": {
+              "Enum": [
+                "automatic",
+                "waiting",
+                "by_hand"
+              ]
+            }
+          }
+        }
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "825470cf92d6efb8f06809a60ed2ba240fb8eea2d3bec8935f18b37af62afe72"
+}

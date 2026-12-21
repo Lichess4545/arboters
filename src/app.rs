@@ -32,6 +32,7 @@ use crate::league_games::{GameLinks, GameReport, Reporter};
 use crate::lichess;
 use crate::responses::{PostgresResponses, Responder, ResponseCommands};
 use crate::scheduling::Scheduler;
+use crate::signups::{PostgresSignUps, Reactor};
 use crate::status::{Shutdown, Signal, Status};
 use crate::subscriptions::{Notifier, PostgresSubscriptions, SubscriptionCommands};
 use crate::telemetry::cause_of;
@@ -83,7 +84,7 @@ pub async fn run(config: Config) -> anyhow::Result<()> {
         &messenger,
     );
     let accounts = accounts::Linking::new(PostgresAccounts::new(pool.clone()), heltour.clone());
-    let joins = (&heltour, open_for_linking(active_leagues.subscribe()));
+    let joins = (&heltour, &pool, &active_leagues);
     let linking = Linking::start(link_commands, &accounts, joins, &messenger, &conversations);
     let monitor = game_monitor(&config, &pool, &lichess_api, &status);
     let notifier = Notifier::new(subscriptions.clone(), messenger.clone(), lichess.clone());
@@ -99,7 +100,7 @@ pub async fn run(config: Config) -> anyhow::Result<()> {
         &active_leagues,
     )
     .await;
-    let account_pages = account_pages(&config, &pool, &accounts, &lichess_api, &active_leagues);
+    let account_pages = linking.pages(&config, &pool, &accounts, &lichess_api, &active_leagues);
     let mut games = Games::start(
         (&config, &pool, &conversations),
         (heltour, lichess_api, active_leagues),
@@ -250,23 +251,6 @@ fn open_for_linking(active_leagues: watch::Receiver<ActiveLeagues>) -> OpenLeagu
             })
             .collect()
     })
-}
-
-fn account_pages(
-    config: &Config,
-    pool: &PgPool,
-    linking: &accounts::Linking<PostgresAccounts, Heltour>,
-    lichess: &lichess::Api,
-    active_leagues: &watch::Sender<ActiveLeagues>,
-) -> Router {
-    Pages::new(
-        PostgresAccounts::new(pool.clone()),
-        linking.clone(),
-        lichess.clone(),
-        &config.accounts,
-        open_for_linking(active_leagues.subscribe()),
-    )
-    .router()
 }
 
 fn start_health(
@@ -633,6 +617,7 @@ impl Responding {
 struct Linking {
     commands: ActorRef<LinkCommands<PostgresAccounts>>,
     linker: ActorRef<Linker<PostgresAccounts, Heltour, Heltour, ZulipMessenger>>,
+    reactor: ActorRef<Reactor<PostgresSignUps, ZulipMessenger>>,
 }
 
 impl Linking {
@@ -642,17 +627,22 @@ impl Linking {
             PageLinks<PostgresAccounts>,
         ),
         linking: &accounts::Linking<PostgresAccounts, Heltour>,
-        (heltour, open_leagues): (&Heltour, OpenLeagues),
+        (heltour, pool, active_leagues): (&Heltour, &PgPool, &watch::Sender<ActiveLeagues>),
         messenger: &ZulipMessenger,
         conversations: &Conversations,
     ) -> Self {
+        let reactor = Reactor::spawn((
+            Reactor::new(PostgresSignUps::new(pool.clone()), messenger.clone()),
+            conversations.inbox.clone().recipient(),
+        ));
         let linker = Linker::spawn((
             Linker::new(
                 linking.clone(),
                 links,
                 heltour.clone(),
-                open_leagues,
+                open_for_linking(active_leagues.subscribe()),
                 messenger.clone(),
+                reactor.clone().recipient(),
             ),
             conversations.inbox.clone().recipient(),
         ));
@@ -662,18 +652,43 @@ impl Linking {
             reason = "known deviation, detached timer tasks: `app` also starts `Linking::fill_league_site` with a `tokio::spawn` whose handle it drops: agents/architecture/known-deviations.md"
         )]
         tokio::spawn(async move { filling.fill_league_site().await });
-        Self { commands, linker }
+        Self {
+            commands,
+            linker,
+            reactor,
+        }
+    }
+
+    fn pages(
+        &self,
+        config: &Config,
+        pool: &PgPool,
+        linking: &accounts::Linking<PostgresAccounts, Heltour>,
+        lichess: &lichess::Api,
+        active_leagues: &watch::Sender<ActiveLeagues>,
+    ) -> Router {
+        Pages::new(
+            PostgresAccounts::new(pool.clone()),
+            linking.clone(),
+            lichess.clone(),
+            &config.accounts,
+            open_for_linking(active_leagues.subscribe()),
+            self.reactor.clone().recipient(),
+        )
+        .router()
     }
 
     async fn stopped(&self) -> anyhow::Error {
         tokio::select! {
             () = self.commands.wait_for_shutdown() => anyhow::anyhow!("link commands stopped unexpectedly"),
             () = self.linker.wait_for_shutdown() => anyhow::anyhow!("linker stopped unexpectedly"),
+            () = self.reactor.wait_for_shutdown() => anyhow::anyhow!("sign-up reactor stopped unexpectedly"),
         }
     }
 
     async fn stop(&self) {
         stop(&self.linker).await;
+        stop(&self.reactor).await;
         stop(&self.commands).await;
     }
 }

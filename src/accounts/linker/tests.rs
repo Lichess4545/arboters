@@ -11,14 +11,14 @@ use wiremock::{Mock, MockServer, ResponseTemplate};
 
 use super::*;
 use crate::accounts::{
-    Holding, LeagueName, NamedLeague, PageLinks, PostgresAccounts, Row, Rule, Sharing, Slot,
-    Unlinking,
+    Holding, LeagueName, LinkingStep, NamedLeague, PageLinks, PostgresAccounts, Row, Rule, Sharing,
+    Slot, Unlinking,
 };
 use crate::chat::{ChatUserId, Email};
 use crate::game_monitor::http_client;
 use crate::testing::{
-    Collector, chat_user, heltour_at, league, link, named_league, page_owner, public_url, rows,
-    set_rule, shared_account, user_id,
+    Collected, Collector, chat_user, heltour_at, league, link, named_league, page_owner,
+    public_url, rows, set_rule, shared_account, user_id,
 };
 use crate::zulip::{self, BotEmail, InboxConfig, ZulipMessenger};
 
@@ -84,8 +84,26 @@ fn messenger_for(zulip: &MockServer) -> ZulipMessenger {
     ZulipMessenger::new(http_client().unwrap(), &config)
 }
 
+struct Welcome {
+    sent: Vec<Form>,
+    reported: Vec<LinkingProgress>,
+}
+
 async fn join(pool: &PgPool, heltour: &MockServer, email: Option<&str>) -> Vec<Form> {
+    join_while_open(pool, heltour, email, open_leagues)
+        .await
+        .sent
+}
+
+async fn join_reporting(pool: &PgPool, heltour: &MockServer, email: Option<&str>) -> Welcome {
     join_while_open(pool, heltour, email, open_leagues).await
+}
+
+fn newcomer_progress(step: LinkingStep) -> LinkingProgress {
+    LinkingProgress {
+        chat_user: NEWCOMER,
+        step,
+    }
 }
 
 async fn join_while_open(
@@ -93,16 +111,18 @@ async fn join_while_open(
     heltour: &MockServer,
     email: Option<&str>,
     open: fn() -> Vec<NamedLeague>,
-) -> Vec<Form> {
+) -> Welcome {
     let zulip = zulip_accepting_messages().await;
     let accounts = PostgresAccounts::new(pool.clone());
     let links = PageLinks::new(accounts.clone(), public_url(), Duration::from_mins(15));
+    let progress = Collected::start();
     let linker = Linker::new(
         Linking::new(accounts, heltour_at(heltour)),
         links,
         heltour_at(heltour),
         OpenLeagues::new(open),
         messenger_for(&zulip),
+        progress.recipient(),
     );
     let (watches, mut watching) = mpsc::unbounded_channel();
     let inbox = Collector::spawn(Collector(watches));
@@ -115,7 +135,10 @@ async fn join_while_open(
         })
         .await
         .unwrap();
-    sent_messages(&zulip).await
+    Welcome {
+        sent: sent_messages(&zulip).await,
+        reported: progress.all().await,
+    }
 }
 
 async fn sent_messages(zulip: &MockServer) -> Vec<Form> {
@@ -158,13 +181,17 @@ async fn a_user_who_joins_with_a_players_email_shares_that_players_account_and_i
 ) {
     let heltour = heltour_answering(alice_found()).await;
 
-    let sent = join(&pool, &heltour, Some("alice@example.com")).await;
+    let welcome = join_reporting(&pool, &heltour, Some("alice@example.com")).await;
 
     assert_eq!(
         shared_account(&pool, NEWCOMER).await,
         Some(user_id("alice"))
     );
-    assert_eq!(sent, Vec::<Form>::new());
+    assert_eq!(welcome.sent, Vec::<Form>::new());
+    assert_eq!(
+        welcome.reported,
+        vec![newcomer_progress(LinkingStep::LinkedOnJoining)]
+    );
 }
 
 #[sqlx::test]
@@ -243,9 +270,13 @@ async fn a_user_who_joins_with_an_email_several_players_have_is_sent_a_link_to_l
 async fn a_user_who_joins_without_a_real_email_is_sent_a_link_to_link_their_account(pool: PgPool) {
     let heltour = heltour_refusing(404).await;
 
-    let sent = join(&pool, &heltour, None).await;
+    let welcome = join_reporting(&pool, &heltour, None).await;
 
-    assert_asked_to_link(&pool, &sent).await;
+    assert_asked_to_link(&pool, &welcome.sent).await;
+    assert_eq!(
+        welcome.reported,
+        vec![newcomer_progress(LinkingStep::SentLinkOnJoining)]
+    );
 }
 
 #[sqlx::test]

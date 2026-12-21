@@ -2,13 +2,15 @@ use kameo::Actor;
 use kameo::actor::{ActorRef, Recipient};
 use kameo::message::{Context, Message};
 
-use crate::chat::{ChatUser, Conversation, Joined, Messenger, OutgoingMessage, WatchJoins};
+use crate::chat::{
+    ChatUser, ChatUserId, Conversation, Joined, Messenger, OutgoingMessage, WatchJoins,
+};
 use crate::lichess;
 use crate::telemetry::{actor_name, cause_of};
 
 use super::{
     Accounts, ChatAccounts, Choice, EmailMatch, InboxUnavailable, LinkOutcome, Linking,
-    OpenLeagues, PageLink, PageLinks, Players, Slot, metrics,
+    LinkingProgress, LinkingStep, OpenLeagues, PageLink, PageLinks, Players, Slot, metrics,
 };
 
 fn unidentified_welcome(link: &PageLink) -> String {
@@ -50,6 +52,7 @@ pub struct Linker<A, P, C, M> {
     players: P,
     open_leagues: OpenLeagues,
     messenger: M,
+    progress: Recipient<LinkingProgress>,
 }
 
 enum Identity {
@@ -65,6 +68,7 @@ impl<A: Accounts, P: Players, C: ChatAccounts, M: Messenger> Linker<A, P, C, M> 
         players: P,
         open_leagues: OpenLeagues,
         messenger: M,
+        progress: Recipient<LinkingProgress>,
     ) -> Self {
         Self {
             linking,
@@ -72,6 +76,7 @@ impl<A: Accounts, P: Players, C: ChatAccounts, M: Messenger> Linker<A, P, C, M> 
             players,
             open_leagues,
             messenger,
+            progress,
         }
     }
 
@@ -130,6 +135,15 @@ impl<A: Accounts, P: Players, C: ChatAccounts, M: Messenger> Linker<A, P, C, M> 
         let welcome = OutgoingMessage::new(welcome(&link));
         if let Err(error) = self.messenger.send(&conversation, &welcome).await {
             tracing::warn!(error = %error, error.cause = cause_of(&error), chat_user_id = user.id.0, "could not welcome a user who joined unidentified");
+            return;
+        }
+        self.report(user.id, LinkingStep::SentLinkOnJoining).await;
+    }
+
+    async fn report(&self, chat_user: ChatUserId, step: LinkingStep) {
+        let progress = LinkingProgress { chat_user, step };
+        if let Err(error) = self.progress.tell(progress).await {
+            tracing::warn!(error = %error, error.cause = cause_of(&error), chat_user_id = chat_user.0, "could not report how a user who joined was linked");
         }
     }
 
@@ -157,6 +171,7 @@ impl<A: Accounts, P: Players, C: ChatAccounts, M: Messenger> Linker<A, P, C, M> 
             }
             Ok(LinkOutcome::Linked(_) | LinkOutcome::AlreadyLinked) => {
                 tracing::info!(chat_user_id = user.id.0, lichess_user = %player, "linked the shared account of a user who joined");
+                self.report(user.id, LinkingStep::LinkedOnJoining).await;
             }
             Ok(LinkOutcome::NotOffered) => {
                 tracing::info!(chat_user_id = user.id.0, lichess_user = %player, "the shared account of a user who joined was not offered for linking");
