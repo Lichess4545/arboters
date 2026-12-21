@@ -12,7 +12,7 @@ use crate::responses::PostgresResponses;
 use crate::responses::model::NewResponse;
 use crate::responses::phrase::{Matching, Phrase};
 use crate::testing::{
-    Form, MODERATOR, collector, fields, messenger_at, overheard, posted_forms,
+    Form, MODERATOR, collector, messenger_at, overheard, posted_forms, posted_in,
     zulip_accepting_messages,
 };
 use crate::zulip::ZulipMessenger;
@@ -21,15 +21,6 @@ struct Chat {
     responder: ActorRef<Responder<PostgresResponses, ZulipMessenger>>,
     responses: PostgresResponses,
     zulip: MockServer,
-}
-
-fn posted(channel: &str, topic: &str, content: &str) -> Form {
-    fields(&[
-        ("type", "channel"),
-        ("to", channel),
-        ("topic", topic),
-        ("content", content),
-    ])
 }
 
 impl Chat {
@@ -106,7 +97,7 @@ async fn a_phrase_in_a_channel_message_is_answered_in_the_same_topic(pool: PgPoo
 
     assert_eq!(
         chat.replies().await,
-        [posted("chess", "games", "Good game!")]
+        [posted_in("chess", "games", "Good game!")]
     );
 }
 
@@ -165,8 +156,8 @@ async fn a_phrase_waits_out_its_cooldown_in_one_topic_but_not_in_others(pool: Pg
     assert_eq!(
         chat.replies().await,
         [
-            posted("chess", "games", "Good game!"),
-            posted("chess", "round 2", "Good game!"),
+            posted_in("chess", "games", "Good game!"),
+            posted_in("chess", "round 2", "Good game!"),
         ]
     );
 }
@@ -180,7 +171,10 @@ async fn an_exact_phrase_is_answered_only_in_its_own_case(pool: PgPool) {
     chat.say("chess", "games", "Gg").await;
     chat.say("chess", "games", "GG!").await;
 
-    assert_eq!(chat.replies().await, [posted("chess", "games", "GG WP!")]);
+    assert_eq!(
+        chat.replies().await,
+        [posted_in("chess", "games", "GG WP!")]
+    );
 }
 
 #[sqlx::test]
@@ -216,6 +210,6 @@ async fn a_phrase_in_another_case_waits_out_the_same_cooldown(pool: PgPool) {
 
     assert_eq!(
         chat.replies().await,
-        [posted("chess", "games", "Good game!")]
+        [posted_in("chess", "games", "Good game!")]
     );
 }

@@ -314,6 +314,15 @@ pub fn fields(pairs: &[(&str, &str)]) -> Form {
         .collect()
 }
 
+pub fn posted_in(channel: &str, topic: &str, content: &str) -> Form {
+    fields(&[
+        ("type", "channel"),
+        ("to", channel),
+        ("topic", topic),
+        ("content", content),
+    ])
+}
+
 pub async fn posted_forms(server: &MockServer) -> Vec<Form> {
     server
         .received_requests()

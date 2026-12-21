@@ -1,5 +1,3 @@
-use std::sync::{Arc, Mutex};
-
 use kameo::actor::Spawn;
 use serde_json::{Value, json};
 use sqlx::PgPool;
@@ -9,37 +7,19 @@ use wiremock::{Mock, MockServer, ResponseTemplate};
 
 use super::*;
 use crate::accounts::{PostgresAccounts, Rule, Sharing, Slot};
-use crate::chat::{ChannelName, DeliveryError, Role};
+use crate::chat::{ChannelName, Role};
 use crate::commands::UNRECOGNIZED;
 use crate::heltour::Heltour;
 use crate::league_channels::{NewRegistration, Place, PostgresLeagueChannels};
 use crate::testing::{
     Form, MEMBER, StartedCommands, active_leagues, clock, collector, commands, direct, fields,
-    heltour_at, heltour_league, link, named_league, overheard, posted_forms, reply, said, set_rule,
-    tag, topic, user_id,
+    heltour_at, heltour_league, link, messenger_at, named_league, overheard, posted_forms,
+    posted_in, reply, said, set_rule, tag, topic, user_id, zulip_accepting_messages,
 };
+use crate::zulip::ZulipMessenger;
 
 const PLAYER: ChatUserId = MEMBER;
 const SCHEDULED: &str = r#"{"updated": 1, "reversed": false, "white": "alice", "black": "bob", "game_link_changed": false, "result_changed": false}"#;
-
-#[derive(Clone, Debug, Default)]
-struct RecordingMessenger {
-    deliveries: Arc<Mutex<Vec<(Conversation, String)>>>,
-}
-
-impl Messenger for RecordingMessenger {
-    fn send(
-        &self,
-        conversation: &Conversation,
-        message: &OutgoingMessage,
-    ) -> impl Future<Output = Result<(), DeliveryError>> + Send {
-        self.deliveries
-            .lock()
-            .unwrap()
-            .push((conversation.clone(), message.markdown().to_owned()));
-        std::future::ready(Ok(()))
-    }
-}
 
 fn league(tag_name: &str, name: &str, minutes: u32) -> League {
     heltour_league(tag_name, name, Some(clock(minutes, minutes)))
@@ -79,11 +59,11 @@ impl Round {
 
 struct Chat {
     scheduler:
-        ActorRef<Scheduler<PostgresLeagueChannels, Heltour, PostgresAccounts, RecordingMessenger>>,
+        ActorRef<Scheduler<PostgresLeagueChannels, Heltour, PostgresAccounts, ZulipMessenger>>,
     pool: PgPool,
     commands: StartedCommands,
     channels: PostgresLeagueChannels,
-    messenger: RecordingMessenger,
+    zulip: MockServer,
     heltour: MockServer,
     round: Round,
     announced: mpsc::UnboundedReceiver<GameScheduled>,
@@ -119,7 +99,7 @@ impl Chat {
             league("team4545", "Team 4545 League", 45),
         ]);
         let channels = PostgresLeagueChannels::new(pool.clone());
-        let messenger = RecordingMessenger::default();
+        let zulip = zulip_accepting_messages().await;
         let (inbox, mut overhearing) = collector::<Overhear>();
         let (announcements, announced) = collector();
         let scheduler = Scheduler::spawn((
@@ -127,7 +107,7 @@ impl Chat {
                 channels.clone(),
                 heltour_at(&heltour),
                 PostgresAccounts::new(pool.clone()),
-                messenger.clone(),
+                messenger_at(&zulip),
                 active_leagues,
                 announcements,
             ),
@@ -140,7 +120,7 @@ impl Chat {
             pool,
             commands,
             channels,
-            messenger,
+            zulip,
             heltour,
             round,
             announced,
@@ -202,8 +182,8 @@ impl Chat {
         link(&self.pool, PLAYER, &Slot::Shared, account, &[]).await;
     }
 
-    fn delivered(&self) -> Vec<(Conversation, String)> {
-        self.messenger.deliveries.lock().unwrap().clone()
+    async fn delivered(&self) -> Vec<Form> {
+        posted_forms(&self.zulip).await
     }
 
     async fn schedules_sent(&self) -> Vec<Form> {
@@ -280,10 +260,11 @@ async fn a_message_overheard_in_a_registered_channel_is_scheduled_and_answered_t
     chat.overhear("lonewolf", "round 7", &text).await;
 
     assert_eq!(
-        chat.delivered(),
-        [(
-            topic("lonewolf", "round 7"),
-            scheduled_reply("alice", "bob", "Lone Wolf", &date, &text)
+        chat.delivered().await,
+        [posted_in(
+            "lonewolf",
+            "round 7",
+            &scheduled_reply("alice", "bob", "Lone Wolf", &date, &text)
         )]
     );
 }
@@ -338,7 +319,7 @@ async fn messages_overheard_elsewhere_or_without_a_schedule_get_no_answer(pool: 
     chat.overhear("lonewolf", "round 7", &format!("alice v erin {date} 18:00"))
         .await;
 
-    assert_eq!(chat.delivered(), []);
+    assert_eq!(chat.delivered().await, []);
     assert_eq!(chat.schedules_sent().await, Vec::<Form>::new());
 }
 
@@ -355,10 +336,11 @@ async fn an_overheard_schedule_of_players_who_are_not_paired_is_answered(pool: P
     .await;
 
     assert_eq!(
-        chat.delivered(),
-        [(
-            topic("lonewolf", "round 7"),
-            "I couldn't find your pairing in **Lone Wolf**. Name both players by their Lichess usernames, like `<white> v <black> wed 18:00`.".to_owned()
+        chat.delivered().await,
+        [posted_in(
+            "lonewolf",
+            "round 7",
+            "I couldn't find your pairing in **Lone Wolf**. Name both players by their Lichess usernames, like `<white> v <black> wed 18:00`."
         )]
     );
 }
@@ -549,10 +531,11 @@ async fn a_time_alone_in_a_registered_channel_schedules_the_pairing_of_the_sende
     chat.overhear("lonewolf", "round 7", &text).await;
 
     assert_eq!(
-        chat.delivered(),
-        [(
-            topic("lonewolf", "round 7"),
-            scheduled_reply("alice", "bob", "Lone Wolf", &date, &text)
+        chat.delivered().await,
+        [posted_in(
+            "lonewolf",
+            "round 7",
+            &scheduled_reply("alice", "bob", "Lone Wolf", &date, &text)
         )]
     );
     let sent = chat.schedules_sent().await;
@@ -632,10 +615,11 @@ async fn a_time_alone_from_a_sender_without_a_linked_account_points_to_link(pool
     .await;
 
     assert_eq!(
-        chat.delivered(),
-        [(
-            topic("lonewolf", "round 7"),
-            "I don't know which Lichess account you play **Lone Wolf** with, so I can't find your pairing. Send me `link` in a direct message to link your account, or name both players, like `<white> v <black> wed 18:00`.".to_owned()
+        chat.delivered().await,
+        [posted_in(
+            "lonewolf",
+            "round 7",
+            "I don't know which Lichess account you play **Lone Wolf** with, so I can't find your pairing. Send me `link` in a direct message to link your account, or name both players, like `<white> v <black> wed 18:00`."
         )]
     );
     assert_eq!(chat.schedules_sent().await, Vec::<Form>::new());
@@ -655,10 +639,11 @@ async fn a_time_alone_from_a_sender_without_a_pairing_is_answered(pool: PgPool) 
     .await;
 
     assert_eq!(
-        chat.delivered(),
-        [(
-            topic("lonewolf", "round 7"),
-            "erin, the Lichess account you play **Lone Wolf** with, has no pairing in the current round.".to_owned()
+        chat.delivered().await,
+        [posted_in(
+            "lonewolf",
+            "round 7",
+            "erin, the Lichess account you play **Lone Wolf** with, has no pairing in the current round."
         )]
     );
 }
@@ -677,10 +662,11 @@ async fn a_time_alone_where_two_leagues_are_registered_asks_which_one(pool: PgPo
     chat.overhear("scheduling", "general", "wed 18:00").await;
 
     assert_eq!(
-        chat.delivered(),
-        [(
-            topic("scheduling", "general"),
-            "I can't tell whether this is for **Lone Wolf** or **Team 4545 League**. Try `wed 18:00 in lonewolf` or `wed 18:00 in team4545`.".to_owned()
+        chat.delivered().await,
+        [posted_in(
+            "scheduling",
+            "general",
+            "I can't tell whether this is for **Lone Wolf** or **Team 4545 League**. Try `wed 18:00 in lonewolf` or `wed 18:00 in team4545`."
         )]
     );
 }
