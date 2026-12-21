@@ -1,0 +1,17 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "\n            WITH expired AS (\n                DELETE FROM pending_confirmations WHERE expires_at <= now() AND message_id <> $1\n            )\n            INSERT INTO pending_confirmations (message_id, chat_user_id, proposals, expires_at)\n            VALUES ($1, $2, $3, now() + $4)\n            ON CONFLICT (message_id) DO UPDATE SET\n                chat_user_id = EXCLUDED.chat_user_id,\n                proposals = EXCLUDED.proposals,\n                expires_at = EXCLUDED.expires_at\n            ",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Int8",
+        "Int8",
+        "Jsonb",
+        "Interval"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "a7bddb2cebab5e2c66179a608b53245938b006c892dc7f606a30851b36a01171"
+}

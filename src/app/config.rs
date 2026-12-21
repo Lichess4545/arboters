@@ -4,7 +4,8 @@ use serde::Deserialize;
 
 use super::{database, http, telemetry};
 use crate::{
-    accounts, game_monitor, health, heltour, league_games, lichess, responses, status, zulip,
+    accounts, commands, game_monitor, health, heltour, league_games, lichess, responses, status,
+    zulip,
 };
 
 pub const ENV_PREFIX: &str = "ARBOTERS_";
@@ -25,6 +26,8 @@ pub struct Config {
     pub league_games: league_games::Config,
     pub zulip: zulip::Config,
     pub accounts: accounts::Config,
+    #[serde(default)]
+    pub commands: commands::Config,
     pub status: Option<status::Config>,
     #[serde(default)]
     pub responses: responses::Config,

@@ -18,7 +18,7 @@ use crate::accounts::{
     self, LeagueName, LinkCommands, Linker, NamedLeague, OpenLeagues, PageLinks, Pages,
     PostgresAccounts, RuleCommands,
 };
-use crate::commands::{Commands, Listener};
+use crate::commands::{Commands, Listener, PostgresConfirmations};
 use crate::game_monitor::{
     self, GameEvent, GameMonitor, PostgresFixturesStore, PostgresPublishedEventsStore, http_client,
     http_client_without_redirects,
@@ -58,9 +58,9 @@ pub async fn run(config: Config) -> anyhow::Result<()> {
     let (health_check, health) = start_health(&config, &http, &pool, heltour.clone(), &lichess_api);
     let status = Status::spawn((status, health.clone()));
     let conversations = Conversations::spawn(
-        &http,
-        &config.zulip,
-        &messenger,
+        (&http, &messenger),
+        &config,
+        &pool,
         vec![
             subscriptions_listener,
             scheduling_listener,
@@ -397,22 +397,28 @@ fn exit_with(down: anyhow::Result<Signal>, http_exit: anyhow::Result<()>) -> any
 }
 
 struct Conversations {
-    commands: ActorRef<Commands>,
+    commands: ActorRef<Commands<PostgresConfirmations>>,
     inbox: ActorRef<Inbox>,
 }
 
 impl Conversations {
     fn spawn(
-        http: &reqwest::Client,
-        zulip: &zulip::Config,
-        messenger: &ZulipMessenger,
+        (http, messenger): (&reqwest::Client, &ZulipMessenger),
+        config: &Config,
+        pool: &PgPool,
         listeners: Vec<Listener>,
     ) -> Self {
-        let commands = Commands::spawn(Commands::new(listeners));
+        let commands = Commands::spawn(Commands::new(
+            listeners,
+            PostgresConfirmations::new(pool.clone()),
+            config.commands.confirmation_lifetime,
+        ));
         let inbox = Inbox::spawn(Inbox::new(
             http.clone(),
-            zulip,
+            &config.zulip,
             messenger.clone(),
+            commands.clone().reply_recipient(),
+            commands.clone().recipient(),
             commands.clone().reply_recipient(),
         ));
         Self { commands, inbox }

@@ -121,13 +121,10 @@ async fn a_channel_message_is_sent_as_type_channel_to_the_channel_and_topic() {
 #[tokio::test]
 async fn an_edit_is_sent_by_id_with_its_new_content() {
     let zulip = FakeZulip::accepting().await;
-    let conversation = Conversation::Direct {
-        user_id: ChatUserId(3030),
-    };
 
     zulip
         .messenger
-        .edit(&conversation, MessageId(4545), &message())
+        .edit(MessageId(4545), &message())
         .await
         .unwrap();
 

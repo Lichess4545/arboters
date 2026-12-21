@@ -1,13 +1,12 @@
-use kameo::actor::Spawn;
 use sqlx::PgPool;
 
 use super::*;
 use crate::chat::{ChannelName, CommandText, FullName, Revision, Role, TopicName};
-use crate::commands::{Commands, UNRECOGNIZED};
+use crate::commands::UNRECOGNIZED;
 use crate::heltour::{League, league};
 use crate::league_channels::PostgresLeagueChannels;
 use crate::lichess::Variant;
-use crate::testing::tag;
+use crate::testing::{StartedCommands, commands, tag};
 
 const MEMBER: ChatUserId = ChatUserId(10);
 const MODERATOR: ChatUserId = ChatUserId(11);
@@ -22,7 +21,7 @@ fn league(tag_name: &str, name: &str) -> League {
     }
 }
 
-fn started(pool: PgPool) -> ActorRef<Commands> {
+fn started(pool: PgPool) -> StartedCommands {
     let (_, active_leagues) = watch::channel(ActiveLeagues {
         leagues: vec![
             league("lonewolf", "Lone Wolf"),
@@ -31,8 +30,9 @@ fn started(pool: PgPool) -> ActorRef<Commands> {
         ],
     });
     let (_, listener) =
-        LeagueChannelCommands::new(PostgresLeagueChannels::new(pool), active_leagues).listen();
-    Commands::spawn(Commands::new(vec![listener]))
+        LeagueChannelCommands::new(PostgresLeagueChannels::new(pool.clone()), active_leagues)
+            .listen();
+    commands(vec![listener], pool)
 }
 
 fn scheduling_topic() -> Conversation {
@@ -62,7 +62,7 @@ fn said_here(sender: ChatUserId, text: &str) -> IncomingMessage {
     message(sender, scheduling_topic(), text)
 }
 
-async fn reply(commands: &ActorRef<Commands>, message: IncomingMessage) -> String {
+async fn reply(commands: &StartedCommands, message: IncomingMessage) -> String {
     commands.ask(message).await.unwrap().markdown().to_owned()
 }
 

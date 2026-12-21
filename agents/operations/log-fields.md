@@ -28,6 +28,7 @@ Use these names; add a row here before you log a new concept.
 | `pairing_result`, `refusal`, `breach` | What arboters reported to a league, why the league declined it, or why arboters did not report it |
 | `scheduled_at` | When a game is scheduled |
 | `conversation` | Where a chat message goes |
+| `proposer` | The domain whose proposed command awaits a confirmation |
 | `zulip_message_id`, `zulip_event_id`, `zulip_queue_id` | Zulip's own ids |
 
 Never use `level`, `target`, `timestamp`, `message`, or `span` as a field name: they are the JSON line's own keys.

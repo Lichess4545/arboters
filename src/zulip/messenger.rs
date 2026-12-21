@@ -27,16 +27,8 @@ impl ZulipMessenger {
             .map_err(failure(conversation))
     }
 
-    pub async fn edit(
-        &self,
-        conversation: &Conversation,
-        id: MessageId,
-        message: &OutgoingMessage,
-    ) -> Result<(), DeliveryError> {
-        self.api
-            .edit_message(id, message)
-            .await
-            .map_err(failure(conversation))
+    pub async fn edit(&self, id: MessageId, message: &OutgoingMessage) -> Result<(), ApiError> {
+        self.api.edit_message(id, message).await
     }
 }
 

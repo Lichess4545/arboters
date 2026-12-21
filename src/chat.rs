@@ -1,3 +1,4 @@
+mod confirmation;
 mod conversation;
 mod email;
 mod incoming;
@@ -8,6 +9,7 @@ mod outgoing;
 pub(crate) mod spelling;
 mod user;
 
+pub use confirmation::{CommandReply, Confirm, Proposal, Proposer, Replied};
 pub use conversation::{ChannelName, ChatUserId, Conversation, TopicName, TopicNameError};
 pub use email::Email;
 pub use incoming::{CommandText, IncomingMessage, Revision, Role};
