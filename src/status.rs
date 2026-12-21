@@ -142,7 +142,7 @@ fn working(health: &Health) -> Option<String> {
         ("Heltour", health.heltour.unavailable().is_none()),
         (
             "Lichess",
-            matches!(health.lichess, Some(Availability::Available(_))),
+            matches!(health.lichess, Some(Availability::Available)),
         ),
     ]
     .into_iter()

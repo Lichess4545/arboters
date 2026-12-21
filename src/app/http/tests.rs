@@ -8,9 +8,9 @@ use crate::health::{Recovery, Unavailable};
 fn postgres(postgres: Availability) -> Health {
     Health {
         postgres,
-        heltour: Availability::Available(()),
+        heltour: Availability::Available,
         lichess: None,
-        zulip: Availability::Available(()),
+        zulip: Availability::Available,
     }
 }
 
@@ -41,7 +41,7 @@ async fn livez_answers_200_while_the_database_is_not_ready() {
 #[tokio::test]
 async fn readyz_answers_200_once_health_finds_the_database_ready() {
     assert_eq!(
-        status(Some(postgres(Availability::Available(()))), "/readyz").await,
+        status(Some(postgres(Availability::Available)), "/readyz").await,
         StatusCode::OK
     );
 }

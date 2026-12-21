@@ -101,10 +101,10 @@ fn zulip_own_user() -> MockBuilder {
 
 fn everything_available() -> Health {
     Health {
-        postgres: Availability::Available(()),
-        heltour: Availability::Available(()),
+        postgres: Availability::Available,
+        heltour: Availability::Available,
         lichess: None,
-        zulip: Availability::Available(()),
+        zulip: Availability::Available,
     }
 }
 
@@ -151,7 +151,7 @@ fn checking(pool: PgPool, services: &FakeServices, lichess_token: Option<&str>) 
 async fn when_our_tables_can_be_read_then_the_database_is_ready(pool: PgPool) {
     let services = FakeServices::start(&[204]).await;
     let mut checking = checking(pool, &services, None);
-    assert_eq!(checking.next().await.postgres, Availability::Available(()));
+    assert_eq!(checking.next().await.postgres, Availability::Available);
 }
 
 #[sqlx::test]
@@ -196,16 +196,13 @@ async fn when_our_tables_are_missing_then_health_stops_with_the_cause(pool: PgPo
 }
 
 #[sqlx::test]
-async fn when_lichess_knows_the_token_then_the_snapshot_and_the_token_owner_carry_its_owner(
+async fn when_lichess_knows_the_token_then_it_is_available_and_its_owner_is_published(
     pool: PgPool,
 ) {
     let services = FakeServices::start(&[204]).await;
     let mut checking = checking(pool, &services, Some(KNOWN_LICHESS_TOKEN));
     let owner = lichess::UserId::try_new("lichess4545").unwrap();
-    assert_eq!(
-        checking.next().await.lichess,
-        Some(Availability::Available(TokenOwner(owner.clone())))
-    );
+    assert_eq!(checking.next().await.lichess, Some(Availability::Available));
     assert_eq!(*checking.token_owner.borrow(), Some(owner));
 }
 

@@ -32,23 +32,27 @@ const ZULIP: &str = "Zulip";
 pub struct Health {
     pub postgres: Availability,
     pub heltour: Availability,
-    pub lichess: Option<Availability<TokenOwner>>,
+    pub lichess: Option<Availability>,
     pub zulip: Availability,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub enum Availability<T = ()> {
-    Available(T),
+pub enum Availability {
+    Available,
     Unavailable(Unavailable),
 }
 
-impl<T> Availability<T> {
+impl Availability {
     #[must_use]
     pub const fn unavailable(&self) -> Option<&Unavailable> {
         match self {
-            Self::Available(_) => None,
+            Self::Available => None,
             Self::Unavailable(unavailable) => Some(unavailable),
         }
+    }
+
+    fn of<T>(checked: Result<T, Unavailable>) -> Self {
+        checked.map_or_else(Self::Unavailable, |_| Self::Available)
     }
 }
 
@@ -63,9 +67,6 @@ pub enum Recovery {
     Recoverable,
     NeedsAPerson,
 }
-
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct TokenOwner(pub lichess::UserId);
 
 #[derive(Debug)]
 pub struct HealthCheck {
@@ -127,13 +128,16 @@ impl HealthCheck {
                 })),
                 self.check(ZULIP, || checks::find_zulip_bot(&self.zulip)),
             );
+        let (postgres, heltour, lichess, zulip) =
+            (postgres?, heltour?, lichess.transpose()?, zulip?);
+        let token_owner = lichess.clone().and_then(Result::ok);
         let health = Health {
-            postgres: postgres?,
-            heltour: heltour?,
-            lichess: lichess.transpose()?,
-            zulip: zulip?,
+            postgres: Availability::of(postgres),
+            heltour: Availability::of(heltour),
+            lichess: lichess.map(Availability::of),
+            zulip: Availability::of(zulip),
         };
-        self.publish(health);
+        self.publish(health, token_owner);
         Ok(())
     }
 
@@ -141,7 +145,7 @@ impl HealthCheck {
         &self,
         service: &str,
         mut check: impl FnMut() -> F,
-    ) -> Result<Availability<T>, String> {
+    ) -> Result<Result<T, Unavailable>, String> {
         let timeout = self.config.timeout;
         let backoff = ExponentialBuilder::new()
             .with_min_delay(self.config.initial_backoff)
@@ -158,32 +162,26 @@ impl HealthCheck {
         availability(service, checked)
     }
 
-    fn publish(&self, health: Health) {
+    fn publish(&self, health: Health, token_owner: Option<lichess::UserId>) {
         if self.health.borrow().as_ref() != Some(&health) {
-            log_change(&health);
-            self.publish_token_owner(token_owner_of(&health));
+            log_change(&health, token_owner.as_ref());
+            self.token_owner.send_if_modified(|published| {
+                let changed = *published != token_owner;
+                *published = token_owner;
+                changed
+            });
             self.health.send_replace(Some(health));
         }
     }
-
-    fn publish_token_owner(&self, owner: Option<&lichess::UserId>) {
-        self.token_owner.send_if_modified(|published| {
-            let changed = published.as_ref() != owner;
-            if changed {
-                *published = owner.cloned();
-            }
-            changed
-        });
-    }
 }
 
-fn log_change(health: &Health) {
+fn log_change(health: &Health, token_owner: Option<&lichess::UserId>) {
     tracing::info!(
         postgres = state_of(&health.postgres),
         heltour = state_of(&health.heltour),
         lichess = health.lichess.as_ref().map_or("unchecked", state_of),
         zulip = state_of(&health.zulip),
-        lichess_token_owner = token_owner_of(health).map(display),
+        lichess_token_owner = token_owner.map(display),
         "health changed"
     );
     for (service, unavailable) in unavailable_services(health) {
@@ -205,9 +203,9 @@ fn unavailable_services(health: &Health) -> impl Iterator<Item = (&'static str, 
     .filter_map(|(service, unavailable)| Some((service, unavailable?)))
 }
 
-const fn state_of<T>(availability: &Availability<T>) -> &'static str {
+const fn state_of(availability: &Availability) -> &'static str {
     match availability {
-        Availability::Available(_) => "available",
+        Availability::Available => "available",
         Availability::Unavailable(Unavailable {
             recovery: Recovery::Recoverable,
             ..
@@ -216,13 +214,6 @@ const fn state_of<T>(availability: &Availability<T>) -> &'static str {
             recovery: Recovery::NeedsAPerson,
             ..
         }) => "needs_a_person",
-    }
-}
-
-const fn token_owner_of(health: &Health) -> Option<&lichess::UserId> {
-    match &health.lichess {
-        Some(Availability::Available(TokenOwner(owner))) => Some(owner),
-        _ => None,
     }
 }
 
@@ -239,10 +230,13 @@ async fn within<T>(
         })
 }
 
-fn availability<T>(service: &str, checked: Result<T, Failure>) -> Result<Availability<T>, String> {
-    let unavailable = |recovery, error| Availability::Unavailable(Unavailable { recovery, error });
+fn availability<T>(
+    service: &str,
+    checked: Result<T, Failure>,
+) -> Result<Result<T, Unavailable>, String> {
+    let unavailable = |recovery, error| Err(Unavailable { recovery, error });
     match checked {
-        Ok(value) => Ok(Availability::Available(value)),
+        Ok(value) => Ok(Ok(value)),
         Err(Failure {
             outcome: Outcome::Retry,
             error,
