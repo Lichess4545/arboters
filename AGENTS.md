@@ -97,4 +97,5 @@ Each guide starts with when to read it. Read only the ones your change needs.
 - [commits](agents/contributing/commits.md): You write a commit message or split work into commits.
 - [pull-requests](agents/contributing/pull-requests.md): You write a pull request title or body.
 - [diary-notes](agents/contributing/diary-notes.md): You are about to write "needs X deployed", "until then", or any other status note.
+- [improving-an-area](agents/contributing/improving-an-area.md): You rework an existing module to bring it in line with these guides, rather than adding a feature.
 - [evidence](agents/contributing/evidence.md): You are about to rely on how Zulip, Lichess, heltour, or a library behaves.
