@@ -249,21 +249,35 @@ async fn a_user_who_joins_without_a_real_email_is_sent_a_link_to_link_their_acco
 }
 
 #[sqlx::test]
-async fn a_user_whose_email_heltour_rejects_is_sent_nothing(pool: PgPool) {
+async fn a_user_whose_email_heltour_rejects_is_sent_a_link_to_link_their_account(pool: PgPool) {
     let heltour = heltour_refusing(400).await;
 
     let sent = join(&pool, &heltour, Some("alice@example.com")).await;
 
-    assert_eq!(sent, Vec::<Form>::new());
+    assert_asked_to_link(&pool, &sent).await;
 }
 
 #[sqlx::test]
-async fn a_user_who_joins_while_heltour_refuses_the_token_is_sent_nothing(pool: PgPool) {
+async fn a_user_who_joins_while_heltour_refuses_the_token_is_sent_a_link_to_link_their_account(
+    pool: PgPool,
+) {
     let heltour = heltour_refusing(403).await;
 
     let sent = join(&pool, &heltour, Some("alice@example.com")).await;
 
-    assert_eq!(sent, Vec::<Form>::new());
+    assert_asked_to_link(&pool, &sent).await;
+}
+
+#[sqlx::test]
+async fn a_player_whose_account_the_league_site_cannot_link_is_sent_a_link_to_link_their_account(
+    pool: PgPool,
+) {
+    let heltour = heltour_finding(alice_found(), ResponseTemplate::new(500)).await;
+
+    let sent = join(&pool, &heltour, Some("alice@example.com")).await;
+
+    assert_asked_to_link(&pool, &sent).await;
+    assert_eq!(shared_account(&pool, NEWCOMER).await, None);
 }
 
 #[sqlx::test]

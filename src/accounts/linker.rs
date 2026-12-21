@@ -19,6 +19,14 @@ fn unidentified_welcome(link: &PageLink) -> String {
     )
 }
 
+fn not_linked_welcome(link: &PageLink) -> String {
+    format!(
+        "Welcome! To take part in the leagues, your Zulip account needs to be linked to your Lichess account, and we couldn't link it for you. You can link it yourself by signing in with Lichess here: {}\nThe link expires in {}. For a new one, send me `link`. If that doesn't work, please reach out to the moderators.",
+        link.url,
+        link.expiry()
+    )
+}
+
 fn held_by_another_welcome(account: &lichess::UserId, link: &PageLink) -> String {
     format!(
         "Welcome! To take part in the leagues, your Zulip account needs to be linked to your Lichess account. The league site links `{account}` to someone else. Contact a moderator.\nTo link another Lichess account, sign in with Lichess here: {}\nThe link expires in {}. For a new one, send me `link`.",
@@ -80,6 +88,7 @@ impl<A: Accounts, P: Players, C: ChatAccounts, M: Messenger> Linker<A, P, C, M> 
             Err(error) => {
                 metrics::joined_user_unchecked();
                 tracing::warn!(error = %error, error.cause = cause_of(&error), chat_user_id = joined.user.id.0, "could not find the player of a user who joined");
+                self.ask_to_link(&joined.user, unidentified_welcome).await;
             }
         }
     }
@@ -146,11 +155,20 @@ impl<A: Accounts, P: Players, C: ChatAccounts, M: Messenger> Linker<A, P, C, M> 
                 self.ask_to_link(user, |link| old_slack_account_welcome(&account, link))
                     .await;
             }
-            Ok(outcome) => {
-                tracing::info!(chat_user_id = user.id.0, lichess_user = %player, outcome = ?outcome, "linked the shared account of a user who joined");
+            Ok(LinkOutcome::Linked(_) | LinkOutcome::AlreadyLinked) => {
+                tracing::info!(chat_user_id = user.id.0, lichess_user = %player, "linked the shared account of a user who joined");
+            }
+            Ok(LinkOutcome::NotOffered) => {
+                tracing::info!(chat_user_id = user.id.0, lichess_user = %player, "the shared account of a user who joined was not offered for linking");
+                self.ask_to_link(user, not_linked_welcome).await;
+            }
+            Ok(LinkOutcome::LeagueSiteUnavailable) => {
+                tracing::info!(chat_user_id = user.id.0, lichess_user = %player, "the league site was unavailable to link a user who joined");
+                self.ask_to_link(user, not_linked_welcome).await;
             }
             Err(error) => {
                 tracing::error!(error = %error, error.cause = cause_of(&error), chat_user_id = user.id.0, lichess_user = %player, "could not link a user who joined to their Lichess account");
+                self.ask_to_link(user, not_linked_welcome).await;
             }
         }
     }
