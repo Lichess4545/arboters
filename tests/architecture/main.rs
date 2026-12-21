@@ -190,10 +190,6 @@ const DEVIATIONS: &[Deviation] = &[
         rule: Rule::Comments,
         breaks: &[
             (
-                "src/game_monitor/recheck/config.rs",
-                "// Lichess asks clients to wait a minute after a 429:",
-            ),
-            (
                 "src/heltour.rs",
                 "//! League concepts as heltour defines them in `heltour/tournament/models.py`.",
             ),
