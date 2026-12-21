@@ -8,7 +8,7 @@ use wiremock::matchers::{body_string, method, path};
 use wiremock::{Mock, MockBuilder, MockServer, ResponseTemplate};
 
 use super::*;
-use crate::game_monitor::{http_client, http_client_without_redirects};
+use crate::http_client;
 use crate::testing::heltour_at;
 use crate::zulip::BotEmail;
 
@@ -73,8 +73,8 @@ impl FakeServices {
     fn lichess(&self, token: &str) -> lichess::Api {
         let site = Url::parse(&self.0.uri()).unwrap();
         lichess::Api::new(
-            http_client().unwrap(),
-            http_client_without_redirects().unwrap(),
+            http_client::new().unwrap(),
+            http_client::without_redirects().unwrap(),
             &site,
             Some(SecretString::from(token)),
         )
@@ -87,7 +87,7 @@ impl FakeServices {
             api_key: SecretString::from("zulip_secret"),
             inbox: zulip::InboxConfig::default(),
         };
-        zulip::Api::new(http_client().unwrap(), &config)
+        zulip::Api::new(http_client::new().unwrap(), &config)
     }
 }
 
@@ -111,6 +111,7 @@ fn everything_available() -> Health {
 struct Checking {
     health_check: ActorRef<HealthCheck>,
     health: watch::Receiver<Option<Health>>,
+    token_owner: watch::Receiver<Option<lichess::UserId>>,
 }
 
 impl Checking {
@@ -138,9 +139,11 @@ fn checking(pool: PgPool, services: &FakeServices, lichess_token: Option<&str>) 
         services.zulip(),
     );
     let health = health_check.health();
+    let token_owner = health_check.token_owner();
     Checking {
         health_check: HealthCheck::spawn(health_check),
         health,
+        token_owner,
     }
 }
 
@@ -193,15 +196,17 @@ async fn when_our_tables_are_missing_then_health_stops_with_the_cause(pool: PgPo
 }
 
 #[sqlx::test]
-async fn when_lichess_knows_the_token_then_the_snapshot_carries_its_owner(pool: PgPool) {
+async fn when_lichess_knows_the_token_then_the_snapshot_and_the_token_owner_carry_its_owner(
+    pool: PgPool,
+) {
     let services = FakeServices::start(&[204]).await;
     let mut checking = checking(pool, &services, Some(KNOWN_LICHESS_TOKEN));
+    let owner = lichess::UserId::try_new("lichess4545").unwrap();
     assert_eq!(
         checking.next().await.lichess,
-        Some(Availability::Available(TokenOwner(
-            lichess::UserId::try_new("lichess4545").unwrap()
-        )))
+        Some(Availability::Available(TokenOwner(owner.clone())))
     );
+    assert_eq!(*checking.token_owner.borrow(), Some(owner));
 }
 
 #[sqlx::test]

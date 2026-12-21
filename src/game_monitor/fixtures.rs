@@ -1,4 +1,5 @@
 use std::collections::BTreeSet;
+use std::time::Duration;
 
 use nutype::nutype;
 use time::OffsetDateTime;
@@ -104,16 +105,15 @@ pub struct NewFixtures {
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Fixtures {
-    pub id: FixturesId,
-    pub league: League,
-    pub period: Period,
-    pub games: BTreeSet<Fixture>,
-    pub stored_at: OffsetDateTime,
+    pub(super) id: FixturesId,
+    pub(super) league: League,
+    pub(super) period: Period,
+    pub(super) games: BTreeSet<Fixture>,
+    pub(super) stored_at: OffsetDateTime,
 }
 
 impl Fixtures {
-    #[must_use]
-    pub fn stored(id: FixturesId, stored_at: OffsetDateTime, fixtures: NewFixtures) -> Self {
+    pub(super) fn stored(id: FixturesId, stored_at: OffsetDateTime, fixtures: NewFixtures) -> Self {
         Self {
             id,
             league: fixtures.league,
@@ -123,9 +123,13 @@ impl Fixtures {
         }
     }
 
-    #[must_use]
-    pub fn played_since(&self) -> OffsetDateTime {
+    pub(super) fn played_since(&self) -> OffsetDateTime {
         self.period.starts.unwrap_or(self.stored_at)
+    }
+
+    pub(super) fn time_until_ended(&self, now: OffsetDateTime) -> Option<Duration> {
+        let ends = self.period.ends?;
+        Some(Duration::try_from(ends - now).unwrap_or_default())
     }
 
     pub(super) fn has_the_games_and_period_of(&self, new: &NewFixtures) -> bool {

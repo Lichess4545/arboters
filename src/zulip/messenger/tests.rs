@@ -8,7 +8,7 @@ use wiremock::{Mock, MockServer, Request, ResponseTemplate};
 
 use super::*;
 use crate::chat::{ChannelName, ChatUserId, TopicName};
-use crate::game_monitor::http_client;
+use crate::http_client;
 use crate::zulip::{BotEmail, InboxConfig};
 
 struct FakeZulip {
@@ -37,7 +37,7 @@ impl FakeZulip {
         };
         Self {
             server,
-            messenger: ZulipMessenger::new(http_client().unwrap(), &config),
+            messenger: ZulipMessenger::new(http_client::new().unwrap(), &config),
         }
     }
 

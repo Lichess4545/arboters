@@ -11,9 +11,9 @@ use wiremock::{Mock, MockBuilder, MockServer, Request, Respond, ResponseTemplate
 
 use super::*;
 use crate::game_monitor::{
-    FixturesStore, NewFixtures, Period, PostgresFixturesStore, PostgresRecheckStore, http_client,
-    http_client_without_redirects,
+    FixturesStore, NewFixtures, Period, PostgresFixturesStore, PostgresRecheckStore,
 };
+use crate::http_client;
 use crate::testing::{Collector, alice_beat_bob, fixture, league};
 
 const PATIENCE: Duration = Duration::from_secs(5);
@@ -70,8 +70,8 @@ fn start_rechecking(
     let (handed, games) = mpsc::unbounded_channel();
     let rechecker = Rechecker::spawn(Rechecker::new(
         lichess::Api::new(
-            http_client().unwrap(),
-            http_client_without_redirects().unwrap(),
+            http_client::new().unwrap(),
+            http_client::without_redirects().unwrap(),
             &site,
             None,
         ),

@@ -6,10 +6,8 @@ mod monitor;
 pub mod recheck;
 mod stores;
 
-use std::collections::{BTreeMap, BTreeSet};
-
 use futures::Stream;
-use tokio::sync::{broadcast, oneshot};
+use tokio::sync::broadcast;
 use tokio_stream::StreamExt;
 use tokio_stream::wrappers::BroadcastStream;
 use tokio_stream::wrappers::errors::BroadcastStreamRecvError;
@@ -17,55 +15,18 @@ use tokio_stream::wrappers::errors::BroadcastStreamRecvError;
 pub use event::{
     Decision, Draw, GameChange, GameEvent, GameEventKind, MatchedFixture, VoidReason, Win,
 };
-pub use fixtures::{Difference, Fixture, Fixtures, FixturesId, NewFixtures, Period};
+use fixtures::Fixtures;
+pub use fixtures::{Difference, Fixture, FixturesId, NewFixtures, Period};
 pub use league::League;
 pub use monitor::GameMonitor;
+pub use recheck::Rechecker;
 pub use stores::{
     FixturesStore, PostgresFixturesStore, PostgresPublishedEventsStore, PostgresRecheckStore,
     PublishedEventsStore, RecheckStore, Recorded, StoreError,
 };
 
-const USER_AGENT: &str = concat!(
-    env!("CARGO_PKG_NAME"),
-    "/",
-    env!("CARGO_PKG_VERSION"),
-    " (+",
-    env!("CARGO_PKG_REPOSITORY"),
-    ")"
-);
-
-pub fn http_client() -> reqwest::Result<reqwest::Client> {
-    http_client_builder().build()
-}
-
-pub fn http_client_without_redirects() -> reqwest::Result<reqwest::Client> {
-    http_client_builder()
-        .redirect(reqwest::redirect::Policy::none())
-        .build()
-}
-
-#[expect(
-    clippy::disallowed_methods,
-    reason = "the one place HTTP clients are built: agents/architecture/external-calls.md"
-)]
-fn http_client_builder() -> reqwest::ClientBuilder {
-    reqwest::Client::builder().user_agent(USER_AGENT)
-}
-
 #[derive(Debug)]
-pub struct SubmitFixtures {
-    pub fixtures: NewFixtures,
-    pub stored: oneshot::Sender<FixturesId>,
-}
-
-#[derive(Debug)]
-pub struct FindCurrentFixtures {
-    pub leagues: BTreeSet<League>,
-    pub found: oneshot::Sender<CurrentFixtures>,
-}
-
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub struct CurrentFixtures(pub BTreeMap<League, FixturesId>);
+pub struct SubmitFixtures(pub NewFixtures);
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct StreamConnected {

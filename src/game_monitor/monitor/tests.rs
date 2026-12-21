@@ -12,15 +12,15 @@ use kameo::actor::Spawn;
 use secrecy::SecretString;
 use sqlx::PgPool;
 use tokio::net::TcpListener;
-use tokio::sync::{broadcast, mpsc, oneshot};
+use tokio::sync::{broadcast, mpsc};
 use url::Url;
 
 use super::*;
 use crate::game_monitor::{
     Decision, GameChange, Period, PostgresFixturesStore, PostgresPublishedEventsStore,
-    StreamConnected, Win, http_client, http_client_without_redirects,
+    StreamConnected, Win,
 };
-use crate::health::{Recovery, Unavailable};
+use crate::http_client;
 use crate::lichess::{Game, GameId, GameStatus};
 use crate::testing::{Collector, alice_vs_bob, fixture, league, player, user_id, user_ids};
 
@@ -121,34 +121,21 @@ struct Harness {
     events: broadcast::Receiver<GameEvent>,
     active_fixtures: watch::Receiver<Vec<Fixtures>>,
     connections: mpsc::UnboundedReceiver<StreamConnected>,
-    health: watch::Sender<Option<Health>>,
+    token_owner: watch::Sender<Option<lichess::UserId>>,
 }
 
 impl Harness {
     async fn submit(&self, fixtures: NewFixtures) -> FixturesId {
-        let (stored, id) = oneshot::channel();
         self.monitor
-            .tell(SubmitFixtures { fixtures, stored })
+            .ask(SubmitFixtures(fixtures))
             .await
-            .unwrap();
-        id.await.unwrap()
+            .unwrap()
+            .unwrap()
     }
 
     async fn watch(&self, names: &[impl AsRef<str> + Sync]) -> FixturesId {
         let names: Vec<&str> = names.iter().map(AsRef::as_ref).collect();
         self.submit(fixtures_among("team4545", &names)).await
-    }
-
-    async fn current(&self, keys: &[&str]) -> CurrentFixtures {
-        let (found, current) = oneshot::channel();
-        self.monitor
-            .tell(FindCurrentFixtures {
-                leagues: keys.iter().map(|key| league("heltour", key)).collect(),
-                found,
-            })
-            .await
-            .unwrap();
-        current.await.unwrap()
     }
 
     async fn hand_over(&self, state: lichess::GameState) {
@@ -183,13 +170,8 @@ impl Harness {
             .unwrap()
     }
 
-    fn owned_by(&self, lichess: Option<Availability<TokenOwner>>) {
-        self.health.send_replace(Some(Health {
-            postgres: Availability::Available(()),
-            heltour: Availability::Available(()),
-            lichess,
-            zulip: Availability::Available(()),
-        }));
+    fn owned_by(&self, owner: Option<&str>) {
+        self.token_owner.send_replace(owner.map(user_id));
     }
 }
 
@@ -228,12 +210,12 @@ async fn harness_with_token(
         stream,
     };
     let (connection_sender, connections) = mpsc::unbounded_channel();
-    let (health_sender, health) = watch::channel(None);
+    let (token_owner_sender, token_owner) = watch::channel(None);
     let fixtures_store = PostgresFixturesStore::new(pool.clone());
     let monitor = GameMonitor::new(
         lichess::Api::new(
-            http_client().unwrap(),
-            http_client_without_redirects().unwrap(),
+            http_client::new().unwrap(),
+            http_client::without_redirects().unwrap(),
             &config.base_url,
             config.token.clone(),
         ),
@@ -247,11 +229,11 @@ async fn harness_with_token(
     Harness {
         lichess,
         fixtures_store,
-        monitor: GameMonitor::spawn((monitor, health)),
+        monitor: GameMonitor::spawn((monitor, token_owner)),
         events,
         active_fixtures,
         connections,
-        health: health_sender,
+        token_owner: token_owner_sender,
     }
 }
 
@@ -468,13 +450,10 @@ async fn ended_fixtures_are_no_longer_published_as_active(pool: PgPool) {
 }
 
 #[sqlx::test]
-async fn only_asked_leagues_with_active_fixtures_are_found(pool: PgPool) {
-    let harness = harness(pool, config()).await;
+async fn fixtures_that_have_already_ended_are_completed_at_once(pool: PgPool) {
+    let mut harness = harness(pool, config()).await;
     let team = harness
         .submit(fixtures_of("team4545", &[("alice", "bob")]))
-        .await;
-    harness
-        .submit(fixtures_of("lonewolf", &[("carol", "dave")]))
         .await;
     harness
         .submit(ending_in(
@@ -482,18 +461,15 @@ async fn only_asked_leagues_with_active_fixtures_are_found(pool: PgPool) {
             -time::Duration::minutes(1),
         ))
         .await;
-    tokio::time::timeout(Duration::from_secs(5), async {
-        while harness.current(&["chess960"]).await != CurrentFixtures::default() {
-            tokio::time::sleep(Duration::from_millis(5)).await;
-        }
-    })
-    .await
-    .expect("the ended chess960 fixtures complete");
 
-    assert_eq!(
-        harness.current(&["team4545", "chess960", "blitz"]).await,
-        CurrentFixtures(BTreeMap::from([(league("heltour", "team4545"), team)]))
-    );
+    let only_the_team = harness
+        .active_fixtures
+        .wait_for(|active| active.iter().map(|fixtures| fixtures.id).eq([team]));
+    tokio::time::timeout(Duration::from_secs(5), only_the_team)
+        .await
+        .expect("the ended chess960 fixtures complete")
+        .unwrap();
+    assert_eq!(harness.active_ids().await, [team]);
 }
 
 #[sqlx::test]
@@ -535,16 +511,11 @@ async fn the_token_owner_decides_how_players_are_split(pool: PgPool) {
     harness.watch(&names).await;
     harness.await_requests(2).await;
 
-    harness.owned_by(Some(Availability::Available(TokenOwner(user_id(
-        "lichess4545",
-    )))));
+    harness.owned_by(Some("lichess4545"));
     harness.await_requests(4).await;
     assert_eq!(harness.lichess.connection_sizes(), [1, 401, 500, 900]);
 
-    harness.owned_by(Some(Availability::Unavailable(Unavailable {
-        recovery: Recovery::Recoverable,
-        error: "answered 503 Service Unavailable".to_owned(),
-    })));
+    harness.owned_by(None);
     tokio::time::sleep(Duration::from_millis(100)).await;
     assert_eq!(harness.lichess.request_count(), 4);
 }

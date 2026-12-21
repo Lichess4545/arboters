@@ -15,7 +15,7 @@ use crate::accounts::{
     Unlinking,
 };
 use crate::chat::{ChatUserId, Email};
-use crate::game_monitor::http_client;
+use crate::http_client;
 use crate::testing::{
     Collector, chat_user, heltour_at, league, link, named_league, page_owner, public_url, rows,
     set_rule, shared_account, user_id,
@@ -81,7 +81,7 @@ fn messenger_for(zulip: &MockServer) -> ZulipMessenger {
         api_key: SecretString::from("key"),
         inbox: InboxConfig::default(),
     };
-    ZulipMessenger::new(http_client().unwrap(), &config)
+    ZulipMessenger::new(http_client::new().unwrap(), &config)
 }
 
 async fn join(pool: &PgPool, heltour: &MockServer, email: Option<&str>) -> Vec<Form> {

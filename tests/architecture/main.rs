@@ -13,13 +13,13 @@ static SOURCE: LazyLock<Result<Source, Report>> = LazyLock::new(|| Source::read(
 
 const APP: &str = "app";
 
-const USED_BY_EVERY_MODULE: &[&str] = &["telemetry"];
+const USED_BY_EVERY_MODULE: &[&str] = &["http_client", "telemetry"];
 
 const DEPENDENCIES: &[(&str, &[Dependency])] = &[
     ("chat", &[]),
     ("lichess", &[]),
     ("commands", &[To("chat")]),
-    ("game_monitor", &[To("lichess"), To("health")]),
+    ("game_monitor", &[To("lichess")]),
     ("health", &[To("heltour"), To("lichess"), To("zulip")]),
     (
         "heltour",
@@ -87,6 +87,7 @@ const DEPENDENCIES: &[(&str, &[Dependency])] = &[
     ),
     ("status", &[To("chat"), To("game_monitor"), To("health")]),
     ("zulip", &[To("chat"), To("commands"), To("responses")]),
+    ("http_client", &[]),
     ("telemetry", &[]),
 ];
 
@@ -189,10 +190,6 @@ const DEVIATIONS: &[Deviation] = &[
         listed_as: "Comments that are not a link above a constant.",
         rule: Rule::Comments,
         breaks: &[
-            (
-                "src/game_monitor/recheck/config.rs",
-                "// Lichess asks clients to wait a minute after a 429:",
-            ),
             (
                 "src/heltour.rs",
                 "//! League concepts as heltour defines them in `heltour/tournament/models.py`.",

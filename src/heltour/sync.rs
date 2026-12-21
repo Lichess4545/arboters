@@ -3,12 +3,12 @@ mod config;
 use std::collections::BTreeSet;
 use std::time::Duration;
 
-use kameo::actor::Recipient;
+use kameo::actor::ReplyRecipient;
 use time::OffsetDateTime;
-use tokio::sync::{oneshot, watch};
+use tokio::sync::watch;
 use tokio::time::MissedTickBehavior;
 
-use crate::game_monitor::{Fixture, NewFixtures, Period, SubmitFixtures};
+use crate::game_monitor::{Fixture, FixturesId, NewFixtures, Period, SubmitFixtures};
 use crate::telemetry::cause_of;
 
 use super::league::MONITORED_SOURCE;
@@ -20,9 +20,11 @@ pub use config::Config;
 #[derive(Debug)]
 struct MonitorStopped;
 
+type Monitor = ReplyRecipient<SubmitFixtures, Option<FixturesId>>;
+
 pub async fn keep_in_sync(
     heltour: Heltour,
-    monitor: Recipient<SubmitFixtures>,
+    monitor: Monitor,
     active_leagues: watch::Sender<ActiveLeagues>,
     refresh_interval: Duration,
 ) {
@@ -42,7 +44,7 @@ pub async fn keep_in_sync(
 
 async fn refresh(
     heltour: &Heltour,
-    monitor: &Recipient<SubmitFixtures>,
+    monitor: &Monitor,
     active_leagues: &watch::Sender<ActiveLeagues>,
     timeout: Duration,
 ) -> Result<(), MonitorStopped> {
@@ -64,7 +66,7 @@ async fn refresh(
 
 async fn refresh_fixtures_of(
     heltour: &Heltour,
-    monitor: &Recipient<SubmitFixtures>,
+    monitor: &Monitor,
     league: &League,
     timeout: Duration,
 ) -> Result<(), MonitorStopped> {
@@ -130,17 +132,13 @@ fn latest(times: impl Iterator<Item = Option<OffsetDateTime>>) -> Option<OffsetD
     times.collect::<Option<Vec<_>>>()?.into_iter().max()
 }
 
-async fn submit(
-    monitor: &Recipient<SubmitFixtures>,
-    fixtures: NewFixtures,
-) -> Result<(), MonitorStopped> {
+async fn submit(monitor: &Monitor, fixtures: NewFixtures) -> Result<(), MonitorStopped> {
     let league = fixtures.league.clone();
-    let (stored, id) = oneshot::channel();
-    monitor
-        .tell(SubmitFixtures { fixtures, stored })
+    let stored = monitor
+        .ask(SubmitFixtures(fixtures))
         .await
         .map_err(|_| MonitorStopped)?;
-    if let Ok(id) = id.await {
+    if let Some(id) = stored {
         tracing::debug!(league_source = %league.source, league_key = %league.key, fixtures_id = %id, "fixtures submitted");
     } else {
         tracing::warn!(league_source = %league.source, league_key = %league.key, "the game monitor did not store the fixtures");

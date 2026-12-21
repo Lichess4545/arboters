@@ -13,8 +13,9 @@ use super::*;
 use crate::chat::{
     ChannelName, ChatUserId, Conversation, DeliveryError, OutgoingMessage, TopicName,
 };
-use crate::game_monitor::{Difference, FixturesId, GameChange, MatchedFixture, http_client};
+use crate::game_monitor::{Difference, FixturesId, GameChange, MatchedFixture};
 use crate::heltour::{PairingResult, league};
+use crate::http_client;
 use crate::league_games::{Notice, Outcome};
 use crate::lichess;
 use crate::scheduling;
@@ -289,7 +290,7 @@ async fn a_warning_reaches_starts_subscribers_and_an_outcome_finishes_subscriber
     let notifier = Notifier::spawn((
         Notifier::new(
             stored,
-            ZulipMessenger::new(http_client().unwrap(), &config),
+            ZulipMessenger::new(http_client::new().unwrap(), &config),
             lichess::Config::default().base_url,
         ),
         broadcast::channel(1).1,

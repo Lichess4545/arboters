@@ -16,7 +16,7 @@ use tokio::sync::{Mutex, mpsc};
 use super::*;
 use crate::chat::{ChannelName, ChatUser, Email, FullName, Role, TopicName};
 use crate::commands::{Proposal, Proposer};
-use crate::game_monitor::http_client;
+use crate::http_client;
 use crate::zulip::BotEmail;
 
 const BOT: u64 = 99;
@@ -311,7 +311,7 @@ impl FakeZulip {
                 max_backoff: Duration::from_millis(50),
             },
         };
-        let messenger = ZulipMessenger::new(http_client().unwrap(), &config);
+        let messenger = ZulipMessenger::new(http_client::new().unwrap(), &config);
         let (heard, hearing) = mpsc::unbounded_channel();
         let (handing_back, handed_back) = mpsc::unbounded_channel();
         let (confirming, confirmations) = mpsc::unbounded_channel();
@@ -321,7 +321,7 @@ impl FakeZulip {
             confirmed: confirming,
         });
         let inbox = Inbox::spawn(Inbox::new(
-            http_client().unwrap(),
+            http_client::new().unwrap(),
             &config,
             messenger,
             answerer.clone().reply_recipient(),

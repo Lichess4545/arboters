@@ -2,14 +2,14 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::num::NonZeroUsize;
 use std::time::Duration;
 
+use futures::{Stream, StreamExt, stream};
 use kameo::Actor;
-use kameo::actor::{ActorRef, Recipient, WeakActorRef};
+use kameo::actor::{ActorRef, Recipient};
 use kameo::message::{Context, Message, StreamMessage};
 use time::OffsetDateTime;
 use tokio::sync::{broadcast, watch};
 use tokio_stream::wrappers::WatchStream;
 
-use crate::health::{Availability, Health, TokenOwner};
 use crate::lichess;
 use crate::telemetry::{actor_name, cause_of, listed};
 
@@ -17,8 +17,8 @@ use super::event::{GameChange, GameEvent, MatchedFixture};
 use super::fixtures::{Fixtures, FixturesId, NewFixtures};
 use super::live::Connection;
 use super::{
-    CurrentFixtures, FindCurrentFixtures, FixturesStore, League, PublishedEventsStore, Recorded,
-    StoreError, StreamConnected, SubmitFixtures,
+    FixturesStore, League, PublishedEventsStore, Recorded, StoreError, StreamConnected,
+    SubmitFixtures,
 };
 
 const GAME_EVENTS_CAPACITY: usize = 16_384;
@@ -91,6 +91,19 @@ impl<F: FixturesStore, P: PublishedEventsStore> GameMonitor<F, P> {
             .map(|current| current.id)
     }
 
+    async fn take(&mut self, new: NewFixtures, monitor: &ActorRef<Self>) -> Option<FixturesId> {
+        if let Some(id) = self.unchanged(&new) {
+            return Some(id);
+        }
+        let league = new.league.clone();
+        self.store(new, monitor)
+            .await
+            .inspect_err(|error| {
+                tracing::error!(error = %error, error.cause = cause_of(error), league_source = %league.source, league_key = %league.key, "could not store the fixtures");
+            })
+            .ok()
+    }
+
     async fn store(
         &mut self,
         new: NewFixtures,
@@ -105,7 +118,9 @@ impl<F: FixturesStore, P: PublishedEventsStore> GameMonitor<F, P> {
     }
 
     fn activate(&mut self, fixtures: Fixtures, monitor: &ActorRef<Self>) {
-        complete_when_ended(&fixtures, monitor.downgrade());
+        if let Some(remaining) = fixtures.time_until_ended(OffsetDateTime::now_utc()) {
+            monitor.attach_stream(ended_after(remaining, fixtures.id), (), ());
+        }
         self.active.insert(fixtures.league.clone(), fixtures);
         self.publish_active_fixtures();
     }
@@ -135,16 +150,6 @@ impl<F: FixturesStore, P: PublishedEventsStore> GameMonitor<F, P> {
             .map(|fixtures| fixtures.league.clone())
     }
 
-    fn current_fixtures_of(&self, leagues: &BTreeSet<League>) -> CurrentFixtures {
-        CurrentFixtures(
-            self.active
-                .iter()
-                .filter(|(league, _)| leagues.contains(*league))
-                .map(|(league, fixtures)| (league.clone(), fixtures.id))
-                .collect(),
-        )
-    }
-
     fn fixtures_played_in(&self, game: &lichess::Game) -> Vec<MatchedFixture> {
         self.active
             .values()
@@ -152,12 +157,8 @@ impl<F: FixturesStore, P: PublishedEventsStore> GameMonitor<F, P> {
             .collect()
     }
 
-    fn note_token_owner(&mut self, health: Option<&Health>) {
-        if let Some(Health {
-            lichess: Some(Availability::Available(TokenOwner(owner))),
-            ..
-        }) = health
-        {
+    fn note_token_owner(&mut self, owner: Option<&lichess::UserId>) {
+        if let Some(owner) = owner {
             self.token_owner = Some(owner.clone());
         }
     }
@@ -232,31 +233,15 @@ impl<F: FixturesStore, P: PublishedEventsStore> GameMonitor<F, P> {
     }
 }
 
-fn complete_when_ended<F: FixturesStore, P: PublishedEventsStore>(
-    fixtures: &Fixtures,
-    monitor: WeakActorRef<GameMonitor<F, P>>,
-) {
-    let Some(ends) = fixtures.period.ends else {
-        return;
-    };
-    let id = fixtures.id;
-    let remaining = Duration::try_from(ends - OffsetDateTime::now_utc()).unwrap_or_default();
-    #[expect(
-        clippy::disallowed_methods,
-        reason = "known deviation, detached timer tasks: they tell their own actor through a weak reference: agents/architecture/known-deviations.md"
-    )]
-    tokio::spawn(async move {
-        tokio::time::sleep(remaining).await;
-        if let Some(monitor) = monitor.upgrade()
-            && monitor.tell(FixturesEnded(id)).await.is_err()
-        {
-            tracing::debug!(fixtures_id = %id, "game monitor stopped before the fixtures ended");
-        }
-    });
+fn ended_after(
+    remaining: Duration,
+    id: FixturesId,
+) -> impl Stream<Item = FixturesEnded> + Send + Unpin + 'static {
+    stream::once(Box::pin(tokio::time::sleep(remaining))).map(move |()| FixturesEnded(id))
 }
 
 impl<F: FixturesStore, P: PublishedEventsStore> Actor for GameMonitor<F, P> {
-    type Args = (Self, watch::Receiver<Option<Health>>);
+    type Args = (Self, watch::Receiver<Option<lichess::UserId>>);
     type Error = StoreError;
 
     fn name() -> &'static str {
@@ -264,80 +249,56 @@ impl<F: FixturesStore, P: PublishedEventsStore> Actor for GameMonitor<F, P> {
     }
 
     async fn on_start(
-        (mut monitor, health): Self::Args,
+        (mut monitor, token_owner): Self::Args,
         monitor_ref: ActorRef<Self>,
     ) -> Result<Self, Self::Error> {
-        monitor.note_token_owner(health.borrow().as_ref());
+        monitor.note_token_owner(token_owner.borrow().as_ref());
         monitor.resume_stored_fixtures(&monitor_ref).await?;
-        monitor_ref.attach_stream(WatchStream::new(health), (), ());
+        monitor_ref.attach_stream(WatchStream::new(token_owner), (), ());
         Ok(monitor)
     }
 }
 
 impl<F: FixturesStore, P: PublishedEventsStore> Message<SubmitFixtures> for GameMonitor<F, P> {
-    type Reply = ();
+    type Reply = Option<FixturesId>;
 
     async fn handle(
         &mut self,
-        SubmitFixtures { fixtures, stored }: SubmitFixtures,
+        SubmitFixtures(fixtures): SubmitFixtures,
         ctx: &mut Context<Self, Self::Reply>,
-    ) {
-        let league = fixtures.league.clone();
-        let id = match self.unchanged(&fixtures) {
-            Some(id) => id,
-            None => match self.store(fixtures, ctx.actor_ref()).await {
-                Ok(id) => id,
-                Err(error) => {
-                    tracing::error!(error = %error, error.cause = cause_of(&error), league_source = %league.source, league_key = %league.key, "could not store the fixtures");
-                    return;
-                }
-            },
-        };
-        if stored.send(id).is_err() {
-            tracing::debug!(fixtures_id = %id, league_source = %league.source, league_key = %league.key, "no one waits for the stored fixtures");
-        }
+    ) -> Self::Reply {
+        self.take(fixtures, ctx.actor_ref()).await
     }
 }
 
-impl<F: FixturesStore, P: PublishedEventsStore> Message<FindCurrentFixtures> for GameMonitor<F, P> {
-    type Reply = ();
-
-    fn handle(
-        &mut self,
-        FindCurrentFixtures { leagues, found }: FindCurrentFixtures,
-        _: &mut Context<Self, Self::Reply>,
-    ) -> impl Future<Output = Self::Reply> + Send {
-        if found.send(self.current_fixtures_of(&leagues)).is_err() {
-            tracing::debug!("no one waits for the current fixtures");
-        }
-        std::future::ready(())
-    }
-}
-
-impl<F: FixturesStore, P: PublishedEventsStore> Message<FixturesEnded> for GameMonitor<F, P> {
-    type Reply = ();
-
-    async fn handle(
-        &mut self,
-        FixturesEnded(id): FixturesEnded,
-        ctx: &mut Context<Self, Self::Reply>,
-    ) {
-        self.complete(id, ctx.actor_ref()).await;
-    }
-}
-
-impl<F: FixturesStore, P: PublishedEventsStore> Message<StreamMessage<Option<Health>, (), ()>>
+impl<F: FixturesStore, P: PublishedEventsStore> Message<StreamMessage<FixturesEnded, (), ()>>
     for GameMonitor<F, P>
+{
+    type Reply = ();
+
+    async fn handle(
+        &mut self,
+        ended: StreamMessage<FixturesEnded, (), ()>,
+        ctx: &mut Context<Self, Self::Reply>,
+    ) {
+        if let StreamMessage::Next(FixturesEnded(id)) = ended {
+            self.complete(id, ctx.actor_ref()).await;
+        }
+    }
+}
+
+impl<F: FixturesStore, P: PublishedEventsStore>
+    Message<StreamMessage<Option<lichess::UserId>, (), ()>> for GameMonitor<F, P>
 {
     type Reply = ();
 
     fn handle(
         &mut self,
-        health: StreamMessage<Option<Health>, (), ()>,
+        token_owner: StreamMessage<Option<lichess::UserId>, (), ()>,
         ctx: &mut Context<Self, Self::Reply>,
     ) -> impl Future<Output = Self::Reply> + Send {
-        if let StreamMessage::Next(health) = health {
-            self.note_token_owner(health.as_ref());
+        if let StreamMessage::Next(owner) = token_owner {
+            self.note_token_owner(owner.as_ref());
             self.watch_active_players(ctx.actor_ref());
         }
         std::future::ready(())

@@ -13,7 +13,7 @@ use wiremock::{Mock, MockServer, ResponseTemplate};
 use super::*;
 use crate::accounts::{Holding, NamedLeague, PostgresAccounts, Row, Rule, Sharing, Unlinking};
 use crate::chat::ChatUserId;
-use crate::game_monitor::{http_client, http_client_without_redirects};
+use crate::http_client;
 use crate::testing::{
     LeagueSite, accounts_config, chat_user, link, named_league, page_owner, public_url, rows,
     set_rule, shared_account, user_id,
@@ -101,8 +101,8 @@ impl Site {
 
     fn router(&self) -> Router {
         let lichess = lichess::Api::new(
-            http_client().unwrap(),
-            http_client_without_redirects().unwrap(),
+            http_client::new().unwrap(),
+            http_client::without_redirects().unwrap(),
             &Url::parse(&self.lichess.uri()).unwrap(),
             None,
         );

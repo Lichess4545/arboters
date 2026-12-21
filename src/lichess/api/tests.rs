@@ -7,7 +7,7 @@ use wiremock::matchers::{body_string, header, method, path, query_param};
 use wiremock::{Mock, MockBuilder, MockServer, ResponseTemplate};
 
 use super::*;
-use crate::game_monitor::{http_client, http_client_without_redirects};
+use crate::http_client;
 use crate::lichess::{
     AccessToken, Account, AuthorizationCode, ClientId, CodeVerifier, GameId, GameState, OAuthClient,
 };
@@ -27,8 +27,8 @@ async fn lichess_answering(request: Mock, token: Option<&str>) -> (MockServer, A
     (
         server,
         Api::new(
-            http_client().unwrap(),
-            http_client_without_redirects().unwrap(),
+            http_client::new().unwrap(),
+            http_client::without_redirects().unwrap(),
             &site,
             token,
         ),
@@ -273,8 +273,8 @@ fn pairs(entries: &[(&str, &str)]) -> BTreeMap<String, String> {
 #[test]
 fn signing_in_sends_the_user_to_lichess_as_the_client_with_a_challenge_and_the_state() {
     let lichess = Api::new(
-        http_client().unwrap(),
-        http_client_without_redirects().unwrap(),
+        http_client::new().unwrap(),
+        http_client::without_redirects().unwrap(),
         &Url::parse("https://lichess.example.com").unwrap(),
         None,
     );
@@ -322,8 +322,8 @@ async fn a_code_exchange_does_not_follow_a_redirect() {
         .await;
     let site = Url::parse(&server.uri()).unwrap();
     let lichess = Api::new(
-        http_client().unwrap(),
-        http_client_without_redirects().unwrap(),
+        http_client::new().unwrap(),
+        http_client::without_redirects().unwrap(),
         &site,
         None,
     );
@@ -372,8 +372,8 @@ async fn a_code_is_exchanged_with_its_verifier_for_the_token_that_reads_the_acco
         .await;
     let site = Url::parse(&server.uri()).unwrap();
     let lichess = Api::new(
-        http_client().unwrap(),
-        http_client_without_redirects().unwrap(),
+        http_client::new().unwrap(),
+        http_client::without_redirects().unwrap(),
         &site,
         Some("lip_bot".into()),
     );

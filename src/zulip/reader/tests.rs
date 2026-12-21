@@ -4,7 +4,7 @@ use wiremock::matchers::{method, path, query_param};
 use wiremock::{Mock, MockServer, ResponseTemplate};
 
 use super::*;
-use crate::game_monitor::http_client;
+use crate::http_client;
 use crate::zulip::{BotEmail, InboxConfig};
 
 const VISIBLE: u64 = 1234;
@@ -35,7 +35,7 @@ async fn reader() -> (MockServer, ZulipMessageReader) {
     };
     (
         zulip,
-        ZulipMessageReader::new(http_client().unwrap(), &config),
+        ZulipMessageReader::new(http_client::new().unwrap(), &config),
     )
 }
 

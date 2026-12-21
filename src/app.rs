@@ -19,13 +19,13 @@ use crate::accounts::{
     PostgresAccounts, RuleCommands,
 };
 use crate::commands::{Commands, Listener, PostgresConfirmations};
-use crate::game_monitor::recheck::Rechecker;
 use crate::game_monitor::{
     GameEvent, GameMonitor, PostgresFixturesStore, PostgresPublishedEventsStore,
-    PostgresRecheckStore, http_client, http_client_without_redirects,
+    PostgresRecheckStore, Rechecker,
 };
 use crate::health::{Health, HealthCheck};
 use crate::heltour::{self, ActiveLeagues, Heltour};
+use crate::http_client;
 use crate::league_channels::{LeagueChannelCommands, PostgresLeagueChannels};
 use crate::league_games::{GameLinks, GameReport, Reporter};
 use crate::lichess;
@@ -39,7 +39,7 @@ use config::Config;
 
 pub async fn run(config: Config) -> anyhow::Result<()> {
     let pool = database::connect(&config.database).await?;
-    let http = http_client()?;
+    let http = http_client::new()?;
     let messenger = ZulipMessenger::new(http.clone(), &config.zulip);
     let probes = http::bind(config.http.address()).await?;
     let pages = http::bind(config.accounts.address()).await?;
@@ -56,8 +56,8 @@ pub async fn run(config: Config) -> anyhow::Result<()> {
     let (response_commands, responses_listener) = start_response_commands(&config, &http, &pool);
     let (link_commands, link_listener) = start_link_commands(&config, &pool);
     let (ruling, rules_listener) = Ruling::start(&pool, &active_leagues);
-    let (health_check, health) = start_health(&config, &http, &pool, heltour.clone(), &lichess_api);
-    let status = Status::spawn((status, health.clone()));
+    let checking = Checking::start(&config, &http, &pool, heltour.clone(), &lichess_api);
+    let status = Status::spawn((status, checking.health()));
     let conversations = Conversations::spawn(
         (&http, &messenger),
         &config,
@@ -105,18 +105,17 @@ pub async fn run(config: Config) -> anyhow::Result<()> {
     let mut games = Games::start(
         (&config, &pool, &conversations),
         (heltour, lichess_api, active_leagues),
-        (monitor, health.clone(), reporter),
+        (monitor, checking.token_owner(), reporter),
     )
     .await;
 
-    let mut http_server =
-        HttpServer::start([(probes, http::router(health)), (pages, account_pages)]);
+    let mut http_server = HttpServer::start([(probes, checking.probes()), (pages, account_pages)]);
 
     let down: anyhow::Result<Signal> = tokio::select! {
         signal = shutdown_requested() => Ok(signal),
         error = http_server.stopped() => Err(error),
         () = status.wait_for_shutdown() => Err(anyhow::anyhow!("status stopped unexpectedly")),
-        error = HealthCheck::stopped(&health_check) => Err(error),
+        error = checking.stopped() => Err(error),
         error = games.stopped() => Err(error),
         error = conversations.stopped() => Err(error),
         error = responding.stopped() => Err(error),
@@ -135,7 +134,7 @@ pub async fn run(config: Config) -> anyhow::Result<()> {
     registering.stop().await;
     ruling.stop().await;
     scheduling.stop().await;
-    stop(&health_check).await;
+    checking.stop().await;
     post_shutdown(&status, &down).await;
     let http_exit = http_server.stop().await;
 
@@ -161,7 +160,7 @@ fn reporter(
 fn lichess_api(config: &lichess::Config, http: &reqwest::Client) -> reqwest::Result<lichess::Api> {
     Ok(lichess::Api::new(
         http.clone(),
-        http_client_without_redirects()?,
+        http_client::without_redirects()?,
         &config.base_url,
         config.token.clone(),
     ))
@@ -252,22 +251,53 @@ fn account_pages(
     .router()
 }
 
-fn start_health(
-    config: &Config,
-    http: &reqwest::Client,
-    pool: &PgPool,
-    heltour: Heltour,
-    lichess: &lichess::Api,
-) -> (ActorRef<HealthCheck>, watch::Receiver<Option<Health>>) {
-    let health_check = HealthCheck::new(
-        config.health,
-        pool.clone(),
-        heltour,
-        config.lichess.token.is_some().then(|| lichess.clone()),
-        zulip::Api::new(http.clone(), &config.zulip),
-    );
-    let health = health_check.health();
-    (HealthCheck::spawn(health_check), health)
+struct Checking {
+    health_check: ActorRef<HealthCheck>,
+    health: watch::Receiver<Option<Health>>,
+    token_owner: watch::Receiver<Option<lichess::UserId>>,
+}
+
+impl Checking {
+    fn start(
+        config: &Config,
+        http: &reqwest::Client,
+        pool: &PgPool,
+        heltour: Heltour,
+        lichess: &lichess::Api,
+    ) -> Self {
+        let health_check = HealthCheck::new(
+            config.health,
+            pool.clone(),
+            heltour,
+            config.lichess.token.is_some().then(|| lichess.clone()),
+            zulip::Api::new(http.clone(), &config.zulip),
+        );
+        Self {
+            health: health_check.health(),
+            token_owner: health_check.token_owner(),
+            health_check: HealthCheck::spawn(health_check),
+        }
+    }
+
+    fn health(&self) -> watch::Receiver<Option<Health>> {
+        self.health.clone()
+    }
+
+    fn token_owner(&self) -> watch::Receiver<Option<lichess::UserId>> {
+        self.token_owner.clone()
+    }
+
+    fn probes(&self) -> Router {
+        http::router(self.health())
+    }
+
+    async fn stopped(&self) -> anyhow::Error {
+        HealthCheck::stopped(&self.health_check).await
+    }
+
+    async fn stop(&self) {
+        stop(&self.health_check).await;
+    }
 }
 
 struct Games {
@@ -282,9 +312,9 @@ impl Games {
     async fn start(
         (config, pool, conversations): (&Config, &PgPool, &Conversations),
         (heltour, lichess, active_leagues): (Heltour, lichess::Api, watch::Sender<ActiveLeagues>),
-        (monitor, health, reporter): (
+        (monitor, token_owner, reporter): (
             GameMonitor<PostgresFixturesStore, PostgresPublishedEventsStore>,
-            watch::Receiver<Option<Health>>,
+            watch::Receiver<Option<lichess::UserId>>,
             Option<Reporter>,
         ),
     ) -> Self {
@@ -293,7 +323,7 @@ impl Games {
             reporter.wait_for_startup().await;
         }
         let active_fixtures = monitor.active_fixtures();
-        let monitor = GameMonitor::spawn((monitor, health));
+        let monitor = GameMonitor::spawn((monitor, token_owner));
         monitor.wait_for_startup().await;
         let game_links = GameLinks::spawn((
             GameLinks::new(
@@ -311,7 +341,7 @@ impl Games {
         )]
         let sync = tokio::spawn(heltour::sync::keep_in_sync(
             heltour,
-            monitor.clone().recipient(),
+            monitor.clone().reply_recipient(),
             active_leagues,
             config.heltour_sync.refresh_interval,
         ));
