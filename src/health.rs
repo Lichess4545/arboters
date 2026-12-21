@@ -7,12 +7,13 @@ use std::time::Duration;
 use backon::{ExponentialBuilder, Retryable};
 use futures::future::OptionFuture;
 use kameo::Actor;
-use kameo::actor::{ActorRef, WeakActorRef};
+use kameo::actor::ActorRef;
 use kameo::error::ActorStopReason;
-use kameo::message::{Context, Message};
+use kameo::message::{Context, Message, StreamMessage};
 use sqlx::PgPool;
 use tokio::sync::watch;
-use tokio::time::MissedTickBehavior;
+use tokio::time::{Instant, MissedTickBehavior};
+use tokio_stream::wrappers::IntervalStream;
 
 use crate::heltour::Heltour;
 use crate::lichess;
@@ -67,9 +68,6 @@ pub enum Recovery {
 pub struct TokenOwner(pub lichess::UserId);
 
 #[derive(Debug)]
-struct CheckEverything;
-
-#[derive(Debug)]
 pub struct HealthCheck {
     config: Config,
     health: watch::Sender<Option<Health>>,
@@ -117,26 +115,6 @@ impl HealthCheck {
                 .unwrap_or_else(|| anyhow::anyhow!("health stopped: {error}")),
             _ => anyhow::anyhow!("health stopped unexpectedly"),
         }
-    }
-
-    fn check_every_interval(&self, health: WeakActorRef<Self>) {
-        let mut ticks = tokio::time::interval(self.config.interval);
-        ticks.set_missed_tick_behavior(MissedTickBehavior::Skip);
-        #[expect(
-            clippy::disallowed_methods,
-            reason = "known deviation, detached timer tasks: they tell their own actor through a weak reference: agents/architecture/known-deviations.md"
-        )]
-        tokio::spawn(async move {
-            loop {
-                ticks.tick().await;
-                let Some(health) = health.upgrade() else {
-                    return;
-                };
-                if health.tell(CheckEverything).await.is_err() {
-                    return;
-                }
-            }
-        });
     }
 
     async fn check_everything(&self) -> Result<(), String> {
@@ -295,20 +273,25 @@ impl Actor for HealthCheck {
         health: Self,
         health_ref: ActorRef<Self>,
     ) -> impl Future<Output = Result<Self, Self::Error>> + Send {
-        health.check_every_interval(health_ref.downgrade());
+        let mut ticks = tokio::time::interval(health.config.interval);
+        ticks.set_missed_tick_behavior(MissedTickBehavior::Skip);
+        health_ref.attach_stream(IntervalStream::new(ticks), (), ());
         std::future::ready(Ok(health))
     }
 }
 
-impl Message<CheckEverything> for HealthCheck {
+impl Message<StreamMessage<Instant, (), ()>> for HealthCheck {
     type Reply = Result<(), String>;
 
     async fn handle(
         &mut self,
-        _: CheckEverything,
+        tick: StreamMessage<Instant, (), ()>,
         _: &mut Context<Self, Self::Reply>,
     ) -> Self::Reply {
-        self.check_everything().await
+        match tick {
+            StreamMessage::Next(_) => self.check_everything().await,
+            StreamMessage::Started(()) | StreamMessage::Finished(()) => Ok(()),
+        }
     }
 }
 

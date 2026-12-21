@@ -676,7 +676,7 @@ impl Linking {
         let filling = linking.clone();
         #[expect(
             clippy::disallowed_methods,
-            reason = "known deviation, detached timer tasks: `app` also starts `Linking::fill_league_site` with a `tokio::spawn` whose handle it drops: agents/architecture/known-deviations.md"
+            reason = "known deviation, detached tasks: `app` starts `Linking::fill_league_site` with a `tokio::spawn` whose handle it drops: agents/architecture/known-deviations.md"
         )]
         tokio::spawn(async move { filling.fill_league_site().await });
         Self { commands, linker }

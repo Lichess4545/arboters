@@ -10,7 +10,7 @@ Where clippy enforces the rule a deviation breaks, the deviation carries an `#[e
 Enforced by `tests/architecture/main.rs`, whose `DEVIATIONS` allow-list the breaks below that it detects, by their bold titles, and which checks that each `#[expect]` whose `reason` starts with `known deviation, ` names a bold title here.
 
 - **Long-running work in tasks, not actors.** `app` runs the heltour sync (`heltour::sync::keep_in_sync`) and the HTTP server with `tokio::spawn`, and the sync's tests run it the same way. `app` watches their handles, so a stop still ends the process. [Long-running work](../actors/long-running-work.md)
-- **Detached timer tasks.** `HealthCheck::check_every_interval` spawns a task with no handle that tells its own actor through a weak reference. `app` also starts `Linking::fill_league_site` with a `tokio::spawn` whose handle it drops. [Long-running work](../actors/long-running-work.md)
+- **Detached tasks.** `app` starts `Linking::fill_league_site` with a `tokio::spawn` whose handle it drops. [Long-running work](../actors/long-running-work.md)
 - **Domains that call a client directly.** The `Reporter` takes `Heltour`, and `HealthCheck` takes `Heltour`, `Lichess`, and `zulip::Api`. Each client still holds every request: [external calls](external-calls.md). [Ports and adapters](ports-and-adapters.md)
 - **Module cycles.** `heltour` implements ports of `accounts` and `scheduling`, which find leagues in heltour's `ActiveLeagues` (leagues found through heltour, below). [Modules](modules.md)
 - **A rule decided in an adapter.** `heltour/chat_accounts.rs` decides `Holder::ThisChatUser` by comparing heltour's id with the chat user's id, which belongs in `accounts`. [One place per rule](one-place-per-rule.md)
