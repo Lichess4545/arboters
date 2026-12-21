@@ -4,6 +4,19 @@ Rendered by [git-cliff](https://git-cliff.org) from the conventional commits
 behind each tag. `release` rewrites this file in full on every release, so an
 edit made here is lost — edit the commit messages instead.
 
+## v0.8.0 — 2026-12-21
+
+### Features
+
+- adding prometheus metrics ([#79](https://github.com/Lichess4545/arboters/pull/79)) ([69fb346](https://github.com/Lichess4545/arboters/commit/69fb346393e0d3712bb087a452aa0eaaad71db51))
+- signup reactions ([#80](https://github.com/Lichess4545/arboters/pull/80)) ([22a22ea](https://github.com/Lichess4545/arboters/commit/22a22ea6eb46ffa9ffc04911663c88e960e5b771))
+
+### Documentation
+
+- **agents**: put isolation first and keep AGENTS.md to an index ([#67](https://github.com/Lichess4545/arboters/pull/67)) ([130331d](https://github.com/Lichess4545/arboters/commit/130331daf63501ff3bd75356294e213e4551a6fe))
+- **agents**: change a guide only when its guidance is wrong ([#70](https://github.com/Lichess4545/arboters/pull/70)) ([bac8a50](https://github.com/Lichess4545/arboters/commit/bac8a50a166a43ac5f3094045923e8334ec4fc54))
+- **agents**: keep arboters' code names out of the guides ([#73](https://github.com/Lichess4545/arboters/pull/73)) ([9e2d205](https://github.com/Lichess4545/arboters/commit/9e2d2055a5a9b951be2743021d90343484023f44))
+
 ## v0.7.0 — 2026-12-21
 
 ### Features
