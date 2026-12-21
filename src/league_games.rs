@@ -1,5 +1,6 @@
 mod config;
 mod game_links;
+mod games;
 
 use std::collections::{BTreeSet, HashSet};
 use std::convert::Infallible;
@@ -28,6 +29,7 @@ use crate::telemetry::{actor_name, cause_of};
 
 pub use config::Config;
 pub use game_links::{GameLinks, InboxUnavailable};
+pub use games::Games;
 
 const REPORTS_CAPACITY: usize = 256;
 const SCHEDULED_TIME_TIMEOUT: Duration = Duration::from_secs(30);

@@ -3,6 +3,7 @@ use std::time::Duration;
 use reqwest::StatusCode;
 use reqwest::header::{ACCEPT, HeaderValue};
 
+use crate::league_games::Games;
 use crate::lichess::{GameId, GameState};
 
 use super::Lichess;
@@ -22,13 +23,11 @@ pub enum GameExportError {
     Undecodable(#[from] serde_json::Error),
 }
 
-impl Lichess {
+impl Games for Lichess {
+    type Error = GameExportError;
+
     #[expect(clippy::expect_used)]
-    pub async fn game_export(
-        &self,
-        id: &GameId,
-        timeout: Duration,
-    ) -> Result<GameState, GameExportError> {
+    async fn state(&self, id: &GameId, timeout: Duration) -> Result<GameState, GameExportError> {
         let path = format!("{GAME_EXPORT_PATH}{id}");
         let request = self
             .http

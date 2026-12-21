@@ -10,6 +10,7 @@ use wiremock::{Mock, MockBuilder, MockServer, ResponseTemplate};
 use super::*;
 use crate::game_monitor::{FeedEvent, GameFeeds, LichessError, PlayedGames};
 use crate::http_client;
+use crate::league_games::Games;
 use crate::lichess::{AuthorizationCode, ClientId, CodeVerifier, GameId, GameState, OAuthClient};
 use crate::testing::{alice_beat_bob, user_id, user_ids};
 
@@ -417,10 +418,7 @@ async fn a_game_is_exported_as_json_without_its_moves() {
     let (_server, lichess) = lichess_answering(request, None).await;
 
     assert_eq!(
-        lichess
-            .game_export(&GameId::new("g1"), TIMEOUT)
-            .await
-            .unwrap(),
+        lichess.state(&GameId::new("g1"), TIMEOUT).await.unwrap(),
         alice_beat_bob()
     );
 }

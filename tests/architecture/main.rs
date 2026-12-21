@@ -18,7 +18,10 @@ const USED_BY_EVERY_MODULE: &[&str] = &["http_client", "telemetry"];
 const DEPENDENCIES: &[(&str, &[Dependency])] = &[
     ("chat", &[]),
     ("lichess", &[]),
-    ("lichess_api", &[To("lichess"), To("game_monitor")]),
+    (
+        "lichess_api",
+        &[To("lichess"), To("game_monitor"), To("league_games")],
+    ),
     ("commands", &[To("chat")]),
     ("game_monitor", &[To("lichess")]),
     (
@@ -88,7 +91,6 @@ const DEPENDENCIES: &[(&str, &[Dependency])] = &[
             To("heltour"),
             To("league_channels"),
             To("lichess"),
-            To("lichess_api"),
         ],
     ),
     ("status", &[To("chat"), To("game_monitor"), To("health")]),

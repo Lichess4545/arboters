@@ -9,10 +9,9 @@ use url::Url;
 use crate::chat::{Overhear, OverheardMessage};
 use crate::league_channels::{Intent, LeagueChannels};
 use crate::lichess::{GameId, GameState};
-use crate::lichess_api::Lichess;
 use crate::telemetry::{actor_name, cause_of};
 
-use super::GameAsked;
+use super::{GameAsked, Games};
 
 const GAME_EXPORT_TIMEOUT: Duration = Duration::from_secs(30);
 
@@ -21,26 +20,26 @@ const GAME_EXPORT_TIMEOUT: Duration = Duration::from_secs(30);
 pub struct InboxUnavailable(#[from] SendError<Overhear>);
 
 #[derive(Debug)]
-pub struct GameLinks<C> {
+pub struct GameLinks<C, G> {
     channels: C,
-    lichess: Lichess,
+    games: G,
     site: Url,
     monitor: Recipient<GameState>,
     reporter: Option<Recipient<GameAsked>>,
 }
 
-impl<C: LeagueChannels> GameLinks<C> {
+impl<C: LeagueChannels, G: Games> GameLinks<C, G> {
     #[must_use]
     pub const fn new(
         channels: C,
-        lichess: Lichess,
+        games: G,
         site: Url,
         monitor: Recipient<GameState>,
         reporter: Option<Recipient<GameAsked>>,
     ) -> Self {
         Self {
             channels,
-            lichess,
+            games,
             site,
             monitor,
             reporter,
@@ -71,7 +70,7 @@ impl<C: LeagueChannels> GameLinks<C> {
     }
 
     async fn hand_over(&self, id: &GameId) {
-        let game = match self.lichess.game_export(id, GAME_EXPORT_TIMEOUT).await {
+        let game = match self.games.state(id, GAME_EXPORT_TIMEOUT).await {
             Ok(game) => game,
             Err(error) => {
                 tracing::warn!(error = %error, error.cause = cause_of(&error), game_id = %id, "could not read a linked game from lichess");
@@ -89,7 +88,7 @@ impl<C: LeagueChannels> GameLinks<C> {
     }
 }
 
-impl<C: LeagueChannels> Actor for GameLinks<C> {
+impl<C: LeagueChannels, G: Games> Actor for GameLinks<C, G> {
     type Args = (Self, Recipient<Overhear>);
     type Error = InboxUnavailable;
 
@@ -108,7 +107,7 @@ impl<C: LeagueChannels> Actor for GameLinks<C> {
     }
 }
 
-impl<C: LeagueChannels> Message<OverheardMessage> for GameLinks<C> {
+impl<C: LeagueChannels, G: Games> Message<OverheardMessage> for GameLinks<C, G> {
     type Reply = ();
 
     async fn handle(&mut self, message: OverheardMessage, _: &mut Context<Self, Self::Reply>) {

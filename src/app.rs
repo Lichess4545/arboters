@@ -306,7 +306,7 @@ type Monitor = GameMonitor<Lichess, PostgresFixturesStore, PostgresPublishedEven
 struct Games {
     monitor: ActorRef<Monitor>,
     reporter: Option<ActorRef<Reporter>>,
-    game_links: ActorRef<GameLinks<PostgresLeagueChannels>>,
+    game_links: ActorRef<GameLinks<PostgresLeagueChannels, Lichess>>,
     sync: JoinHandle<()>,
     rechecker: ActorRef<Rechecker<Lichess, PostgresRecheckStore>>,
 }
