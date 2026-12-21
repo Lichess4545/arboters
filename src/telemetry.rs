@@ -4,7 +4,7 @@ use std::fmt;
 use tracing::field::{DisplayValue, display};
 
 #[derive(Clone, Copy, Debug)]
-pub struct Causes<'a>(&'a (dyn Error + 'static));
+struct Causes<'a>(&'a (dyn Error + 'static));
 
 impl fmt::Display for Causes<'_> {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
@@ -29,7 +29,9 @@ impl fmt::Display for Causes<'_> {
 /// assert!(cause_of(&std::io::Error::other("timed out")).is_none());
 /// ```
 #[must_use]
-pub fn cause_of<'a>(error: &'a (dyn Error + 'static)) -> Option<DisplayValue<Causes<'a>>> {
+pub fn cause_of<'a>(
+    error: &'a (dyn Error + 'static),
+) -> Option<DisplayValue<impl fmt::Display + 'a>> {
     error.source().map(|cause| display(Causes(cause)))
 }
 
