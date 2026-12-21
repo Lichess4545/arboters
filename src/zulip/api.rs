@@ -3,8 +3,8 @@ use std::time::Duration;
 use nutype::nutype;
 use reqwest::{Method, RequestBuilder, StatusCode};
 use secrecy::{ExposeSecret, SecretString};
-use serde::Deserialize;
 use serde::de::{DeserializeOwned, IgnoredAny};
+use serde::{Deserialize, Deserializer};
 use url::Url;
 
 use crate::chat::{
@@ -20,7 +20,7 @@ const ZULIP: &str = "Zulip";
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(30);
 const LONG_POLL_TIMEOUT: Duration = Duration::from_secs(90);
 const EVENT_TYPES: &str = r#"["message","update_message","realm_user","reaction"]"#;
-const FETCHED_EVENT_TYPES: &str = r#"["message","update_message"]"#;
+const FETCHED_EVENT_TYPES: &str = r#"["message","update_message","realm"]"#;
 
 struct UnicodeEmoji {
     name: &'static str,
@@ -88,11 +88,20 @@ pub struct QueueId(String);
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Deserialize)]
 pub struct EventId(i64);
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize)]
+pub struct ChannelId(u64);
+
 #[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
 pub struct Queue {
     #[serde(rename = "queue_id")]
     pub id: QueueId,
     pub last_event_id: EventId,
+    #[serde(
+        rename = "realm_signup_announcements_stream_id",
+        alias = "realm_signup_notifications_stream_id",
+        deserialize_with = "channel_unless_disabled"
+    )]
+    pub signup_announcements: Option<ChannelId>,
 }
 
 #[derive(Debug)]
@@ -198,6 +207,7 @@ pub enum Flag {
 pub struct Message {
     pub id: MessageId,
     pub sender_id: ChatUserId,
+    pub sender_email: String,
     pub sender_full_name: FullName,
     pub content: String,
     #[serde(flatten)]
@@ -209,6 +219,7 @@ pub struct Message {
 pub enum Place {
     Stream {
         display_recipient: ChannelName,
+        stream_id: ChannelId,
         subject: TopicName,
     },
     Private {
@@ -494,6 +505,13 @@ impl Queue {
             self.last_event_id = self.last_event_id.max(last_event_id);
         }
     }
+}
+
+fn channel_unless_disabled<'de, D: Deserializer<'de>>(
+    channel: D,
+) -> Result<Option<ChannelId>, D::Error> {
+    let id = i64::deserialize(channel)?;
+    Ok(u64::try_from(id).ok().map(ChannelId))
 }
 
 fn read_event(

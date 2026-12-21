@@ -10,14 +10,17 @@ use tokio::task::JoinHandle;
 
 use crate::chat::{
     ChatUser, ChatUserId, CommandReply, CommandText, Confirm, Conversation, FullName,
-    IncomingMessage, Joined, MessageId, MessageText, OutgoingMessage, Overhear, OverheardMessage,
-    Replied, Revision, Role, WatchJoins,
+    IncomingMessage, JoinAnnounced, Joined, MessageId, MessageText, OutgoingMessage, Overhear,
+    OverheardMessage, Replied, Revision, Role, WatchJoinAnnouncements, WatchJoins,
 };
 use crate::telemetry::{actor_name, cause_of};
 
-use super::api::{Api, ApiError, Bot, Delivery, Edit, Event, Flag, Person, Place, Reaction};
+use super::api::{Api, ApiError, Bot, Delivery, Edit, Event, Flag, Person, Place, Queue, Reaction};
 use super::messenger::ZulipMessenger;
 use super::{Config, InboxConfig, metrics};
+
+// https://github.com/zulip/zulip/blob/main/zproject/default_settings.py
+const NOTIFICATION_BOT: &str = "notification-bot@zulip.com";
 
 #[derive(Debug)]
 pub struct Inbox {
@@ -29,6 +32,7 @@ pub struct Inbox {
     confirmations: ReplyRecipient<Confirm, Option<OutgoingMessage>>,
     overhearers: Vec<Recipient<OverheardMessage>>,
     join_watchers: Vec<Recipient<Joined>>,
+    announcement_watchers: Vec<Recipient<JoinAnnounced>>,
     exchanges: HashMap<MessageId, Exchange>,
     reading: Option<JoinHandle<()>>,
 }
@@ -62,10 +66,14 @@ pub struct Overheard(OverheardMessage);
 pub struct Arrived(Joined);
 
 #[derive(Debug)]
+pub struct Announced(JoinAnnounced);
+
+#[derive(Debug)]
 struct Destinations {
     received: WeakRecipient<Received>,
     overheard: WeakRecipient<Overheard>,
     arrived: WeakRecipient<Arrived>,
+    announced: WeakRecipient<Announced>,
 }
 
 impl Inbox {
@@ -87,6 +95,7 @@ impl Inbox {
             confirmations,
             overhearers: Vec::new(),
             join_watchers: Vec::new(),
+            announcement_watchers: Vec::new(),
             exchanges: HashMap::new(),
             reading: None,
         }
@@ -202,7 +211,8 @@ impl Actor for Inbox {
         let destinations = Destinations {
             received: actor_ref.clone().recipient::<Received>().downgrade(),
             overheard: actor_ref.clone().recipient::<Overheard>().downgrade(),
-            arrived: actor_ref.recipient::<Arrived>().downgrade(),
+            arrived: actor_ref.clone().recipient::<Arrived>().downgrade(),
+            announced: actor_ref.recipient::<Announced>().downgrade(),
         };
         #[expect(
             clippy::disallowed_methods,
@@ -253,6 +263,34 @@ impl Message<Arrived> for Inbox {
         for watcher in &self.join_watchers {
             if let Err(error) = watcher.tell(joined.clone()).await {
                 tracing::warn!(error = %error, error.cause = cause_of(&error), "join watcher failed to take a user who joined");
+            }
+        }
+    }
+}
+
+impl Message<WatchJoinAnnouncements> for Inbox {
+    type Reply = ();
+
+    async fn handle(
+        &mut self,
+        WatchJoinAnnouncements(watcher): WatchJoinAnnouncements,
+        _: &mut Context<Self, Self::Reply>,
+    ) {
+        self.announcement_watchers.push(watcher);
+    }
+}
+
+impl Message<Announced> for Inbox {
+    type Reply = ();
+
+    async fn handle(
+        &mut self,
+        Announced(announced): Announced,
+        _: &mut Context<Self, Self::Reply>,
+    ) {
+        for watcher in &self.announcement_watchers {
+            if let Err(error) = watcher.tell(announced).await {
+                tracing::warn!(error = %error, error.cause = cause_of(&error), "announcement watcher failed to take the announcement of a user who joined");
             }
         }
     }
@@ -344,7 +382,8 @@ async fn read(api: Api, config: InboxConfig, destinations: Destinations) {
                     queue.acknowledge(&batch);
                     for event in batch.events {
                         metrics::event_read(&event);
-                        if dispatch(&api, &bot, event, &destinations).await.is_break() {
+                        let dispatched = dispatch(&api, &bot, &queue, event, &destinations).await;
+                        if dispatched.is_break() {
                             return;
                         }
                     }
@@ -417,14 +456,20 @@ impl Addressed {
 async fn dispatch(
     api: &Api,
     bot: &Bot,
+    queue: &Queue,
     event: Event,
     destinations: &Destinations,
 ) -> ControlFlow<()> {
     match event {
-        Event::Message(delivery) => match overhear(bot, &delivery) {
-            Some(message) => pass_on(Overheard(message), &destinations.overheard).await,
-            None => hand_over(api, addressed(bot, delivery), &destinations.received).await,
-        },
+        Event::Message(delivery) => {
+            if let Some(announced) = join_announced(queue, &delivery) {
+                pass_on(Announced(announced), &destinations.announced).await?;
+            }
+            match overhear(bot, &delivery) {
+                Some(message) => pass_on(Overheard(message), &destinations.overheard).await,
+                None => hand_over(api, addressed(bot, delivery), &destinations.received).await,
+            }
+        }
         Event::Edit(edit) => hand_over(api, edited(bot, edit), &destinations.received).await,
         Event::Reaction(reaction) => match confirmation(&reaction) {
             Some(confirm) => pass_on(Received::Confirmed(confirm), &destinations.received).await,
@@ -432,6 +477,25 @@ async fn dispatch(
         },
         Event::Joined(person) => welcome(person, &destinations.arrived).await,
     }
+}
+
+fn join_announced(queue: &Queue, Delivery { message, .. }: &Delivery) -> Option<JoinAnnounced> {
+    let Place::Stream { stream_id, .. } = &message.place else {
+        return None;
+    };
+    if queue.signup_announcements != Some(*stream_id) || message.sender_email != NOTIFICATION_BOT {
+        return None;
+    }
+    Some(JoinAnnounced {
+        user: leading_silent_mention(&message.content)?,
+        announcement: message.id,
+    })
+}
+
+fn leading_silent_mention(content: &str) -> Option<ChatUserId> {
+    let (mention, _) = content.strip_prefix("@_**")?.split_once("**")?;
+    let (_, id) = mention.rsplit_once('|')?;
+    id.parse().ok().map(ChatUserId)
 }
 
 fn confirmation(reaction: &Reaction) -> Option<Confirm> {
@@ -488,6 +552,7 @@ fn overhear(bot: &Bot, Delivery { message, flags }: &Delivery) -> Option<Overhea
     let Place::Stream {
         display_recipient,
         subject,
+        ..
     } = &message.place
     else {
         return None;
@@ -525,6 +590,7 @@ fn addressed(bot: &Bot, Delivery { message, flags }: Delivery) -> Option<Address
         Place::Stream {
             display_recipient,
             subject,
+            ..
         } => flags.contains(&Flag::Mentioned).then(|| {
             sent(
                 Conversation::Topic {
