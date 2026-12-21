@@ -1,16 +1,19 @@
-use std::collections::BTreeMap;
 use std::sync::atomic::{AtomicU64, Ordering};
 
+use serde_json::json;
 use sqlx::PgPool;
+use wiremock::matchers::{method, path};
+use wiremock::{Mock, MockServer, ResponseTemplate};
 
 use super::*;
 use crate::chat::{
-    ChannelName, ChatUserId, CommandText, Conversation, FullName, MessageText, Revision, Role,
-    TopicName,
+    ChannelName, ChatUserId, CommandText, Conversation, FullName, Revision, Role, TopicName,
 };
 use crate::commands::UNRECOGNIZED;
+use crate::http_client;
 use crate::responses::PostgresResponses;
-use crate::testing::{StartedCommands, commands};
+use crate::testing::{StartedCommands, commands, zulip_at};
+use crate::zulip::ZulipMessageReader;
 
 const MEMBER: ChatUserId = ChatUserId(10);
 const MODERATOR: ChatUserId = ChatUserId(11);
@@ -19,24 +22,33 @@ const GOOD_GAME: MessageId = MessageId(1234);
 const WELL_PLAYED: MessageId = MessageId(1235);
 const HIDDEN: MessageId = MessageId(999);
 
-#[derive(Debug)]
-struct KnownMessages(BTreeMap<MessageId, &'static str>);
-
-impl MessageReader for KnownMessages {
-    fn read(&self, id: MessageId) -> impl Future<Output = Result<MessageText, ReadError>> + Send {
-        std::future::ready(
-            self.0
-                .get(&id)
-                .map(|text| MessageText::new((*text).to_owned()))
-                .ok_or(ReadError::Unreadable),
-        )
-    }
-}
-
 struct Bot {
     commands: StartedCommands,
     responses: PostgresResponses,
     next_id: AtomicU64,
+    _zulip: MockServer,
+}
+
+async fn zulip_showing(messages: &[(MessageId, &str)]) -> MockServer {
+    let server = MockServer::start().await;
+    for (id, content) in messages {
+        Mock::given(method("GET"))
+            .and(path(format!("/api/v1/messages/{}", id.0)))
+            .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+                "result": "success",
+                "msg": "",
+                "message": { "id": id.0, "content": content, "sender_id": 11 },
+            })))
+            .mount(&server)
+            .await;
+    }
+    Mock::given(method("GET"))
+        .respond_with(ResponseTemplate::new(400).set_body_json(
+            json!({ "result": "error", "msg": "Invalid message(s)", "code": "BAD_REQUEST" }),
+        ))
+        .mount(&server)
+        .await;
+    server
 }
 
 fn link_to(id: MessageId) -> String {
@@ -55,15 +67,16 @@ fn games_topic() -> Conversation {
 }
 
 impl Bot {
-    fn start(pool: PgPool) -> Self {
+    async fn start(pool: PgPool) -> Self {
         let responses = PostgresResponses::new(pool.clone());
-        let messages = KnownMessages(BTreeMap::from([
+        let zulip = zulip_showing(&[
             (GOOD_GAME, "Good game!"),
             (WELL_PLAYED, "Well played!\n\nSee you next round."),
-        ]));
+        ])
+        .await;
         let (_, listener) = ResponseCommands::new(
             responses.clone(),
-            messages,
+            ZulipMessageReader::new(http_client::new().unwrap(), &zulip_at(&zulip)),
             Url::parse(SITE).unwrap(),
             &Config::default(),
         )
@@ -72,6 +85,7 @@ impl Bot {
             commands: commands(vec![listener], pool),
             responses,
             next_id: AtomicU64::new(1),
+            _zulip: zulip,
         }
     }
 
@@ -137,7 +151,7 @@ impl Bot {
 
 #[sqlx::test]
 async fn a_moderator_adds_a_response_from_a_message_link(pool: PgPool) {
-    let bot = Bot::start(pool);
+    let bot = Bot::start(pool).await;
 
     let reply = bot
         .moderator_says(&format!(r#"response add "GG" {}"#, link_to(GOOD_GAME)))
@@ -156,7 +170,7 @@ async fn a_moderator_adds_a_response_from_a_message_link(pool: PgPool) {
 
 #[sqlx::test]
 async fn a_moderator_adds_a_response_to_a_phrase_in_its_exact_case(pool: PgPool) {
-    let bot = Bot::start(pool);
+    let bot = Bot::start(pool).await;
 
     let reply = bot
         .moderator_says(&format!(
@@ -180,7 +194,7 @@ async fn a_moderator_adds_a_response_to_a_phrase_in_its_exact_case(pool: PgPool)
 
 #[sqlx::test]
 async fn an_add_edited_to_exact_keeps_its_response_and_makes_it_exact(pool: PgPool) {
-    let bot = Bot::start(pool);
+    let bot = Bot::start(pool).await;
     bot.moderator_says(&format!(r#"response add "GG" {}"#, link_to(GOOD_GAME)))
         .await;
     let earlier = bot.saved().await[0].id;
@@ -204,7 +218,7 @@ async fn an_add_edited_to_exact_keeps_its_response_and_makes_it_exact(pool: PgPo
 
 #[sqlx::test]
 async fn a_moderator_adds_a_response_from_a_link_zulip_formatted_while_pasting(pool: PgPool) {
-    let bot = Bot::start(pool);
+    let bot = Bot::start(pool).await;
 
     bot.hear(
         MODERATOR,
@@ -219,7 +233,7 @@ async fn a_moderator_adds_a_response_from_a_link_zulip_formatted_while_pasting(p
 
 #[sqlx::test]
 async fn an_edited_add_replaces_the_response_its_earlier_version_added(pool: PgPool) {
-    let bot = Bot::start(pool);
+    let bot = Bot::start(pool).await;
     bot.moderator_says(&format!(r#"response add "gp" {}"#, link_to(GOOD_GAME)))
         .await;
     let earlier = bot.saved().await[0].id;
@@ -242,7 +256,7 @@ async fn an_edited_add_replaces_the_response_its_earlier_version_added(pool: PgP
 
 #[sqlx::test]
 async fn a_moderator_lists_responses_with_their_ids_phrases_and_previews(pool: PgPool) {
-    let bot = Bot::start(pool);
+    let bot = Bot::start(pool).await;
     bot.moderator_says(&format!(r#"response add "gg" {}"#, link_to(GOOD_GAME)))
         .await;
     bot.moderator_says(&format!(
@@ -282,7 +296,7 @@ async fn a_moderator_lists_responses_with_their_ids_phrases_and_previews(pool: P
 
 #[sqlx::test]
 async fn a_moderator_removes_a_response(pool: PgPool) {
-    let bot = Bot::start(pool);
+    let bot = Bot::start(pool).await;
     bot.moderator_says(&format!(r#"response add "gg" {}"#, link_to(GOOD_GAME)))
         .await;
     let id = bot.saved().await[0].id;
@@ -300,7 +314,7 @@ async fn a_moderator_removes_a_response(pool: PgPool) {
 
 #[sqlx::test]
 async fn a_member_is_refused_every_response_command(pool: PgPool) {
-    let bot = Bot::start(pool);
+    let bot = Bot::start(pool).await;
 
     for command in [
         format!(r#"response add "gg" {}"#, link_to(GOOD_GAME)),
@@ -319,7 +333,7 @@ async fn a_member_is_refused_every_response_command(pool: PgPool) {
 
 #[sqlx::test]
 async fn help_shows_the_response_commands_to_moderators_only(pool: PgPool) {
-    let bot = Bot::start(pool);
+    let bot = Bot::start(pool).await;
 
     let member = bot
         .hear(MEMBER, Role::Member, dm_to(MEMBER), "help response")
@@ -335,7 +349,7 @@ async fn help_shows_the_response_commands_to_moderators_only(pool: PgPool) {
 
 #[sqlx::test]
 async fn a_link_to_another_site_is_refused(pool: PgPool) {
-    let bot = Bot::start(pool);
+    let bot = Bot::start(pool).await;
 
     let reply = bot
         .moderator_says(&format!(
@@ -353,7 +367,7 @@ async fn a_link_to_another_site_is_refused(pool: PgPool) {
 
 #[sqlx::test]
 async fn a_message_the_bot_cannot_read_is_reported_plainly(pool: PgPool) {
-    let bot = Bot::start(pool);
+    let bot = Bot::start(pool).await;
 
     let reply = bot
         .moderator_says(&format!(r#"response add "gg" {}"#, link_to(HIDDEN)))
@@ -368,7 +382,7 @@ async fn a_message_the_bot_cannot_read_is_reported_plainly(pool: PgPool) {
 
 #[sqlx::test]
 async fn other_commands_are_unrecognized(pool: PgPool) {
-    let bot = Bot::start(pool);
+    let bot = Bot::start(pool).await;
 
     let answer = bot
         .hear(
