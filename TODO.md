@@ -18,7 +18,7 @@ Subscriptions are league-scoped and their source is a player, a team, or the who
 
 ## Reporting games to heltour
 
-- Not yet ported from Chesster: the warnings about invalid games (the Slack messages and heltour's `game_warning`), and the announcements of game links and results in the league's channels.
+- Not yet ported from Chesster: heltour's `game_warning` for invalid games.
 - A valid game's link is reported when it starts. If the game then ends in a way that does not count, such as an abort, the link stays on the pairing, as with Chesster.
 
 ## Subscription commands

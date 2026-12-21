@@ -11,12 +11,13 @@ use url::Url;
 use crate::chat::{Messenger, OutgoingMessage};
 use crate::game_monitor::{self, GameEvent};
 use crate::heltour::league;
+use crate::league_games::{self, GameReport, Notice};
 use crate::lichess;
 use crate::scheduling::GameScheduled;
 use crate::telemetry::{actor_name, cause_of, listed};
 
 use super::{Event, Subscriptions};
-use rendering::{render, render_scheduled};
+use rendering::{render, render_report, render_scheduled};
 
 #[derive(Debug)]
 pub struct Notifier<R, M> {
@@ -69,6 +70,23 @@ impl<R: Subscriptions, M: Messenger> Notifier<R, M> {
         .await;
     }
 
+    async fn notify_report(&self, report: &GameReport) {
+        let Some(tag) = league::Tag::of_monitored(&report.league) else {
+            return;
+        };
+        let event = match report.notice {
+            Notice::Warning(_) => Event::Started,
+            Notice::Outcome(_) => Event::Finished,
+        };
+        self.tell_subscribers(
+            &[&tag],
+            event,
+            report.game.user_ids(),
+            &render_report(report, &self.lichess),
+        )
+        .await;
+    }
+
     async fn tell_subscribers(
         &self,
         leagues: &[&league::Tag],
@@ -107,7 +125,11 @@ impl<R: Subscriptions, M: Messenger> Notifier<R, M> {
 }
 
 impl<R: Subscriptions, M: Messenger> Actor for Notifier<R, M> {
-    type Args = (Self, broadcast::Receiver<GameEvent>);
+    type Args = (
+        Self,
+        broadcast::Receiver<GameEvent>,
+        Option<broadcast::Receiver<GameReport>>,
+    );
     type Error = Infallible;
 
     fn name() -> &'static str {
@@ -115,10 +137,13 @@ impl<R: Subscriptions, M: Messenger> Actor for Notifier<R, M> {
     }
 
     fn on_start(
-        (notifier, events): Self::Args,
+        (notifier, events, reports): Self::Args,
         actor_ref: ActorRef<Self>,
     ) -> impl Future<Output = Result<Self, Self::Error>> + Send {
         actor_ref.attach_stream(game_monitor::event_stream(events), (), ());
+        if let Some(reports) = reports {
+            actor_ref.attach_stream(league_games::report_stream(reports), (), ());
+        }
         std::future::ready(Ok(notifier))
     }
 }
@@ -133,6 +158,20 @@ impl<R: Subscriptions, M: Messenger> Message<StreamMessage<GameEvent, (), ()>> f
     ) {
         if let StreamMessage::Next(event) = message {
             self.notify(&event).await;
+        }
+    }
+}
+
+impl<R: Subscriptions, M: Messenger> Message<StreamMessage<GameReport, (), ()>> for Notifier<R, M> {
+    type Reply = ();
+
+    async fn handle(
+        &mut self,
+        message: StreamMessage<GameReport, (), ()>,
+        _: &mut Context<Self, Self::Reply>,
+    ) {
+        if let StreamMessage::Next(report) = message {
+            self.notify_report(&report).await;
         }
     }
 }

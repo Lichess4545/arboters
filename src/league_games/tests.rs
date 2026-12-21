@@ -2,6 +2,8 @@ use std::collections::BTreeMap;
 
 use kameo::actor::Spawn;
 use secrecy::SecretString;
+use serde_json::json;
+use time::macros::datetime;
 use url::Url;
 use wiremock::matchers::{method, path};
 use wiremock::{Mock, MockServer, Request, ResponseTemplate};
@@ -32,6 +34,7 @@ async fn reports_of(events: Vec<GameEvent>) -> Vec<Fields> {
         Reporter::new(
             Heltour::new(http_client().unwrap(), &config),
             lichess::Config::default().base_url,
+            watch::channel(ActiveLeagues::default()).1,
         ),
         broadcast::channel(1).1,
     ));
@@ -40,7 +43,11 @@ async fn reports_of(events: Vec<GameEvent>) -> Vec<Fields> {
     }
     assert!(reporter.is_alive());
     let requests = heltour.received_requests().await.unwrap();
-    requests.iter().map(form).collect()
+    requests
+        .iter()
+        .filter(|request| request.method.as_str() == "POST")
+        .map(form)
+        .collect()
 }
 
 fn form(request: &Request) -> Fields {
@@ -220,4 +227,154 @@ async fn a_league_from_another_source_is_not_reported() {
         reports_of(vec![event]).await,
         [report_to("classical", None)]
     );
+}
+
+const SCHEDULED: OffsetDateTime = datetime!(2026-11-11 18:00 UTC);
+const DECLINED: &str = r#"{"updated": 0, "error": "result_already_set"}"#;
+
+struct Reporting {
+    reporter: ActorRef<Reporter>,
+    reports: broadcast::Receiver<GameReport>,
+    _heltour: MockServer,
+}
+
+impl Reporting {
+    async fn start(scheduled: Option<OffsetDateTime>, answer: &str) -> Self {
+        let heltour = MockServer::start().await;
+        Mock::given(method("POST"))
+            .and(path("/api/update_pairing/"))
+            .respond_with(ResponseTemplate::new(200).set_body_string(answer))
+            .mount(&heltour)
+            .await;
+        let milliseconds = |at: OffsetDateTime| at.unix_timestamp() * 1000;
+        Mock::given(method("GET"))
+            .and(path("/api/v2/leagues/classical/rounds/"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(json!({"rounds": [{"id": 1}]})))
+            .mount(&heltour)
+            .await;
+        let side = |id: &str| json!({"user": {"id": id}});
+        let mut pairing = json!({"players": {"white": side("alice"), "black": side("bob")}});
+        if let Some(scheduled) = scheduled {
+            pairing["scheduledAt"] = json!(milliseconds(scheduled));
+        }
+        Mock::given(method("GET"))
+            .and(path("/api/v2/leagues/classical/rounds/1/"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(json!({"pairings": [pairing]})))
+            .mount(&heltour)
+            .await;
+        let classical = heltour::League {
+            tag: tag("classical"),
+            name: league::Name::try_new("Classical League").unwrap(),
+            time_control: Some(CLASSICAL_CLOCK),
+            variant: Variant::Standard,
+            rated: true,
+        };
+        let reporter = Reporter::new(
+            crate::testing::heltour_at(&heltour),
+            lichess::Config::default().base_url,
+            watch::channel(ActiveLeagues {
+                leagues: vec![classical],
+            })
+            .1,
+        );
+        let reports = reporter.reports();
+        Self {
+            reporter: Reporter::spawn((reporter, broadcast::channel(1).1)),
+            reports,
+            _heltour: heltour,
+        }
+    }
+
+    async fn told(&mut self, change: GameChange) -> Option<Notice> {
+        self.reporter
+            .ask(StreamMessage::Next(finished(change)))
+            .await
+            .unwrap();
+        let report = self.reports.try_recv().ok()?;
+        assert_eq!(report.league_name.to_string(), "Classical League");
+        Some(report.notice)
+    }
+}
+
+fn played_at(created_at: OffsetDateTime, change: impl FnOnce(&mut Game)) -> Game {
+    game_where(|game| {
+        game.created_at = Some(created_at);
+        change(game);
+    })
+}
+
+fn unrated_at(created_at: OffsetDateTime) -> Game {
+    played_at(created_at, |game| game.rated = false)
+}
+
+fn unrated() -> BTreeSet<Difference> {
+    [Difference::WrongRatedSetting].into()
+}
+
+#[tokio::test]
+async fn a_game_against_the_leagues_settings_near_its_scheduled_time_is_warned_at_its_start_and_not_counted_at_its_end()
+ {
+    let mut reports = Reporting::start(Some(SCHEDULED), UPDATED).await;
+    let game = unrated_at(SCHEDULED - time::Duration::minutes(90));
+
+    assert_eq!(
+        reports.told(GameChange::Started(game.clone())).await,
+        Some(Notice::Warning(unrated()))
+    );
+    assert_eq!(
+        reports
+            .told(GameChange::Decided {
+                game,
+                decision: Decision::WhiteWon(Win::Checkmate),
+            })
+            .await,
+        Some(Notice::Outcome(Outcome::Invalid(Breach::Terms(unrated()))))
+    );
+}
+
+#[tokio::test]
+async fn a_game_against_the_leagues_settings_away_from_its_scheduled_time_or_unscheduled_is_not_told()
+ {
+    for (scheduled, played) in [
+        (Some(SCHEDULED), SCHEDULED + time::Duration::hours(2)),
+        (Some(SCHEDULED), SCHEDULED - time::Duration::hours(3)),
+        (None, SCHEDULED),
+    ] {
+        let mut reports = Reporting::start(scheduled, UPDATED).await;
+        let game = unrated_at(played);
+
+        assert_eq!(reports.told(GameChange::Started(game.clone())).await, None);
+        assert_eq!(
+            reports
+                .told(GameChange::Decided {
+                    game,
+                    decision: Decision::WhiteWon(Win::Checkmate),
+                })
+                .await,
+            None,
+            "{played}"
+        );
+    }
+}
+
+#[tokio::test]
+async fn a_counted_or_declined_game_is_told_at_its_end_whenever_it_is_played() {
+    for (answer, outcome) in [
+        (UPDATED, Outcome::Reported(Some(PairingResult::WhiteWon))),
+        (DECLINED, Outcome::Declined(Refusal::ResultAlreadySet)),
+    ] {
+        let mut reports = Reporting::start(None, answer).await;
+        let game = played_at(SCHEDULED, |_| {});
+
+        assert_eq!(reports.told(GameChange::Started(game.clone())).await, None);
+        assert_eq!(
+            reports
+                .told(GameChange::Decided {
+                    game,
+                    decision: Decision::WhiteWon(Win::Checkmate),
+                })
+                .await,
+            Some(Notice::Outcome(outcome))
+        );
+    }
 }

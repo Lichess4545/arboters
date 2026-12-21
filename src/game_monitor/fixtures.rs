@@ -57,6 +57,7 @@ impl Fixture {
     ///     rated: true,
     ///     variant: Variant::Standard,
     ///     clock: classical,
+    ///     created_at: None,
     /// };
     /// assert_eq!(fixture.differences_from(&game), BTreeSet::new());
     ///

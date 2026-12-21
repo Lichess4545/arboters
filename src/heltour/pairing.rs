@@ -8,6 +8,7 @@ use crate::lichess;
 pub struct Pairing {
     pub white: lichess::UserId,
     pub black: lichess::UserId,
+    pub scheduled: Option<OffsetDateTime>,
 }
 
 #[nutype(derive(Debug, Clone, Copy, PartialEq, Eq, Display, Deserialize))]

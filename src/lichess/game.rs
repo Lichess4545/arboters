@@ -1,5 +1,6 @@
 use nutype::nutype;
 use serde::Deserialize;
+use time::OffsetDateTime;
 use url::Url;
 
 use super::UserId;
@@ -158,6 +159,7 @@ pub struct Game {
     pub rated: bool,
     pub variant: Variant,
     pub clock: Option<Clock>,
+    pub created_at: Option<OffsetDateTime>,
 }
 
 impl Game {

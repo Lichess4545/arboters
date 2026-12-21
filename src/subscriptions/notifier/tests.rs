@@ -1,18 +1,26 @@
+use std::collections::BTreeMap;
 use std::sync::{Arc, Mutex};
 
 use kameo::actor::Spawn;
+use secrecy::SecretString;
+use serde_json::json;
 use sqlx::PgPool;
 use time::macros::datetime;
+use wiremock::matchers::{method, path};
+use wiremock::{Mock, MockServer, ResponseTemplate};
 
 use super::*;
 use crate::chat::{
     ChannelName, ChatUserId, Conversation, DeliveryError, OutgoingMessage, TopicName,
 };
-use crate::game_monitor::{FixturesId, GameChange, MatchedFixture};
+use crate::game_monitor::{Difference, FixturesId, GameChange, MatchedFixture, http_client};
+use crate::heltour::{PairingResult, league};
+use crate::league_games::{Notice, Outcome};
 use crate::lichess;
 use crate::scheduling;
 use crate::subscriptions::{Event, NewSubscription, PostgresSubscriptions, SubscriptionSource};
 use crate::testing::{alice_vs_bob, fixture, tag, user_id};
+use crate::zulip::{self, BotEmail, InboxConfig, ZulipMessenger};
 
 #[derive(Clone, Debug, Default)]
 struct RecordingMessenger {
@@ -118,6 +126,7 @@ async fn deliveries(
             lichess::Config::default().base_url,
         ),
         events,
+        None,
     ));
     notifier
         .ask(StreamMessage::Next(GameEvent {
@@ -228,6 +237,7 @@ async fn subscribers_to_scheduled_games_hear_when_a_game_of_theirs_is_scheduled(
             lichess::Config::default().base_url,
         ),
         broadcast::channel(1).1,
+        None,
     ));
     let game = GameScheduled {
         league: tag("classical").monitored(),
@@ -246,6 +256,91 @@ async fn subscribers_to_scheduled_games_hear_when_a_game_of_theirs_is_scheduled(
         [
             (direct_message(7), notification.clone()),
             (games_topic(), notification)
+        ]
+    );
+}
+
+#[sqlx::test]
+async fn a_warning_reaches_starts_subscribers_and_an_outcome_finishes_subscribers(pool: PgPool) {
+    let zulip = MockServer::start().await;
+    Mock::given(method("POST"))
+        .and(path("/api/v1/messages"))
+        .respond_with(
+            ResponseTemplate::new(200)
+                .set_body_json(json!({ "result": "success", "msg": "", "id": 42 })),
+        )
+        .mount(&zulip)
+        .await;
+    let stored = PostgresSubscriptions::new(pool);
+    let finishes = |league: &str, source| NewSubscription {
+        event: Event::Finished,
+        ..starts(league, source, games_topic())
+    };
+    for subscription in [
+        finishes("classical", SubscriptionSource::League),
+        finishes("rapid", SubscriptionSource::League),
+        starts("classical", SubscriptionSource::League, direct_message(7)),
+    ] {
+        stored.subscribe(subscription).await.unwrap();
+    }
+    let config = zulip::Config {
+        site: zulip.uri().parse().unwrap(),
+        email: BotEmail::try_new("bot@chess.zulipchat.example.com").unwrap(),
+        api_key: SecretString::from("key"),
+        inbox: InboxConfig::default(),
+    };
+    let notifier = Notifier::spawn((
+        Notifier::new(
+            stored,
+            ZulipMessenger::new(http_client().unwrap(), &config),
+            lichess::Config::default().base_url,
+        ),
+        broadcast::channel(1).1,
+        None,
+    ));
+    let report = |notice| GameReport {
+        game: alice_vs_bob("abcd1234"),
+        league: tag("classical").monitored(),
+        league_name: league::Name::try_new("Classical League").unwrap(),
+        notice,
+    };
+
+    for notice in [
+        Notice::Warning([Difference::WrongRatedSetting].into()),
+        Notice::Outcome(Outcome::Reported(Some(PairingResult::WhiteWon))),
+    ] {
+        notifier
+            .ask(StreamMessage::Next(report(notice)))
+            .await
+            .unwrap();
+    }
+
+    let sent: Vec<BTreeMap<String, String>> = zulip
+        .received_requests()
+        .await
+        .unwrap()
+        .iter()
+        .map(|request| {
+            url::form_urlencoded::parse(&request.body)
+                .into_owned()
+                .collect()
+        })
+        .collect();
+    let delivered: Vec<(&str, &str)> = sent
+        .iter()
+        .map(|form| (&*form["to"], &*form["content"]))
+        .collect();
+    assert_eq!(
+        delivered,
+        [
+            (
+                "[7]",
+                "@_**alice** vs @_**bob** will not count for **Classical League**: it is rated. If this is your league game, abort it and play it again with the league's settings. If it is not, ignore this message: https://lichess.org/game/abcd1234"
+            ),
+            (
+                "chess",
+                "Counted for **Classical League**: @_**alice** 1-0 @_**bob**: https://lichess.org/game/abcd1234"
+            ),
         ]
     );
 }
