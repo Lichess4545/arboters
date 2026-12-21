@@ -1,0 +1,31 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "\n            SELECT resume_from\n            FROM rechecks\n            JOIN leagues ON leagues.id = rechecks.league_id\n            WHERE source = $1 AND key = $2 AND white = $3 AND black = $4\n            ",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "resume_from",
+        "type_info": "Timestamptz",
+        "origin": {
+          "Table": {
+            "table": "rechecks",
+            "name": "resume_from"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Text",
+        "Text",
+        "Text",
+        "Text"
+      ]
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "687419ef4e3b46f5dce608892cf77b79d9309bf35f9c5551c05beb5283da9603"
+}

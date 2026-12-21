@@ -19,9 +19,10 @@ use crate::accounts::{
     PostgresAccounts, RuleCommands,
 };
 use crate::commands::{Commands, Listener, PostgresConfirmations};
+use crate::game_monitor::recheck::Rechecker;
 use crate::game_monitor::{
-    self, GameEvent, GameMonitor, PostgresFixturesStore, PostgresPublishedEventsStore, http_client,
-    http_client_without_redirects,
+    GameEvent, GameMonitor, PostgresFixturesStore, PostgresPublishedEventsStore,
+    PostgresRecheckStore, http_client, http_client_without_redirects,
 };
 use crate::health::{Health, HealthCheck};
 use crate::heltour::{self, ActiveLeagues, Heltour};
@@ -274,7 +275,7 @@ struct Games {
     reporter: Option<ActorRef<Reporter>>,
     game_links: ActorRef<GameLinks<PostgresLeagueChannels>>,
     sync: JoinHandle<()>,
-    recheck: JoinHandle<()>,
+    rechecker: ActorRef<Rechecker<PostgresRecheckStore>>,
 }
 
 impl Games {
@@ -314,12 +315,9 @@ impl Games {
             active_leagues,
             config.heltour_sync.refresh_interval,
         ));
-        #[expect(
-            clippy::disallowed_methods,
-            reason = "known deviation, long-running work in tasks, not actors: `app` watches their handles, so a stop still ends the process: agents/architecture/known-deviations.md"
-        )]
-        let recheck = tokio::spawn(game_monitor::recheck::keep_rechecking(
+        let rechecker = Rechecker::spawn(Rechecker::new(
             lichess,
+            PostgresRecheckStore::new(pool.clone()),
             active_fixtures,
             monitor.clone().recipient(),
             config.game_recheck,
@@ -329,7 +327,7 @@ impl Games {
             reporter,
             game_links,
             sync,
-            recheck,
+            rechecker,
         }
     }
 
@@ -342,16 +340,13 @@ impl Games {
                 Ok(()) => anyhow::anyhow!("heltour sync stopped unexpectedly"),
                 Err(error) => error.into(),
             },
-            exit = &mut self.recheck => match exit {
-                Ok(()) => anyhow::anyhow!("finished games recheck stopped unexpectedly"),
-                Err(error) => error.into(),
-            },
+            () = self.rechecker.wait_for_shutdown() => anyhow::anyhow!("finished games recheck stopped unexpectedly"),
         }
     }
 
     async fn stop(&self) {
         self.sync.abort();
-        self.recheck.abort();
+        stop(&self.rechecker).await;
         stop(&self.game_links).await;
         stop(&self.monitor).await;
         if let Some(reporter) = &self.reporter {

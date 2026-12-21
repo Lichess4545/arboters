@@ -21,8 +21,8 @@ pub use fixtures::{Difference, Fixture, Fixtures, FixturesId, NewFixtures, Perio
 pub use league::League;
 pub use monitor::GameMonitor;
 pub use stores::{
-    FixturesStore, PostgresFixturesStore, PostgresPublishedEventsStore, PublishedEventsStore,
-    Recorded, StoreError,
+    FixturesStore, PostgresFixturesStore, PostgresPublishedEventsStore, PostgresRecheckStore,
+    PublishedEventsStore, RecheckStore, Recorded, StoreError,
 };
 
 const USER_AGENT: &str = concat!(
