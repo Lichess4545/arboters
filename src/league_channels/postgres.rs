@@ -61,11 +61,31 @@ fn place_from(channel: &str, topic: Option<&str>) -> Result<Place, sqlx::Error> 
     })
 }
 
-fn stored_league(source: String, key: String) -> League {
-    League {
-        source: league::Source::new(source),
-        key: league::Key::new(key),
+struct StoredRegistration {
+    id: i64,
+    league_source: String,
+    league_key: String,
+    intent: StoredIntent,
+    channel: String,
+    topic: Option<String>,
+}
+
+impl StoredRegistration {
+    fn decoded(self) -> Result<Registration, sqlx::Error> {
+        Ok(Registration {
+            id: RegistrationId(self.id),
+            league: League {
+                source: league::Source::new(self.league_source),
+                key: league::Key::new(self.league_key),
+            },
+            intent: self.intent.into(),
+            place: place_from(&self.channel, self.topic.as_deref())?,
+        })
     }
+}
+
+fn decoded(rows: Vec<StoredRegistration>) -> Result<Vec<Registration>, sqlx::Error> {
+    rows.into_iter().map(StoredRegistration::decoded).collect()
 }
 
 fn stored_user_id(user_id: ChatUserId) -> Result<i64, sqlx::Error> {
@@ -107,7 +127,8 @@ impl LeagueChannels for PostgresLeagueChannels {
     }
 
     async fn list(&self) -> Result<Vec<Registration>, LeagueChannelsError> {
-        let rows = sqlx::query!(
+        let rows = sqlx::query_as!(
+            StoredRegistration,
             r#"
             SELECT id, league_source, league_key, intent AS "intent: StoredIntent", channel, topic
             FROM league_channels
@@ -116,16 +137,7 @@ impl LeagueChannels for PostgresLeagueChannels {
         )
         .fetch_all(&self.pool)
         .await?;
-        rows.into_iter()
-            .map(|row| {
-                Ok(Registration {
-                    id: RegistrationId(row.id),
-                    league: stored_league(row.league_source, row.league_key),
-                    intent: row.intent.into(),
-                    place: place_from(&row.channel, row.topic.as_deref())?,
-                })
-            })
-            .collect()
+        Ok(decoded(rows)?)
     }
 
     async fn remove(&self, id: RegistrationId) -> Result<bool, LeagueChannelsError> {
@@ -135,24 +147,20 @@ impl LeagueChannels for PostgresLeagueChannels {
         Ok(deleted.rows_affected() > 0)
     }
 
-    async fn leagues_at(
+    async fn registered_at(
         &self,
         channel: &ChannelName,
         topic: &TopicName,
         intent: Intent,
-    ) -> Result<Vec<League>, LeagueChannelsError> {
-        let leagues = sqlx::query!(
+    ) -> Result<Vec<Registration>, LeagueChannelsError> {
+        let rows = sqlx::query_as!(
+            StoredRegistration,
             r#"
-            WITH here AS (
-                SELECT league_source, league_key, topic
-                FROM league_channels
-                WHERE intent = $3
-                    AND lower(channel) = lower($1)
-                    AND (topic IS NULL OR lower(topic) = lower($2))
-            )
-            SELECT DISTINCT league_source, league_key
-            FROM here
-            WHERE topic IS NOT NULL OR NOT EXISTS (SELECT 1 FROM here WHERE topic IS NOT NULL)
+            SELECT id, league_source, league_key, intent AS "intent: StoredIntent", channel, topic
+            FROM league_channels
+            WHERE intent = $3
+                AND lower(channel) = lower($1)
+                AND (topic IS NULL OR lower(topic) = lower($2))
             ORDER BY league_source, league_key
             "#,
             channel.as_str(),
@@ -161,10 +169,7 @@ impl LeagueChannels for PostgresLeagueChannels {
         )
         .fetch_all(&self.pool)
         .await?;
-        Ok(leagues
-            .into_iter()
-            .map(|row| stored_league(row.league_source, row.league_key))
-            .collect())
+        Ok(decoded(rows)?)
     }
 }
 

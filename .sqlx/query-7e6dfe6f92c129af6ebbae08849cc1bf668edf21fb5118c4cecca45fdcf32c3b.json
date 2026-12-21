@@ -1,0 +1,110 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "\n            SELECT id, league_source, league_key, intent AS \"intent: StoredIntent\", channel, topic\n            FROM league_channels\n            WHERE intent = $3\n                AND lower(channel) = lower($1)\n                AND (topic IS NULL OR lower(topic) = lower($2))\n            ORDER BY league_source, league_key\n            ",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "id",
+        "type_info": "Int8",
+        "origin": {
+          "Table": {
+            "table": "league_channels",
+            "name": "id"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "league_source",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "league_channels",
+            "name": "league_source"
+          }
+        }
+      },
+      {
+        "ordinal": 2,
+        "name": "league_key",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "league_channels",
+            "name": "league_key"
+          }
+        }
+      },
+      {
+        "ordinal": 3,
+        "name": "intent: StoredIntent",
+        "type_info": {
+          "Custom": {
+            "name": "league_channel_intent",
+            "kind": {
+              "Enum": [
+                "games",
+                "scheduling"
+              ]
+            }
+          }
+        },
+        "origin": {
+          "Table": {
+            "table": "league_channels",
+            "name": "intent"
+          }
+        }
+      },
+      {
+        "ordinal": 4,
+        "name": "channel",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "league_channels",
+            "name": "channel"
+          }
+        }
+      },
+      {
+        "ordinal": 5,
+        "name": "topic",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "league_channels",
+            "name": "topic"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Text",
+        "Text",
+        {
+          "Custom": {
+            "name": "league_channel_intent",
+            "kind": {
+              "Enum": [
+                "games",
+                "scheduling"
+              ]
+            }
+          }
+        }
+      ]
+    },
+    "nullable": [
+      false,
+      false,
+      false,
+      false,
+      false,
+      true
+    ]
+  },
+  "hash": "7e6dfe6f92c129af6ebbae08849cc1bf668edf21fb5118c4cecca45fdcf32c3b"
+}
