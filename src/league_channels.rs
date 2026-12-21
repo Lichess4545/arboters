@@ -6,7 +6,8 @@ mod model;
 mod postgres;
 
 pub use commands::LeagueChannelCommands;
-pub use model::{Intent, NewRegistration, Place, Registration, RegistrationId};
+pub use model::{Intent, NewRegistration, Place};
+use model::{Registration, RegistrationId};
 pub use postgres::PostgresLeagueChannels;
 
 #[derive(Debug, thiserror::Error)]
@@ -26,10 +27,22 @@ pub trait LeagueChannels: Clone + Send + Sync + 'static {
         id: RegistrationId,
     ) -> impl Future<Output = Result<bool, LeagueChannelsError>> + Send;
 
+    fn registered_at(
+        &self,
+        channel: &ChannelName,
+        topic: &TopicName,
+        intent: Intent,
+    ) -> impl Future<Output = Result<Vec<Registration>, LeagueChannelsError>> + Send;
+
     fn leagues_at(
         &self,
         channel: &ChannelName,
         topic: &TopicName,
         intent: Intent,
-    ) -> impl Future<Output = Result<Vec<League>, LeagueChannelsError>> + Send;
+    ) -> impl Future<Output = Result<Vec<League>, LeagueChannelsError>> + Send {
+        async move {
+            let registered = self.registered_at(channel, topic, intent).await?;
+            Ok(Registration::nearest(registered))
+        }
+    }
 }
