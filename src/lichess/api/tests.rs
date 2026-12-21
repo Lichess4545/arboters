@@ -9,7 +9,7 @@ use wiremock::{Mock, MockBuilder, MockServer, ResponseTemplate};
 use super::*;
 use crate::game_monitor::{http_client, http_client_without_redirects};
 use crate::lichess::{
-    AccessToken, Account, AuthorizationCode, ClientId, CodeVerifier, GameState, OAuthClient,
+    AccessToken, Account, AuthorizationCode, ClientId, CodeVerifier, GameId, GameState, OAuthClient,
 };
 use crate::testing::{alice_beat_bob, user_id, user_ids};
 
@@ -408,4 +408,24 @@ async fn a_token_is_revoked_by_deleting_it_with_itself() {
     };
 
     lichess.delete_token(&token).await.unwrap();
+}
+
+#[tokio::test]
+async fn a_game_is_exported_as_json_without_its_moves() {
+    let request = Mock::given(method("GET"))
+        .and(path("/game/export/g1"))
+        .and(query_param("moves", "false"))
+        .and(header(ACCEPT, "application/json"))
+        .and(header(USER_AGENT, our_user_agent().as_str()))
+        .respond_with(ResponseTemplate::new(200).set_body_string(EXPORTED_WHITE_WON))
+        .expect(1);
+    let (_server, lichess) = lichess_answering(request, None).await;
+
+    assert_eq!(
+        lichess
+            .game_export(&GameId::new("g1"), TIMEOUT)
+            .await
+            .unwrap(),
+        alice_beat_bob()
+    );
 }

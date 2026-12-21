@@ -1,4 +1,5 @@
 mod account;
+mod game_export;
 mod games;
 mod oauth;
 mod profile;
@@ -9,6 +10,7 @@ use reqwest::RequestBuilder;
 use secrecy::{ExposeSecret, SecretString};
 use url::Url;
 
+pub use game_export::GameExportError;
 pub use games::{GamesUserError, GamesUserQuery};
 pub use oauth::TokenError;
 pub use stream::{FeedError, FeedEvent, GameFeed};

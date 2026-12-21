@@ -26,7 +26,7 @@ use crate::game_monitor::{
 use crate::health::{Health, HealthCheck};
 use crate::heltour::{self, ActiveLeagues, Heltour};
 use crate::league_channels::{LeagueChannelCommands, PostgresLeagueChannels};
-use crate::league_games::{GameReport, Reporter};
+use crate::league_games::{GameLinks, GameReport, Reporter};
 use crate::lichess;
 use crate::responses::{PostgresResponses, Responder, ResponseCommands};
 use crate::scheduling::Scheduler;
@@ -102,7 +102,7 @@ pub async fn run(config: Config) -> anyhow::Result<()> {
     .await;
     let account_pages = account_pages(&config, &pool, &accounts, &lichess_api, &active_leagues);
     let mut games = Games::start(
-        &config,
+        (&config, &pool, &conversations),
         (heltour, lichess_api, active_leagues),
         (monitor, health.clone(), reporter),
     )
@@ -272,13 +272,14 @@ fn start_health(
 struct Games {
     monitor: ActorRef<GameMonitor<PostgresFixturesStore, PostgresPublishedEventsStore>>,
     reporter: Option<ActorRef<Reporter>>,
+    game_links: ActorRef<GameLinks<PostgresLeagueChannels>>,
     sync: JoinHandle<()>,
     recheck: JoinHandle<()>,
 }
 
 impl Games {
     async fn start(
-        config: &Config,
+        (config, pool, conversations): (&Config, &PgPool, &Conversations),
         (heltour, lichess, active_leagues): (Heltour, lichess::Api, watch::Sender<ActiveLeagues>),
         (monitor, health, reporter): (
             GameMonitor<PostgresFixturesStore, PostgresPublishedEventsStore>,
@@ -293,6 +294,16 @@ impl Games {
         let active_fixtures = monitor.active_fixtures();
         let monitor = GameMonitor::spawn((monitor, health));
         monitor.wait_for_startup().await;
+        let game_links = GameLinks::spawn((
+            GameLinks::new(
+                PostgresLeagueChannels::new(pool.clone()),
+                lichess.clone(),
+                config.lichess.base_url.clone(),
+                monitor.clone().recipient(),
+                reporter.clone().map(ActorRef::recipient),
+            ),
+            conversations.inbox.clone().recipient(),
+        ));
         #[expect(
             clippy::disallowed_methods,
             reason = "known deviation, long-running work in tasks, not actors: `app` watches their handles, so a stop still ends the process: agents/architecture/known-deviations.md"
@@ -316,6 +327,7 @@ impl Games {
         Self {
             monitor,
             reporter,
+            game_links,
             sync,
             recheck,
         }
@@ -325,6 +337,7 @@ impl Games {
         tokio::select! {
             () = self.monitor.wait_for_shutdown() => anyhow::anyhow!("game monitor stopped unexpectedly"),
             error = reporter_stopped(self.reporter.as_ref()) => error,
+            () = self.game_links.wait_for_shutdown() => anyhow::anyhow!("game links stopped unexpectedly"),
             exit = &mut self.sync => match exit {
                 Ok(()) => anyhow::anyhow!("heltour sync stopped unexpectedly"),
                 Err(error) => error.into(),
@@ -339,6 +352,7 @@ impl Games {
     async fn stop(&self) {
         self.sync.abort();
         self.recheck.abort();
+        stop(&self.game_links).await;
         stop(&self.monitor).await;
         if let Some(reporter) = &self.reporter {
             stop(reporter).await;
