@@ -21,7 +21,7 @@ type LichessOAuth =
     BasicClient<EndpointSet, EndpointNotSet, EndpointNotSet, EndpointNotSet, EndpointSet>;
 
 #[derive(Debug)]
-pub struct AccessToken {
+pub(super) struct AccessToken {
     pub(super) secret: SecretString,
 }
 
@@ -32,8 +32,7 @@ pub struct TokenError(
 );
 
 impl Lichess {
-    #[must_use]
-    pub fn oauth(&self, client: &OAuthClient) -> Authorization {
+    pub(super) fn oauth(&self, client: &OAuthClient) -> Authorization {
         let (challenge, verifier) = PkceCodeChallenge::new_random_sha256();
         let (url, state) = self
             .oauth_client(client)
@@ -47,7 +46,7 @@ impl Lichess {
         }
     }
 
-    pub async fn token(
+    pub(super) async fn token(
         &self,
         client: &OAuthClient,
         code: &AuthorizationCode,
@@ -65,7 +64,7 @@ impl Lichess {
     }
 
     #[expect(clippy::expect_used)]
-    pub async fn delete_token(&self, token: &AccessToken) -> reqwest::Result<()> {
+    pub(super) async fn delete_token(&self, token: &AccessToken) -> reqwest::Result<()> {
         self.http
             .delete(self.site.join(TOKEN_PATH).expect("constant path"))
             .timeout(OAUTH_TIMEOUT)

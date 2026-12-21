@@ -2,7 +2,7 @@ mod account;
 mod game_export;
 mod games;
 mod oauth;
-mod profile;
+mod sign_in;
 mod status;
 mod stream;
 mod token;
@@ -11,9 +11,9 @@ use reqwest::RequestBuilder;
 use secrecy::{ExposeSecret, SecretString};
 use url::Url;
 
-pub use account::Account;
 pub use game_export::GameExportError;
-pub use oauth::{AccessToken, TokenError};
+use oauth::{AccessToken, TokenError};
+pub use sign_in::SignInError;
 pub use token::TokenInfo;
 
 #[derive(Clone, Debug)]

@@ -8,6 +8,7 @@ use wiremock::matchers::{body_string, header, method, path, query_param};
 use wiremock::{Mock, MockBuilder, MockServer, ResponseTemplate};
 
 use super::*;
+use crate::accounts::SignIn;
 use crate::game_monitor::{FeedEvent, GameFeeds, LichessError, PlayedGames};
 use crate::http_client;
 use crate::league_games::Games;
@@ -275,7 +276,7 @@ fn signing_in_sends_the_user_to_lichess_as_the_client_with_a_challenge_and_the_s
         None,
     );
 
-    let authorization = lichess.oauth(&oauth_client());
+    let authorization = lichess.authorization(&oauth_client());
 
     let mut sent = form(authorization.url.query().unwrap().as_bytes());
     let challenge = sent.remove("code_challenge");
@@ -324,19 +325,19 @@ async fn a_code_exchange_does_not_follow_a_redirect() {
         None,
     );
 
-    let token = lichess
-        .token(
+    let account = lichess
+        .account_signed_in(
             &oauth_client(),
             &AuthorizationCode::new("liu_code"),
             &CodeVerifier::new("v1"),
         )
         .await;
 
-    assert!(token.is_err());
+    assert!(account.is_err());
 }
 
 #[tokio::test]
-async fn a_code_is_exchanged_with_its_verifier_for_the_token_that_reads_the_account() {
+async fn a_code_is_exchanged_with_its_verifier_for_a_token_that_reads_the_account_and_is_revoked() {
     let server = MockServer::start().await;
     let expected = pairs(&[
         ("grant_type", "authorization_code"),
@@ -366,6 +367,13 @@ async fn a_code_is_exchanged_with_its_verifier_for_the_token_that_reads_the_acco
         )
         .mount(&server)
         .await;
+    Mock::given(method("DELETE"))
+        .and(path("/api/token"))
+        .and(header(AUTHORIZATION, "Bearer lio_user"))
+        .respond_with(ResponseTemplate::new(204))
+        .expect(1)
+        .mount(&server)
+        .await;
     let site = Url::parse(&server.uri()).unwrap();
     let lichess = Lichess::new(
         http_client::new().unwrap(),
@@ -374,8 +382,8 @@ async fn a_code_is_exchanged_with_its_verifier_for_the_token_that_reads_the_acco
         Some("lip_bot".into()),
     );
 
-    let token = lichess
-        .token(
+    let account = lichess
+        .account_signed_in(
             &oauth_client(),
             &AuthorizationCode::new("liu_code"),
             &CodeVerifier::new("v1"),
@@ -383,27 +391,7 @@ async fn a_code_is_exchanged_with_its_verifier_for_the_token_that_reads_the_acco
         .await
         .unwrap();
 
-    assert_eq!(
-        lichess.account(&token).await.unwrap(),
-        Account {
-            id: user_id("alice")
-        }
-    );
-}
-
-#[tokio::test]
-async fn a_token_is_revoked_by_deleting_it_with_itself() {
-    let request = Mock::given(method("DELETE"))
-        .and(path("/api/token"))
-        .and(header(AUTHORIZATION, "Bearer lio_user"))
-        .respond_with(ResponseTemplate::new(204))
-        .expect(1);
-    let (_server, lichess) = lichess_answering(request, Some("lip_bot")).await;
-    let token = AccessToken {
-        secret: SecretString::from("lio_user"),
-    };
-
-    lichess.delete_token(&token).await.unwrap();
+    assert_eq!(account, user_id("alice"));
 }
 
 #[tokio::test]

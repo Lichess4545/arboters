@@ -246,6 +246,7 @@ fn account_pages(
         PostgresAccounts::new(pool.clone()),
         linking.clone(),
         lichess.clone(),
+        config.lichess.base_url.clone(),
         &config.accounts,
         open_for_linking(active_leagues.subscribe()),
     )

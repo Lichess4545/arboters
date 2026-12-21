@@ -20,7 +20,12 @@ const DEPENDENCIES: &[(&str, &[Dependency])] = &[
     ("lichess", &[]),
     (
         "lichess_api",
-        &[To("lichess"), To("game_monitor"), To("league_games")],
+        &[
+            To("lichess"),
+            To("game_monitor"),
+            To("league_games"),
+            To("accounts"),
+        ],
     ),
     ("commands", &[To("chat")]),
     ("game_monitor", &[To("lichess")]),
@@ -58,7 +63,6 @@ const DEPENDENCIES: &[(&str, &[Dependency])] = &[
             To("commands"),
             To("game_monitor"),
             To("lichess"),
-            To("lichess_api"),
             Within("scheduling", "src/accounts/players_of"),
             Within("heltour", "src/accounts/rule_commands"),
         ],

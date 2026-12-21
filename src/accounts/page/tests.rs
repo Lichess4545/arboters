@@ -14,6 +14,7 @@ use super::*;
 use crate::accounts::{Holding, NamedLeague, PostgresAccounts, Row, Rule, Sharing, Unlinking};
 use crate::chat::ChatUserId;
 use crate::http_client;
+use crate::lichess_api::Lichess;
 use crate::testing::{
     LeagueSite, accounts_config, chat_user, link, named_league, page_owner, public_url, rows,
     set_rule, shared_account, user_id,
@@ -100,10 +101,11 @@ impl Site {
     }
 
     fn router(&self) -> Router {
+        let site = Url::parse(&self.lichess.uri()).unwrap();
         let lichess = Lichess::new(
             http_client::new().unwrap(),
             http_client::without_redirects().unwrap(),
-            &Url::parse(&self.lichess.uri()).unwrap(),
+            &site,
             None,
         );
         let accounts = PostgresAccounts::new(self.pool.clone());
@@ -111,6 +113,7 @@ impl Site {
             accounts.clone(),
             Linking::new(accounts, self.chat_accounts),
             lichess,
+            site,
             &accounts_config(self.lifetime),
             OpenLeagues::new({
                 let open_leagues = self.open_leagues.clone();

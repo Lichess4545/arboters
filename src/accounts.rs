@@ -21,6 +21,7 @@ mod players_of;
 mod postgres;
 mod rule_commands;
 mod rules;
+mod sign_in;
 
 pub use chat_accounts::{ChatAccounts, Holder, LeagueSiteStatus, LeagueSiteUser};
 pub use commands::{LinkCommand, LinkCommands};
@@ -38,6 +39,7 @@ pub use players::{EmailMatch, Players};
 pub use postgres::PostgresAccounts;
 pub use rule_commands::{RuleCommand, RuleCommands};
 pub use rules::{LeagueRules, Rule, Rules, Sharing, Unlinking};
+pub use sign_in::SignIn;
 
 #[derive(Debug, thiserror::Error)]
 #[error("accounts query failed")]
