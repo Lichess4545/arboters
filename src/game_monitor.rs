@@ -7,7 +7,7 @@ pub mod recheck;
 mod stores;
 
 use futures::Stream;
-use tokio::sync::{broadcast, oneshot};
+use tokio::sync::broadcast;
 use tokio_stream::StreamExt;
 use tokio_stream::wrappers::BroadcastStream;
 use tokio_stream::wrappers::errors::BroadcastStreamRecvError;
@@ -53,10 +53,7 @@ fn http_client_builder() -> reqwest::ClientBuilder {
 }
 
 #[derive(Debug)]
-pub struct SubmitFixtures {
-    pub fixtures: NewFixtures,
-    pub stored: oneshot::Sender<FixturesId>,
-}
+pub struct SubmitFixtures(pub NewFixtures);
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct StreamConnected {

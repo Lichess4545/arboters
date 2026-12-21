@@ -143,15 +143,15 @@ impl Actor for Recorder {
 }
 
 impl Message<SubmitFixtures> for Recorder {
-    type Reply = ();
+    type Reply = Option<FixturesId>;
 
-    async fn handle(
+    fn handle(
         &mut self,
-        SubmitFixtures { fixtures, stored }: SubmitFixtures,
+        SubmitFixtures(fixtures): SubmitFixtures,
         _: &mut Context<Self, Self::Reply>,
-    ) {
+    ) -> impl Future<Output = Self::Reply> + Send {
         self.0.send(fixtures).unwrap();
-        stored.send(FixturesId::new(1)).unwrap();
+        std::future::ready(Some(FixturesId::new(1)))
     }
 }
 
@@ -172,7 +172,7 @@ impl Syncing {
         )]
         let sync = tokio::spawn(keep_in_sync(
             heltour.client(),
-            Recorder::spawn(Recorder(sender)).recipient(),
+            Recorder::spawn(Recorder(sender)).reply_recipient(),
             published,
             refresh_interval,
         ));
@@ -395,7 +395,7 @@ async fn sync_ends_once_the_monitor_has_stopped() {
 
     let sync = keep_in_sync(
         heltour.client(),
-        stopped.recipient(),
+        stopped.reply_recipient(),
         watch::Sender::new(ActiveLeagues::default()),
         Duration::from_hours(1),
     );

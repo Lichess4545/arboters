@@ -12,7 +12,7 @@ use kameo::actor::Spawn;
 use secrecy::SecretString;
 use sqlx::PgPool;
 use tokio::net::TcpListener;
-use tokio::sync::{broadcast, mpsc, oneshot};
+use tokio::sync::{broadcast, mpsc};
 use url::Url;
 
 use super::*;
@@ -125,12 +125,11 @@ struct Harness {
 
 impl Harness {
     async fn submit(&self, fixtures: NewFixtures) -> FixturesId {
-        let (stored, id) = oneshot::channel();
         self.monitor
-            .tell(SubmitFixtures { fixtures, stored })
+            .ask(SubmitFixtures(fixtures))
             .await
-            .unwrap();
-        id.await.unwrap()
+            .unwrap()
+            .unwrap()
     }
 
     async fn watch(&self, names: &[impl AsRef<str> + Sync]) -> FixturesId {

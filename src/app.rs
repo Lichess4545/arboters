@@ -340,7 +340,7 @@ impl Games {
         )]
         let sync = tokio::spawn(heltour::sync::keep_in_sync(
             heltour,
-            monitor.clone().recipient(),
+            monitor.clone().reply_recipient(),
             active_leagues,
             config.heltour_sync.refresh_interval,
         ));

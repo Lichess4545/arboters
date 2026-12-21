@@ -91,6 +91,19 @@ impl<F: FixturesStore, P: PublishedEventsStore> GameMonitor<F, P> {
             .map(|current| current.id)
     }
 
+    async fn take(&mut self, new: NewFixtures, monitor: &ActorRef<Self>) -> Option<FixturesId> {
+        if let Some(id) = self.unchanged(&new) {
+            return Some(id);
+        }
+        let league = new.league.clone();
+        self.store(new, monitor)
+            .await
+            .inspect_err(|error| {
+                tracing::error!(error = %error, error.cause = cause_of(error), league_source = %league.source, league_key = %league.key, "could not store the fixtures");
+            })
+            .ok()
+    }
+
     async fn store(
         &mut self,
         new: NewFixtures,
@@ -247,27 +260,14 @@ impl<F: FixturesStore, P: PublishedEventsStore> Actor for GameMonitor<F, P> {
 }
 
 impl<F: FixturesStore, P: PublishedEventsStore> Message<SubmitFixtures> for GameMonitor<F, P> {
-    type Reply = ();
+    type Reply = Option<FixturesId>;
 
     async fn handle(
         &mut self,
-        SubmitFixtures { fixtures, stored }: SubmitFixtures,
+        SubmitFixtures(fixtures): SubmitFixtures,
         ctx: &mut Context<Self, Self::Reply>,
-    ) {
-        let league = fixtures.league.clone();
-        let id = match self.unchanged(&fixtures) {
-            Some(id) => id,
-            None => match self.store(fixtures, ctx.actor_ref()).await {
-                Ok(id) => id,
-                Err(error) => {
-                    tracing::error!(error = %error, error.cause = cause_of(&error), league_source = %league.source, league_key = %league.key, "could not store the fixtures");
-                    return;
-                }
-            },
-        };
-        if stored.send(id).is_err() {
-            tracing::debug!(fixtures_id = %id, league_source = %league.source, league_key = %league.key, "no one waits for the stored fixtures");
-        }
+    ) -> Self::Reply {
+        self.take(fixtures, ctx.actor_ref()).await
     }
 }
 
