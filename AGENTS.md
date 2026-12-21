@@ -31,6 +31,7 @@ Run everything inside `devenv shell`. These must be clean:
 Each guide starts with when to read it. Read only the ones your change needs.
 
 - [layout](agents/layout.md): You need to find which module owns something, or who sends what to whom.
+- [review](agents/review.md): You review a pull request against these guides.
 
 ### architecture
 
