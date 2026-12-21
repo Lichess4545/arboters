@@ -19,6 +19,7 @@ It contains: how to pick the guides a change needs, how to score their judged ru
 
 ## Checklist
 
+- [Isolation](architecture/isolation.md): files the change touches outside the module it is about follow from a deliberate change to that module's surface; nothing public goes unused outside its module; what crosses a boundary is typed.
 - [Orchestration](architecture/orchestration.md): callers depend on the orchestrator, never on a port they only pass through to it.
 - [One place per rule](architecture/one-place-per-rule.md): each rule is decided once, in the domain; pages, replies, and adapters decide nothing.
 - [Scope](architecture/scope.md): nothing is built that the change does not need, and no script or tool nobody asked for.
