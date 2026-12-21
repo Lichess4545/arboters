@@ -2,7 +2,8 @@ use kameo::actor::Recipient;
 use nutype::nutype;
 use serde::Deserialize;
 
-use super::conversation::{ChannelName, ChatUserId, TopicName};
+use super::conversation::{ChannelName, TopicName};
+use super::user::ChatUserId;
 
 #[nutype(derive(Debug, Clone, PartialEq, Eq, Deref, Deserialize))]
 pub struct MessageText(String);

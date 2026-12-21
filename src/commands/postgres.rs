@@ -3,9 +3,9 @@ use std::time::Duration;
 use sqlx::PgPool;
 use sqlx::types::Json;
 
-use crate::chat::{ChatUserId, Confirm, MessageId, Proposal, Replied};
+use crate::chat::{ChatUserId, MessageId};
 
-use super::{Confirmations, ConfirmationsError};
+use super::{Confirm, Confirmations, ConfirmationsError, Proposal, Replied};
 
 #[derive(Clone, Debug)]
 pub struct PostgresConfirmations {

@@ -9,10 +9,10 @@ use kameo::message::{Context, Message};
 use tokio::task::JoinHandle;
 
 use crate::chat::{
-    ChatUser, ChatUserId, CommandReply, CommandText, Confirm, Conversation, FullName,
-    IncomingMessage, Joined, MessageId, MessageText, OutgoingMessage, Overhear, OverheardMessage,
-    Replied, Revision, Role, WatchJoins,
+    ChatUser, ChatUserId, CommandText, Conversation, FullName, IncomingMessage, Joined, MessageId,
+    MessageText, OutgoingMessage, Overhear, OverheardMessage, Revision, Role, WatchJoins,
 };
+use crate::commands::{CommandReply, Confirm, Replied};
 use crate::telemetry::{actor_name, cause_of};
 
 use super::api::{Api, ApiError, Bot, Delivery, Edit, Event, Flag, Person, Place, Reaction};
@@ -108,7 +108,7 @@ impl Inbox {
             Some(reply) => Some(self.edit_reply(reply, answer).await),
             None => self.post_reply(&message.reply_to, answer).await,
         };
-        let reply = replied.as_ref().map(|replied| replied.reply);
+        let reply = replied.as_ref().map(Replied::reply);
         if let Some(replied) = replied {
             self.await_confirmation(replied).await;
         }
@@ -126,17 +126,12 @@ impl Inbox {
     }
 
     async fn edit_reply(&self, reply: MessageId, answer: CommandReply) -> Replied {
-        let proposals = match self.messenger.edit(reply, &answer.message).await {
-            Ok(()) => answer.proposals,
+        match self.messenger.edit(reply, answer.message()).await {
+            Ok(()) => answer.shown_at(reply),
             Err(error) => {
                 tracing::warn!(error = %error, error.cause = cause_of(&error), zulip_message_id = reply.0, "could not edit a reply");
-                Vec::new()
+                answer.withdrawn_from(reply)
             }
-        };
-        Replied {
-            reply,
-            confirmer: answer.confirmer,
-            proposals,
         }
     }
 
@@ -145,12 +140,8 @@ impl Inbox {
         conversation: &Conversation,
         answer: CommandReply,
     ) -> Option<Replied> {
-        match self.messenger.post(conversation, &answer.message).await {
-            Ok(reply) => Some(Replied {
-                reply,
-                confirmer: answer.confirmer,
-                proposals: answer.proposals,
-            }),
+        match self.messenger.post(conversation, answer.message()).await {
+            Ok(reply) => Some(answer.shown_at(reply)),
             Err(error) => {
                 tracing::warn!(error = %error, error.cause = cause_of(&error), "could not reply to a message");
                 None

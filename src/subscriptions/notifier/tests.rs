@@ -45,10 +45,7 @@ impl Messenger for RecordingMessenger {
         message: &OutgoingMessage,
     ) -> impl Future<Output = Result<(), DeliveryError>> + Send {
         let outcome = if self.unreachable.as_ref() == Some(conversation) {
-            Err(DeliveryError {
-                conversation: conversation.clone(),
-                cause: Box::new(Unreachable),
-            })
+            Err(DeliveryError::new(conversation.clone(), Unreachable))
         } else {
             self.deliveries
                 .lock()

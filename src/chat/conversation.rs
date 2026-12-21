@@ -1,8 +1,6 @@
 use nutype::nutype;
-use serde::Deserialize;
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Deserialize)]
-pub struct ChatUserId(pub u64);
+use super::user::ChatUserId;
 
 #[nutype(
     sanitize(trim),

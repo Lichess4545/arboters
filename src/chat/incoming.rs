@@ -1,8 +1,8 @@
 use nutype::nutype;
 
-use super::conversation::{ChatUserId, Conversation};
+use super::conversation::Conversation;
 use super::message::MessageId;
-use super::user::FullName;
+use super::user::{ChatUserId, FullName};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Role {

@@ -86,7 +86,7 @@ const DEPENDENCIES: &[(&str, &[Dependency])] = &[
         ],
     ),
     ("status", &[To("chat"), To("game_monitor"), To("health")]),
-    ("zulip", &[To("chat"), To("responses")]),
+    ("zulip", &[To("chat"), To("commands"), To("responses")]),
     ("telemetry", &[]),
 ];
 

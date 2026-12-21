@@ -10,20 +10,20 @@ use serde::Serialize;
 use serde::de::DeserializeOwned;
 
 use crate::chat::spelling::{Found, closest};
-use crate::chat::{
-    CommandReply, Confirm, IncomingMessage, OutgoingMessage, Proposal, Proposer, Replied, Role,
-};
+use crate::chat::{IncomingMessage, OutgoingMessage, Role};
 use crate::telemetry::{actor_name, cause_of};
 
 mod config;
 mod confirmations;
 mod postgres;
 mod proposing;
+mod reply;
 
 pub use config::Config;
 pub use confirmations::{Confirmations, ConfirmationsError};
 pub use postgres::PostgresConfirmations;
 pub use proposing::Confirmed;
+pub use reply::{CommandReply, Confirm, Proposal, Proposer, Replied};
 
 use proposing::ProposingDomain;
 
@@ -334,11 +334,7 @@ impl<C: Confirmations> Message<IncomingMessage> for Commands<C> {
                 .into_iter()
                 .filter_map(Handling::proposal)
                 .collect();
-            return CommandReply {
-                message: answer,
-                confirmer: message.sender,
-                proposals,
-            };
+            return CommandReply::new(answer, message.sender, proposals);
         }
         let entries: Vec<Entry> = handlings
             .iter()
@@ -353,11 +349,7 @@ impl<C: Confirmations> Message<IncomingMessage> for Commands<C> {
             tracing::info!(chat_user_id = message.sender.0, "help contents sent");
             contents(&entries)
         };
-        CommandReply {
-            message: OutgoingMessage::new(markdown),
-            confirmer: message.sender,
-            proposals: Vec::new(),
-        }
+        CommandReply::new(OutgoingMessage::new(markdown), message.sender, Vec::new())
     }
 }
 

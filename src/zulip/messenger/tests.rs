@@ -1,4 +1,5 @@
 use std::collections::BTreeMap;
+use std::error::Error as _;
 
 use secrecy::SecretString;
 use serde_json::{Value, json};
@@ -157,7 +158,9 @@ async fn a_non_success_result_from_zulip_is_a_rejected_delivery_carrying_its_err
         .await
         .unwrap_err();
 
-    let rejection = error.cause.downcast_ref::<ApiError>();
+    let rejection = error
+        .source()
+        .and_then(|cause| cause.downcast_ref::<ApiError>());
     assert!(matches!(
         rejection,
         Some(ApiError::Rejected { reason, .. }) if reason == "Channel '4545' does not exist"

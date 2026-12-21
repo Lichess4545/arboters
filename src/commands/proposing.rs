@@ -5,10 +5,10 @@ use kameo::actor::ReplyRecipient;
 use serde::Serialize;
 use serde::de::DeserializeOwned;
 
-use crate::chat::{IncomingMessage, OutgoingMessage, Proposal, Proposer};
+use crate::chat::{IncomingMessage, OutgoingMessage};
 use crate::telemetry::cause_of;
 
-use super::{Handling, Hear};
+use super::{Handling, Hear, Proposal, Proposer};
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Confirmed<P>(pub P);

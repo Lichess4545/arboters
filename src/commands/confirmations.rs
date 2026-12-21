@@ -1,6 +1,8 @@
 use std::time::Duration;
 
-use crate::chat::{Confirm, MessageId, Proposal, Replied};
+use crate::chat::MessageId;
+
+use super::{Confirm, Proposal, Replied};
 
 #[derive(Debug, thiserror::Error)]
 #[error("confirmations query failed")]

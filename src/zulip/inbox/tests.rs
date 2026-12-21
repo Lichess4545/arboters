@@ -14,7 +14,8 @@ use tokio::net::TcpListener;
 use tokio::sync::{Mutex, mpsc};
 
 use super::*;
-use crate::chat::{ChannelName, ChatUser, Email, FullName, Proposal, Proposer, Role, TopicName};
+use crate::chat::{ChannelName, ChatUser, Email, FullName, Role, TopicName};
+use crate::commands::{Proposal, Proposer};
 use crate::game_monitor::http_client;
 use crate::zulip::BotEmail;
 
@@ -138,6 +139,14 @@ fn proposals(text: &str) -> Vec<Proposal> {
     }
 }
 
+fn answer(confirmer: ChatUserId, proposals: Vec<Proposal>) -> CommandReply {
+    CommandReply::new(
+        OutgoingMessage::new(ANSWER.to_owned()),
+        confirmer,
+        proposals,
+    )
+}
+
 impl Actor for Answerer {
     type Args = Self;
     type Error = Infallible;
@@ -158,11 +167,7 @@ impl Message<IncomingMessage> for Answerer {
         message: IncomingMessage,
         _: &mut Context<Self, Self::Reply>,
     ) -> impl Future<Output = CommandReply> + Send {
-        let reply = CommandReply {
-            message: OutgoingMessage::new(ANSWER.to_owned()),
-            confirmer: message.sender,
-            proposals: proposals(&message.text),
-        };
+        let reply = answer(message.sender, proposals(&message.text));
         self.heard.send(message).unwrap();
         std::future::ready(reply)
     }
@@ -926,12 +931,8 @@ fn reaction(id: i64, sender: u64, message_id: u64) -> Value {
     })
 }
 
-const fn replied(reply: u64, proposals: Vec<Proposal>) -> Replied {
-    Replied {
-        reply: MessageId(reply),
-        confirmer: ChatUserId(MEMBER),
-        proposals,
-    }
+fn replied(reply: u64, proposals: Vec<Proposal>) -> Replied {
+    answer(ChatUserId(MEMBER), proposals).shown_at(MessageId(reply))
 }
 
 #[tokio::test]
