@@ -229,10 +229,16 @@ pub async fn set_rule(pool: &PgPool, league: &League, rule: Rule) {
         .unwrap();
 }
 
+pub const HELTOUR_UPDATE_TIMEOUT: Duration = Duration::from_millis(500);
+pub const HELTOUR_UPDATE_RETRIES: usize = 2;
+
 pub fn heltour_at(server: &wiremock::MockServer) -> Heltour {
     let config = heltour::Config {
         base_url: Url::parse(&format!("{}/api/", server.uri())).unwrap(),
         token: secrecy::SecretString::from("heltour_secret"),
+        update_timeout: HELTOUR_UPDATE_TIMEOUT,
+        update_retries: HELTOUR_UPDATE_RETRIES,
+        update_initial_backoff: Duration::from_millis(1),
     };
     Heltour::new(game_monitor::http_client().unwrap(), &config)
 }

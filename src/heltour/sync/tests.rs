@@ -4,18 +4,16 @@ use kameo::Actor;
 use kameo::actor::{ActorRef, Spawn};
 use kameo::message::{Context, Message};
 use reqwest::header::{AUTHORIZATION, USER_AGENT};
-use secrecy::SecretString;
 use serde_json::{Value, json};
 use tokio::sync::{mpsc, watch};
-use url::Url;
 use wiremock::matchers::{header, method, path, query_param};
 use wiremock::{Mock, MockBuilder, MockServer, ResponseTemplate};
 
 use super::*;
-use crate::game_monitor::{FixturesId, http_client};
-use crate::heltour::{self, League, league};
+use crate::game_monitor::FixturesId;
+use crate::heltour::{League, league};
 use crate::lichess::{Clock, Variant};
-use crate::testing::{tag, user_id};
+use crate::testing::{heltour_at, tag, user_id};
 
 const PATIENCE: Duration = Duration::from_secs(5);
 const ARBOTERS: &str = concat!(
@@ -119,11 +117,7 @@ impl FakeHeltour {
     }
 
     fn client(&self) -> Heltour {
-        let config = heltour::Config {
-            base_url: Url::parse(&format!("{}/api/", self.0.uri())).unwrap(),
-            token: SecretString::from("heltour_secret"),
-        };
-        Heltour::new(http_client().unwrap(), &config)
+        heltour_at(&self.0)
     }
 }
 

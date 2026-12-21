@@ -9,7 +9,7 @@ use wiremock::{Mock, MockBuilder, MockServer, ResponseTemplate};
 
 use super::*;
 use crate::game_monitor::{http_client, http_client_without_redirects};
-use crate::heltour;
+use crate::testing::heltour_at;
 use crate::zulip::BotEmail;
 
 const PATIENCE: Duration = Duration::from_secs(5);
@@ -67,11 +67,7 @@ impl FakeServices {
     }
 
     fn heltour(&self) -> Heltour {
-        let config = heltour::Config {
-            base_url: Url::parse(&format!("{}/api/", self.0.uri())).unwrap(),
-            token: SecretString::from("heltour_secret"),
-        };
-        Heltour::new(http_client().unwrap(), &config)
+        heltour_at(&self.0)
     }
 
     fn lichess(&self, token: &str) -> lichess::Api {
