@@ -169,6 +169,19 @@ impl Links {
     }
 
     #[must_use]
+    pub fn kept_off_league_site(&self) -> BTreeSet<lichess::UserId> {
+        let Some(shared) = &self.shared else {
+            return BTreeSet::new();
+        };
+        self.separate
+            .values()
+            .map(|linked| &linked.account)
+            .filter(|account| *account != shared)
+            .cloned()
+            .collect()
+    }
+
+    #[must_use]
     pub fn unlink(&self, slot: &Slot, rules: &LeagueRules, open: &[NamedLeague]) -> UnlinkOutcome {
         let Some(row) = self.row(slot, rules, open) else {
             return UnlinkOutcome::NotLinked;

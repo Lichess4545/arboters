@@ -121,7 +121,39 @@ impl<A: Accounts, C: ChatAccounts> Linking<A, C> {
 
     async fn fill(&self, owner: ChatUserId, links: &Links) -> Option<LeagueSiteStatus> {
         let account = links.on_league_site()?;
+        self.repair(owner, links, account).await;
         Some(self.fill_account(account, owner).await)
+    }
+
+    async fn repair(&self, owner: ChatUserId, links: &Links, shared: &lichess::UserId) {
+        let wrongly_linked = self.wrongly_linked(owner, links).await;
+        for account in &wrongly_linked {
+            if !self.release(account, owner).await {
+                return;
+            }
+            tracing::info!(chat_user_id = owner.0, lichess_user = %account, "released a separate league's account the league site linked");
+            metrics::league_site_repaired();
+        }
+        if !wrongly_linked.is_empty() {
+            self.release(shared, owner).await;
+        }
+    }
+
+    async fn wrongly_linked(&self, owner: ChatUserId, links: &Links) -> Vec<lichess::UserId> {
+        let kept_off = links.kept_off_league_site();
+        if kept_off.is_empty() {
+            return Vec::new();
+        }
+        match self.chat_accounts.linked_to(owner).await {
+            Ok(linked) => linked
+                .into_iter()
+                .filter(|account| kept_off.contains(account))
+                .collect(),
+            Err(error) => {
+                tracing::warn!(error = %error, error.cause = cause_of(&error), chat_user_id = owner.0, "could not read which Lichess accounts the league site links to a chat user");
+                Vec::new()
+            }
+        }
     }
 
     async fn fill_account(&self, account: &lichess::UserId, owner: ChatUserId) -> LeagueSiteStatus {
@@ -182,10 +214,12 @@ impl<A: Accounts, C: ChatAccounts> Linking<A, C> {
         }
     }
 
-    async fn release(&self, account: &lichess::UserId, chat_user: ChatUserId) {
-        if let Err(error) = self.chat_accounts.release(account, chat_user).await {
-            tracing::warn!(error = %error, error.cause = cause_of(&error), chat_user_id = chat_user.0, lichess_user = %account, "could not unlink a Lichess account on the league site");
+    async fn release(&self, account: &lichess::UserId, chat_user: ChatUserId) -> bool {
+        let released = self.chat_accounts.release(account, chat_user).await;
+        if let Err(error) = &released {
+            tracing::warn!(error = %error, error.cause = cause_of(error), chat_user_id = chat_user.0, lichess_user = %account, "could not unlink a Lichess account on the league site");
         }
+        released.is_ok()
     }
 }
 

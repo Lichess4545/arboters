@@ -46,4 +46,9 @@ pub trait ChatAccounts: Clone + Send + Sync + 'static {
         account: &lichess::UserId,
         chat_user: ChatUserId,
     ) -> impl Future<Output = Result<(), Self::Error>> + Send;
+
+    fn linked_to(
+        &self,
+        chat_user: ChatUserId,
+    ) -> impl Future<Output = Result<Vec<lichess::UserId>, Self::Error>> + Send;
 }

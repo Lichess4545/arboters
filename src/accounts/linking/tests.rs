@@ -93,6 +93,22 @@ async fn heltour_holding(players: &[(&str, Option<&str>, &str)]) -> (MockServer,
     (server, heltour)
 }
 
+fn players(accounts: &[&str]) -> ResponseTemplate {
+    let players: Vec<_> = accounts
+        .iter()
+        .map(|account| json!({ "name": account, "id": account }))
+        .collect();
+    ResponseTemplate::new(200).set_body_json(json!({ "players": players }))
+}
+
+async fn heltour_linking_to_alice(server: &MockServer, accounts: &[&str]) {
+    Mock::given(method("GET"))
+        .and(path("/api/v2/players/by-chat-user/23/"))
+        .respond_with(players(accounts))
+        .mount(server)
+        .await;
+}
+
 async fn heltour_linking_alice_to(holder: Option<&str>) -> (MockServer, Heltour) {
     heltour_holding(&[("alice", holder, "23")]).await
 }
@@ -308,6 +324,7 @@ async fn a_page_tells_the_league_site_status_of_the_shared_account(pool: PgPool)
 #[sqlx::test]
 async fn a_page_without_a_shared_account_asks_the_league_site_nothing(pool: PgPool) {
     let (server, heltour) = heltour_holding(&[("alice_blind", None, "23")]).await;
+    heltour_linking_to_alice(&server, &["alice_blind"]).await;
     separate_blindfold(&pool).await;
     link(&pool, ALICE, &blind(), "alice_blind", &open()).await;
 
@@ -353,12 +370,72 @@ async fn filling_the_league_site_never_sends_a_separate_leagues_account(pool: Pg
         ("bob_blind", None, "24"),
     ])
     .await;
-    separate_blindfold(&pool).await;
-    link(&pool, ALICE, &Slot::Shared, "alice", &open()).await;
-    link(&pool, ALICE, &blind(), "alice_blind", &open()).await;
+    heltour_linking_to_alice(&server, &["alice"]).await;
+    alice_with_a_blindfold_account(&pool).await;
     link(&pool, BOB, &blind(), "bob_blind", &open()).await;
 
     linking(&pool, heltour).fill_league_site().await;
 
-    assert_eq!(asked(&server).await, ["GET alice"]);
+    assert_eq!(asked(&server).await, ["GET by-chat-user", "GET alice"]);
+}
+
+async fn alice_with_a_blindfold_account(pool: &PgPool) {
+    separate_blindfold(pool).await;
+    link(pool, ALICE, &Slot::Shared, "alice", &open()).await;
+    link(pool, ALICE, &blind(), "alice_blind", &open()).await;
+}
+
+async fn heltour_answering_first(server: &MockServer, at: &str, answer: ResponseTemplate) {
+    Mock::given(method("GET"))
+        .and(path(at))
+        .respond_with(answer)
+        .up_to_n_times(1)
+        .with_priority(1)
+        .mount(server)
+        .await;
+}
+
+#[sqlx::test]
+async fn the_league_site_is_repaired_once_by_releasing_only_their_separate_leagues_accounts_and_relinking_the_shared_one(
+    pool: PgPool,
+) {
+    let (server, heltour) = heltour_holding(&[
+        ("alice", Some("23"), "23"),
+        ("alice_blind", Some("23"), "23"),
+    ])
+    .await;
+    heltour_linking_to_alice(&server, &["alice"]).await;
+    heltour_answering_first(
+        &server,
+        "/api/v2/players/by-chat-user/23/",
+        players(&["alice", "alice_blind", "alice_old"]),
+    )
+    .await;
+    heltour_answering_first(
+        &server,
+        &chat_account_of("alice"),
+        ResponseTemplate::new(404),
+    )
+    .await;
+    alice_with_a_blindfold_account(&pool).await;
+    let linking = linking(&pool, heltour);
+
+    linking.page(ALICE, &open()).await.unwrap();
+    let repaired = asked(&server).await;
+    linking.fill_league_site().await;
+
+    assert_eq!(
+        repaired,
+        [
+            "GET by-chat-user",
+            "DELETE alice_blind",
+            "DELETE alice",
+            "GET alice",
+            "PUT alice"
+        ]
+    );
+    assert_eq!(
+        asked(&server).await[repaired.len()..],
+        ["GET by-chat-user", "GET alice"]
+    );
 }
