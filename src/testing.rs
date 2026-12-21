@@ -1,26 +1,35 @@
+use std::collections::BTreeMap;
 use std::net::Ipv4Addr;
 use std::time::Duration;
 
 use kameo::Actor;
-use kameo::actor::{ActorRef, Spawn};
+use kameo::actor::{ActorRef, Recipient, Spawn};
 use kameo::message::{Context, Message};
+use secrecy::SecretString;
+use serde_json::json;
 use sqlx::PgPool;
-use tokio::sync::mpsc;
+use tokio::sync::{mpsc, watch};
 use url::Url;
+use wiremock::matchers::{method, path};
+use wiremock::{Mock, MockServer, ResponseTemplate};
 
 use crate::accounts::{
     self, Accounts, ChatAccounts, Choice, Holder, Holding, LeagueName, LeagueSiteUser, LinkOutcome,
     NamedLeague, PageToken, PostgresAccounts, PublicUrl, Row, Rule, Slot,
 };
-use crate::chat::{ChatUser, ChatUserId, FullName};
+use crate::chat::{
+    ChannelName, ChatUser, ChatUserId, CommandText, Conversation, FullName, IncomingMessage,
+    MessageId, MessageText, OverheardMessage, Revision, Role, TopicName,
+};
 use crate::commands::{Commands, Listener, PostgresConfirmations};
 use crate::game_monitor::{self, Fixture, League};
-use crate::heltour::{self, Heltour, league};
+use crate::heltour::{self, ActiveLeagues, Heltour, league};
 use crate::http_client;
 use crate::lichess::{
     Clock, Color, Game, GameId, GameState, GameStatus, Player, Speed, UserId, Variant,
 };
-use crate::zulip::{self, BotEmail, InboxConfig};
+use crate::lichess_api::Lichess;
+use crate::zulip::{self, BotEmail, InboxConfig, ZulipMessenger};
 
 pub const CLASSICAL_CLOCK: Clock = Clock {
     initial_seconds: 2700,
@@ -127,11 +136,44 @@ impl<T: Send + 'static> Message<T> for Collector<T> {
     }
 }
 
+pub fn collector<T: Send + 'static>() -> (Recipient<T>, mpsc::UnboundedReceiver<T>) {
+    let (collecting, collected) = mpsc::unbounded_channel();
+    (
+        Collector::spawn(Collector(collecting)).recipient(),
+        collected,
+    )
+}
+
+pub async fn next<T>(received: &mut mpsc::UnboundedReceiver<T>) -> T {
+    tokio::time::timeout(Duration::from_secs(5), received.recv())
+        .await
+        .unwrap()
+        .unwrap()
+}
+
 pub fn named_league(source: &str, key: &str, name: &str) -> NamedLeague {
     NamedLeague {
         league: league(source, key),
         name: LeagueName::try_new(name).unwrap(),
     }
+}
+
+pub fn team4545() -> NamedLeague {
+    named_league("heltour", "team4545", "Team 4545")
+}
+
+pub fn lonewolf() -> NamedLeague {
+    named_league("heltour", "lonewolf", "Lone Wolf")
+}
+
+pub fn blindfold() -> NamedLeague {
+    named_league("heltour", "blindfold", "Blindfold")
+}
+
+pub const ALICE: ChatUserId = ChatUserId(23);
+
+pub fn alice() -> ChatUser {
+    chat_user(ALICE, "Alice")
 }
 
 pub async fn link(
@@ -231,13 +273,19 @@ pub async fn set_rule(pool: &PgPool, league: &League, rule: Rule) {
         .unwrap();
 }
 
+pub const OUR_USER_AGENT: &str = concat!(
+    "arboters/",
+    env!("CARGO_PKG_VERSION"),
+    " (+https://github.com/Lichess4545/arboters)"
+);
+
 pub const HELTOUR_UPDATE_TIMEOUT: Duration = Duration::from_millis(500);
 pub const HELTOUR_UPDATE_RETRIES: usize = 2;
 
-pub fn heltour_at(server: &wiremock::MockServer) -> Heltour {
+pub fn heltour_at(server: &MockServer) -> Heltour {
     let config = heltour::Config {
         base_url: Url::parse(&format!("{}/api/", server.uri())).unwrap(),
-        token: secrecy::SecretString::from("heltour_secret"),
+        token: SecretString::from("heltour_secret"),
         update_timeout: HELTOUR_UPDATE_TIMEOUT,
         update_retries: HELTOUR_UPDATE_RETRIES,
         update_initial_backoff: Duration::from_millis(1),
@@ -245,13 +293,144 @@ pub fn heltour_at(server: &wiremock::MockServer) -> Heltour {
     Heltour::new(http_client::new().unwrap(), &config)
 }
 
-pub fn zulip_at(server: &wiremock::MockServer) -> zulip::Config {
+pub fn zulip_at(server: &MockServer) -> zulip::Config {
     zulip::Config {
         site: server.uri().parse().unwrap(),
         email: BotEmail::try_new("bot@chess.zulipchat.example.com").unwrap(),
-        api_key: secrecy::SecretString::from("key"),
+        api_key: SecretString::from("key"),
         inbox: InboxConfig::default(),
     }
+}
+
+pub fn messenger_at(server: &MockServer) -> ZulipMessenger {
+    ZulipMessenger::new(http_client::new().unwrap(), &zulip_at(server))
+}
+
+pub async fn zulip_accepting_messages() -> MockServer {
+    let server = MockServer::start().await;
+    Mock::given(method("POST"))
+        .and(path("/api/v1/messages"))
+        .respond_with(
+            ResponseTemplate::new(200)
+                .set_body_json(json!({ "result": "success", "msg": "", "id": 42 })),
+        )
+        .mount(&server)
+        .await;
+    server
+}
+
+pub type Form = BTreeMap<String, String>;
+
+pub fn form(body: &[u8]) -> Form {
+    url::form_urlencoded::parse(body).into_owned().collect()
+}
+
+pub fn fields(pairs: &[(&str, &str)]) -> Form {
+    pairs
+        .iter()
+        .map(|(key, value)| ((*key).to_owned(), (*value).to_owned()))
+        .collect()
+}
+
+pub fn posted_in(channel: &str, topic: &str, content: &str) -> Form {
+    fields(&[
+        ("type", "channel"),
+        ("to", channel),
+        ("topic", topic),
+        ("content", content),
+    ])
+}
+
+pub async fn posted_forms(server: &MockServer) -> Vec<Form> {
+    server
+        .received_requests()
+        .await
+        .unwrap()
+        .iter()
+        .filter(|request| request.method.as_str() == "POST")
+        .map(|request| form(&request.body))
+        .collect()
+}
+
+pub fn lichess_at(site: &Url, token: Option<SecretString>) -> Lichess {
+    Lichess::new(
+        http_client::new().unwrap(),
+        http_client::without_redirects().unwrap(),
+        site,
+        token,
+    )
+}
+
+pub const MEMBER: ChatUserId = ChatUserId(10);
+pub const MODERATOR: ChatUserId = ChatUserId(11);
+
+pub fn direct(user_id: ChatUserId) -> Conversation {
+    Conversation::Direct { user_id }
+}
+
+pub fn topic(channel: &str, topic: &str) -> Conversation {
+    Conversation::Topic {
+        channel: ChannelName::try_new(channel).unwrap(),
+        topic: TopicName::try_new(topic).unwrap(),
+    }
+}
+
+pub fn said(sender: ChatUserId, reply_to: Conversation, text: &str) -> IncomingMessage {
+    IncomingMessage {
+        id: MessageId(1),
+        revision: Revision::Original,
+        sender,
+        sender_name: FullName::try_new(format!("User {}", sender.0)).unwrap(),
+        role: if sender == MODERATOR {
+            Role::Moderator
+        } else {
+            Role::Member
+        },
+        reply_to,
+        text: CommandText::new(text),
+    }
+}
+
+pub fn edited(original: &IncomingMessage, text: &str) -> IncomingMessage {
+    IncomingMessage {
+        revision: Revision::Edited,
+        text: CommandText::new(text),
+        ..original.clone()
+    }
+}
+
+pub async fn reply(commands: &StartedCommands, message: IncomingMessage) -> String {
+    commands.ask(message).await.unwrap().markdown().to_owned()
+}
+
+pub fn overheard(channel: &str, topic: &str, text: &str) -> OverheardMessage {
+    OverheardMessage {
+        sender: MEMBER,
+        channel: ChannelName::try_new(channel).unwrap(),
+        topic: TopicName::try_new(topic).unwrap(),
+        text: MessageText::new(text.to_owned()),
+    }
+}
+
+pub fn heltour_league(tag_name: &str, name: &str, time_control: Option<Clock>) -> heltour::League {
+    heltour::League {
+        tag: tag(tag_name),
+        name: league::Name::try_new(name).unwrap(),
+        time_control,
+        variant: Variant::Standard,
+        rated: true,
+    }
+}
+
+pub fn clock(minutes: u32, increment_seconds: u32) -> Clock {
+    Clock {
+        initial_seconds: minutes * 60,
+        increment_seconds,
+    }
+}
+
+pub fn active_leagues(leagues: Vec<heltour::League>) -> watch::Receiver<ActiveLeagues> {
+    watch::channel(ActiveLeagues { leagues }).1
 }
 
 pub fn public_url() -> PublicUrl {

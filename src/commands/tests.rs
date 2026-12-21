@@ -4,10 +4,11 @@ use sqlx::PgPool;
 use tokio::sync::mpsc;
 
 use super::*;
-use crate::chat::{ChatUserId, CommandText, Conversation, FullName, MessageId, Revision, Role};
+use crate::chat::{ChatUserId, MessageId, Role};
+use crate::testing::{MEMBER, direct, said};
 
 const LIFETIME: Duration = Duration::from_hours(1);
-const SENDER: ChatUserId = ChatUserId(10);
+const SENDER: ChatUserId = MEMBER;
 const REPLY: MessageId = MessageId(5000);
 
 #[derive(Debug)]
@@ -54,13 +55,8 @@ fn message(text: &str) -> IncomingMessage {
 
 fn said_by(role: Role, text: &str) -> IncomingMessage {
     IncomingMessage {
-        id: MessageId(1),
-        revision: Revision::Original,
-        sender: SENDER,
-        sender_name: FullName::try_new("Member").unwrap(),
         role,
-        reply_to: Conversation::Direct { user_id: SENDER },
-        text: CommandText::new(text),
+        ..said(SENDER, direct(SENDER), text)
     }
 }
 

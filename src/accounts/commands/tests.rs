@@ -4,14 +4,11 @@ use sqlx::PgPool;
 
 use super::*;
 use crate::accounts::PostgresAccounts;
-use crate::chat::{ChannelName, ChatUserId, TopicName};
-use crate::testing::{chat_user, page_owner, public_url};
-
-const ALICE: ChatUserId = ChatUserId(23);
+use crate::testing::{ALICE, alice, direct, page_owner, public_url, topic};
 
 fn command(reply_to: Conversation) -> LinkCommand {
     LinkCommand {
-        sender: chat_user(ALICE, "Alice"),
+        sender: alice(),
         reply_to,
         action: Action::Link,
     }
@@ -51,22 +48,14 @@ fn other_words_after_link_are_not_a_link_command() {
 
 #[sqlx::test]
 async fn link_in_a_direct_message_answers_with_a_link_to_the_senders_page(pool: PgPool) {
-    let answer = answer(&pool, command(Conversation::Direct { user_id: ALICE })).await;
+    let answer = answer(&pool, command(direct(ALICE))).await;
 
-    assert_eq!(
-        page_owner(&pool, &answer).await,
-        Some(chat_user(ALICE, "Alice"))
-    );
+    assert_eq!(page_owner(&pool, &answer).await, Some(alice()));
 }
 
 #[sqlx::test]
 async fn link_outside_a_direct_message_asks_for_one_instead_of_a_link(pool: PgPool) {
-    let topic = Conversation::Topic {
-        channel: ChannelName::try_new("general").unwrap(),
-        topic: TopicName::try_new("links").unwrap(),
-    };
-
-    let answer = answer(&pool, command(topic)).await;
+    let answer = answer(&pool, command(topic("general", "links"))).await;
 
     assert_eq!(answer, DIRECT_ONLY);
 }

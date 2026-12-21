@@ -1,26 +1,12 @@
 use super::*;
-use crate::heltour::league;
-use crate::lichess::Variant;
-
-fn league(tag: &str, name: &str, time_control: Option<(u32, u32)>) -> League {
-    League {
-        tag: league::Tag::try_new(tag).unwrap(),
-        name: league::Name::try_new(name).unwrap(),
-        time_control: time_control.map(|(minutes, increment)| Clock {
-            initial_seconds: minutes * 60,
-            increment_seconds: increment,
-        }),
-        variant: Variant::Standard,
-        rated: true,
-    }
-}
+use crate::testing::{clock, heltour_league as league};
 
 fn active() -> ActiveLeagues {
     ActiveLeagues {
         leagues: vec![
-            league("team4545", "Team 4545 League", Some((45, 45))),
-            league("lonewolf", "Lone Wolf", Some((30, 30))),
-            league("chess960", "Chess960 League", Some((45, 45))),
+            league("team4545", "Team 4545 League", Some(clock(45, 45))),
+            league("lonewolf", "Lone Wolf", Some(clock(30, 30))),
+            league("chess960", "Chess960 League", Some(clock(45, 45))),
             league("blindfold", "Blindfold League", None),
         ],
     }

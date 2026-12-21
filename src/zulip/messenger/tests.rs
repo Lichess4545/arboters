@@ -1,15 +1,12 @@
-use std::collections::BTreeMap;
 use std::error::Error as _;
 
-use secrecy::SecretString;
 use serde_json::{Value, json};
 use wiremock::matchers::{method, path, path_regex};
 use wiremock::{Mock, MockServer, Request, ResponseTemplate};
 
 use super::*;
 use crate::chat::{ChannelName, ChatUserId, TopicName};
-use crate::http_client;
-use crate::zulip::{BotEmail, InboxConfig};
+use crate::testing::{Form, fields, form, messenger_at};
 
 struct FakeZulip {
     server: MockServer,
@@ -29,15 +26,9 @@ impl FakeZulip {
             .respond_with(ResponseTemplate::new(200).set_body_json(&reply))
             .mount(&server)
             .await;
-        let config = Config {
-            site: server.uri().parse().unwrap(),
-            email: BotEmail::try_new("bot@chess.zulipchat.example.com").unwrap(),
-            api_key: SecretString::from("key"),
-            inbox: InboxConfig::default(),
-        };
         Self {
+            messenger: messenger_at(&server),
             server,
-            messenger: ZulipMessenger::new(http_client::new().unwrap(), &config),
         }
     }
 
@@ -51,10 +42,8 @@ impl FakeZulip {
         requests.remove(0)
     }
 
-    async fn only_form(&self) -> BTreeMap<String, String> {
-        url::form_urlencoded::parse(&self.only_request().await.body)
-            .into_owned()
-            .collect()
+    async fn only_form(&self) -> Form {
+        form(&self.only_request().await.body)
     }
 }
 
@@ -62,13 +51,6 @@ fn message() -> OutgoingMessage {
     OutgoingMessage::new(
         "@_**alice** vs @_**bob** has started: https://lichess.org/abcd1234".to_owned(),
     )
-}
-
-fn form(fields: &[(&str, &str)]) -> BTreeMap<String, String> {
-    fields
-        .iter()
-        .map(|(key, value)| ((*key).to_owned(), (*value).to_owned()))
-        .collect()
 }
 
 #[tokio::test]
@@ -86,7 +68,7 @@ async fn a_direct_message_is_sent_as_type_direct_to_a_bracketed_user_id_list() {
 
     assert_eq!(
         zulip.only_form().await,
-        form(&[
+        fields(&[
             ("type", "direct"),
             ("to", "[17]"),
             ("content", message().markdown()),
@@ -110,7 +92,7 @@ async fn a_channel_message_is_sent_as_type_channel_to_the_channel_and_topic() {
 
     assert_eq!(
         zulip.only_form().await,
-        form(&[
+        fields(&[
             ("type", "channel"),
             ("to", "4545"),
             ("topic", "games"),
@@ -136,7 +118,7 @@ async fn an_edit_is_sent_by_id_with_its_new_content() {
     );
     assert_eq!(
         zulip.only_form().await,
-        form(&[("content", message().markdown())])
+        fields(&[("content", message().markdown())])
     );
 }
 

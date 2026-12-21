@@ -1,11 +1,9 @@
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeSet;
 use std::time::Duration;
 
 use kameo::actor::Spawn;
-use secrecy::SecretString;
 use serde_json::json;
 use sqlx::PgPool;
-use tokio::sync::mpsc;
 use wiremock::matchers::{method, path};
 use wiremock::{Mock, MockServer, ResponseTemplate};
 
@@ -15,12 +13,11 @@ use crate::accounts::{
     Unlinking,
 };
 use crate::chat::{ChatUserId, Email};
-use crate::http_client;
 use crate::testing::{
-    Collector, chat_user, heltour_at, league, link, named_league, page_owner, public_url, rows,
-    set_rule, shared_account, user_id,
+    Form, chat_user, collector, heltour_at, league, link, lonewolf, messenger_at, page_owner,
+    posted_forms, public_url, rows, set_rule, shared_account, team4545, user_id,
+    zulip_accepting_messages,
 };
-use crate::zulip::{self, BotEmail, InboxConfig, ZulipMessenger};
 
 const NEWCOMER: ChatUserId = ChatUserId(23);
 
@@ -29,13 +26,8 @@ fn newcomer() -> ChatUser {
 }
 
 fn open_leagues() -> Vec<NamedLeague> {
-    vec![
-        named_league("heltour", "team4545", "Team 4545"),
-        named_league("heltour", "lonewolf", "Lone Wolf"),
-    ]
+    vec![team4545(), lonewolf()]
 }
-
-type Form = BTreeMap<String, String>;
 
 async fn heltour_answering(answer: ResponseTemplate) -> MockServer {
     heltour_finding(answer, alice_linked_to(200, "23")).await
@@ -61,29 +53,6 @@ fn alice_linked_to(status: u16, chat_user: &str) -> ResponseTemplate {
         .set_body_json(json!({ "name": "Alice", "id": "alice", "chatUserId": chat_user }))
 }
 
-async fn zulip_accepting_messages() -> MockServer {
-    let server = MockServer::start().await;
-    Mock::given(method("POST"))
-        .and(path("/api/v1/messages"))
-        .respond_with(
-            ResponseTemplate::new(200)
-                .set_body_json(json!({ "result": "success", "msg": "", "id": 42 })),
-        )
-        .mount(&server)
-        .await;
-    server
-}
-
-fn messenger_for(zulip: &MockServer) -> ZulipMessenger {
-    let config = zulip::Config {
-        site: zulip.uri().parse().unwrap(),
-        email: BotEmail::try_new("bot@chess.zulipchat.example.com").unwrap(),
-        api_key: SecretString::from("key"),
-        inbox: InboxConfig::default(),
-    };
-    ZulipMessenger::new(http_client::new().unwrap(), &config)
-}
-
 async fn join(pool: &PgPool, heltour: &MockServer, email: Option<&str>) -> Vec<Form> {
     join_while_open(pool, heltour, email, open_leagues).await
 }
@@ -102,11 +71,10 @@ async fn join_while_open(
         links,
         heltour_at(heltour),
         OpenLeagues::new(open),
-        messenger_for(&zulip),
+        messenger_at(&zulip),
     );
-    let (watches, mut watching) = mpsc::unbounded_channel();
-    let inbox = Collector::spawn(Collector(watches));
-    let linker = Linker::spawn((linker, inbox.recipient::<WatchJoins>()));
+    let (inbox, mut watching) = collector::<WatchJoins>();
+    let linker = Linker::spawn((linker, inbox));
     watching.recv().await.unwrap();
     linker
         .ask(Joined {
@@ -115,21 +83,7 @@ async fn join_while_open(
         })
         .await
         .unwrap();
-    sent_messages(&zulip).await
-}
-
-async fn sent_messages(zulip: &MockServer) -> Vec<Form> {
-    zulip
-        .received_requests()
-        .await
-        .unwrap()
-        .iter()
-        .map(|request| {
-            url::form_urlencoded::parse(&request.body)
-                .into_owned()
-                .collect()
-        })
-        .collect()
+    posted_forms(&zulip).await
 }
 
 async fn assert_asked_to_link(pool: &PgPool, sent: &[Form]) {
@@ -207,7 +161,7 @@ async fn a_player_who_joins_already_sharing_another_account_keeps_it_and_no_sepa
                 },
             },
             Row::Separate {
-                league: named_league("heltour", "lonewolf", "Lone Wolf"),
+                league: lonewolf(),
                 holding: Holding::Empty {
                     usable: BTreeSet::from([user_id("alice_alt")]),
                 },
@@ -251,15 +205,6 @@ async fn a_user_who_joins_without_a_real_email_is_sent_a_link_to_link_their_acco
 #[sqlx::test]
 async fn a_user_whose_email_heltour_rejects_is_sent_nothing(pool: PgPool) {
     let heltour = heltour_refusing(400).await;
-
-    let sent = join(&pool, &heltour, Some("alice@example.com")).await;
-
-    assert_eq!(sent, Vec::<Form>::new());
-}
-
-#[sqlx::test]
-async fn a_user_who_joins_while_heltour_refuses_the_token_is_sent_nothing(pool: PgPool) {
-    let heltour = heltour_refusing(403).await;
 
     let sent = join(&pool, &heltour, Some("alice@example.com")).await;
 

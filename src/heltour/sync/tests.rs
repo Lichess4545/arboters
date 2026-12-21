@@ -11,16 +11,11 @@ use wiremock::{Mock, MockBuilder, MockServer, ResponseTemplate};
 
 use super::*;
 use crate::game_monitor::FixturesId;
-use crate::heltour::{League, league};
-use crate::lichess::{Clock, Variant};
-use crate::testing::{heltour_at, tag, user_id};
+use crate::heltour::League;
+use crate::lichess::Variant;
+use crate::testing::{CLASSICAL_CLOCK, OUR_USER_AGENT, heltour_at, heltour_league, next, user_id};
 
 const PATIENCE: Duration = Duration::from_secs(5);
-const ARBOTERS: &str = concat!(
-    "arboters/",
-    env!("CARGO_PKG_VERSION"),
-    " (+https://github.com/Lichess4545/arboters)"
-);
 const ROUND_STARTS: i64 = 4_102_444_800_000;
 const ROUND_ENDS: i64 = 4_103_049_600_000;
 const ENDED: i64 = 1_000_000_000_000;
@@ -65,7 +60,7 @@ fn asked_for(at: &str) -> MockBuilder {
     Mock::given(method("GET"))
         .and(path(at))
         .and(header(AUTHORIZATION, "Token heltour_secret"))
-        .and(header(USER_AGENT, ARBOTERS))
+        .and(header(USER_AGENT, OUR_USER_AGENT))
 }
 
 fn asked_for_active(at: &str) -> MockBuilder {
@@ -185,10 +180,7 @@ impl Syncing {
     }
 
     async fn next_submitted(&mut self) -> NewFixtures {
-        tokio::time::timeout(PATIENCE, self.submitted.recv())
-            .await
-            .unwrap()
-            .unwrap()
+        next(&mut self.submitted).await
     }
 
     async fn requests_reach(&self, count: usize) {
@@ -212,25 +204,14 @@ fn at(epoch_millis: i64) -> OffsetDateTime {
 }
 
 fn classical() -> League {
-    League {
-        tag: tag("classical"),
-        name: league::Name::try_new("Classical League").unwrap(),
-        time_control: Some(Clock {
-            initial_seconds: 2700,
-            increment_seconds: 45,
-        }),
-        variant: Variant::Standard,
-        rated: true,
-    }
+    heltour_league("classical", "Classical League", Some(CLASSICAL_CLOCK))
 }
 
 fn rapid() -> League {
     League {
-        tag: tag("rapid"),
-        name: league::Name::try_new("Rapid Battle").unwrap(),
-        time_control: None,
         variant: Variant::Chess960,
         rated: false,
+        ..heltour_league("rapid", "Rapid Battle", None)
     }
 }
 

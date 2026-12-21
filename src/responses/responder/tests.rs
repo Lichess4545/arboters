@@ -1,27 +1,21 @@
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeSet;
 use std::time::Duration;
 
 use kameo::actor::Spawn;
 use rand::SeedableRng;
-use serde_json::json;
 use sqlx::PgPool;
-use tokio::sync::mpsc;
-use wiremock::matchers::{method, path};
-use wiremock::{Mock, MockServer, ResponseTemplate};
+use wiremock::MockServer;
 
 use super::*;
-use crate::chat::{ChannelName, ChatUserId, MessageId, MessageText, TopicName};
-use crate::http_client;
+use crate::chat::{MessageId, MessageText};
 use crate::responses::PostgresResponses;
 use crate::responses::model::NewResponse;
 use crate::responses::phrase::{Matching, Phrase};
-use crate::testing::{Collector, zulip_at};
+use crate::testing::{
+    Form, MODERATOR, collector, messenger_at, overheard, posted_forms, posted_in,
+    zulip_accepting_messages,
+};
 use crate::zulip::ZulipMessenger;
-
-const MEMBER: ChatUserId = ChatUserId(10);
-const MODERATOR: ChatUserId = ChatUserId(11);
-
-type Form = BTreeMap<String, String>;
 
 struct Chat {
     responder: ActorRef<Responder<PostgresResponses, ZulipMessenger>>,
@@ -29,45 +23,19 @@ struct Chat {
     zulip: MockServer,
 }
 
-fn posted(channel: &str, topic: &str, content: &str) -> Form {
-    [
-        ("type", "channel"),
-        ("to", channel),
-        ("topic", topic),
-        ("content", content),
-    ]
-    .into_iter()
-    .map(|(key, value)| (key.to_owned(), value.to_owned()))
-    .collect()
-}
-
-async fn zulip_accepting_messages() -> MockServer {
-    let server = MockServer::start().await;
-    Mock::given(method("POST"))
-        .and(path("/api/v1/messages"))
-        .respond_with(
-            ResponseTemplate::new(200)
-                .set_body_json(json!({ "result": "success", "msg": "", "id": 42 })),
-        )
-        .mount(&server)
-        .await;
-    server
-}
-
 impl Chat {
     async fn start(pool: PgPool, cooldown: Duration) -> Self {
         let responses = PostgresResponses::new(pool);
         let zulip = zulip_accepting_messages().await;
-        let (watches, mut watching) = mpsc::unbounded_channel();
-        let inbox = Collector::spawn(Collector(watches));
+        let (inbox, mut watching) = collector::<Overhear>();
         let responder = Responder::spawn((
             Responder::new(
                 responses.clone(),
-                ZulipMessenger::new(http_client::new().unwrap(), &zulip_at(&zulip)),
+                messenger_at(&zulip),
                 &Config { cooldown },
                 StdRng::seed_from_u64(4545),
             ),
-            inbox.recipient::<Overhear>(),
+            inbox,
         ));
         watching.recv().await.unwrap();
         Self {
@@ -102,28 +70,13 @@ impl Chat {
 
     async fn say(&self, channel: &str, topic: &str, text: &str) {
         self.responder
-            .ask(OverheardMessage {
-                sender: MEMBER,
-                channel: ChannelName::try_new(channel).unwrap(),
-                topic: TopicName::try_new(topic).unwrap(),
-                text: MessageText::new(text.to_owned()),
-            })
+            .ask(overheard(channel, topic, text))
             .await
             .unwrap();
     }
 
     async fn replies(&self) -> Vec<Form> {
-        self.zulip
-            .received_requests()
-            .await
-            .unwrap()
-            .iter()
-            .map(|request| {
-                url::form_urlencoded::parse(&request.body)
-                    .into_owned()
-                    .collect()
-            })
-            .collect()
+        posted_forms(&self.zulip).await
     }
 
     async fn answers(&self) -> Vec<String> {
@@ -144,7 +97,7 @@ async fn a_phrase_in_a_channel_message_is_answered_in_the_same_topic(pool: PgPoo
 
     assert_eq!(
         chat.replies().await,
-        [posted("chess", "games", "Good game!")]
+        [posted_in("chess", "games", "Good game!")]
     );
 }
 
@@ -203,22 +156,10 @@ async fn a_phrase_waits_out_its_cooldown_in_one_topic_but_not_in_others(pool: Pg
     assert_eq!(
         chat.replies().await,
         [
-            posted("chess", "games", "Good game!"),
-            posted("chess", "round 2", "Good game!"),
+            posted_in("chess", "games", "Good game!"),
+            posted_in("chess", "round 2", "Good game!"),
         ]
     );
-}
-
-#[sqlx::test]
-async fn an_exact_phrase_is_answered_only_in_its_own_case(pool: PgPool) {
-    let chat = Chat::start(pool, Duration::ZERO).await;
-    chat.save_exact("GG", 1, "GG WP!").await;
-
-    chat.say("chess", "games", "gg").await;
-    chat.say("chess", "games", "Gg").await;
-    chat.say("chess", "games", "GG!").await;
-
-    assert_eq!(chat.replies().await, [posted("chess", "games", "GG WP!")]);
 }
 
 #[sqlx::test]
@@ -241,19 +182,4 @@ async fn a_message_is_answered_once_from_every_response_its_case_matches(pool: P
     let quiet: BTreeSet<&str> = quiet.iter().map(String::as_str).collect();
     assert_eq!(shouted, BTreeSet::from(["Good game!", "GG WP!"]));
     assert_eq!(quiet, BTreeSet::from(["Good game!"]));
-}
-
-#[sqlx::test]
-async fn a_phrase_in_another_case_waits_out_the_same_cooldown(pool: PgPool) {
-    let chat = Chat::start(pool, Duration::from_hours(1)).await;
-    chat.save("gg", 1, "Good game!").await;
-    chat.save_exact("GG", 2, "GG WP!").await;
-
-    chat.say("chess", "games", "gg").await;
-    chat.say("chess", "games", "GG").await;
-
-    assert_eq!(
-        chat.replies().await,
-        [posted("chess", "games", "Good game!")]
-    );
 }

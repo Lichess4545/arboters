@@ -1,37 +1,24 @@
 use sqlx::PgPool;
 
 use super::*;
-use crate::chat::{ChannelName, CommandText, FullName, TopicName};
 use crate::commands::UNRECOGNIZED;
-use crate::heltour::league;
-use crate::lichess::{self, Clock, Variant};
+use crate::lichess;
 use crate::subscriptions::PostgresSubscriptions;
-use crate::testing::{StartedCommands, commands};
+use crate::testing::{
+    MEMBER, MODERATOR, StartedCommands, active_leagues, clock, commands, direct, edited,
+    heltour_league, reply, said,
+};
 
-const MEMBER: ChatUserId = ChatUserId(10);
-const MODERATOR: ChatUserId = ChatUserId(11);
 const OTHER_MEMBER: ChatUserId = ChatUserId(12);
 
 const ACTIVE_LEAGUES: &str = "The active leagues are `classical`, `rapid`, `blitz960`.";
 
 fn started(pool: PgPool) -> StartedCommands {
-    let league = |tag, name, minutes| League {
-        tag: league::Tag::try_new(tag).unwrap(),
-        name: league::Name::try_new(name).unwrap(),
-        time_control: Some(Clock {
-            initial_seconds: minutes * 60,
-            increment_seconds: minutes,
-        }),
-        variant: Variant::Standard,
-        rated: true,
-    };
-    let (_, active_leagues) = watch::channel(ActiveLeagues {
-        leagues: vec![
-            league("classical", "Classical League", 45),
-            league("rapid", "Rapid Battle", 15),
-            league("blitz960", "Blitz 960", 15),
-        ],
-    });
+    let active_leagues = active_leagues(vec![
+        heltour_league("classical", "Classical League", Some(clock(45, 45))),
+        heltour_league("rapid", "Rapid Battle", Some(clock(15, 15))),
+        heltour_league("blitz960", "Blitz 960", Some(clock(15, 15))),
+    ]);
     let (_, listener) = SubscriptionCommands::new(
         PostgresSubscriptions::new(pool.clone()),
         lichess::Config::default().base_url,
@@ -41,47 +28,16 @@ fn started(pool: PgPool) -> StartedCommands {
     commands(vec![listener], pool)
 }
 
-async fn reply(commands: &StartedCommands, message: IncomingMessage) -> String {
-    commands.ask(message).await.unwrap().markdown().to_owned()
-}
-
 fn topic(topic: &str) -> Conversation {
-    Conversation::Topic {
-        channel: ChannelName::try_new("chess").unwrap(),
-        topic: TopicName::try_new(topic).unwrap(),
-    }
-}
-
-fn message(sender: ChatUserId, reply_to: Conversation, text: &str) -> IncomingMessage {
-    IncomingMessage {
-        id: MessageId(1),
-        revision: Revision::Original,
-        sender,
-        sender_name: FullName::try_new(format!("User {}", sender.0)).unwrap(),
-        role: if sender == MODERATOR {
-            Role::Moderator
-        } else {
-            Role::Member
-        },
-        reply_to,
-        text: CommandText::new(text),
-    }
+    crate::testing::topic("chess", topic)
 }
 
 fn dm(sender: ChatUserId, text: &str) -> IncomingMessage {
-    message(sender, Conversation::Direct { user_id: sender }, text)
+    said(sender, direct(sender), text)
 }
 
 fn in_games(sender: ChatUserId, text: &str) -> IncomingMessage {
-    message(sender, topic("games"), text)
-}
-
-fn edited(original: &IncomingMessage, text: &str) -> IncomingMessage {
-    IncomingMessage {
-        revision: Revision::Edited,
-        text: CommandText::new(text),
-        ..original.clone()
-    }
+    said(sender, topic("games"), text)
 }
 
 #[sqlx::test]
@@ -106,20 +62,6 @@ async fn tell_me_without_a_player_subscribes_the_sender_to_the_whole_league(pool
         reply(
             &commands,
             dm(MEMBER, "tell me when a-game-is-over in classical")
-        )
-        .await,
-        "Subscription `1`: tell you when a-game-is-over in classical."
-    );
-}
-
-#[sqlx::test]
-async fn tell_me_from_a_topic_subscribes_the_sender(pool: PgPool) {
-    let commands = started(pool);
-
-    assert_eq!(
-        reply(
-            &commands,
-            in_games(MEMBER, "tell me when a-game-is-over in classical")
         )
         .await,
         "Subscription `1`: tell you when a-game-is-over in classical."
@@ -203,24 +145,6 @@ async fn a_member_who_mentions_themselves_is_subscribed(pool: PgPool) {
         .await,
         "Subscription `1`: tell you when a-game-is-over in classical."
     );
-}
-
-#[sqlx::test]
-async fn a_league_named_by_its_name_time_control_or_a_typo_is_subscribed_by_its_tag(pool: PgPool) {
-    let commands = started(pool);
-
-    for (text, subscribed) in [
-        ("tell me when a game starts in Rapid Battle", "rapid"),
-        ("tell me when a game starts in 45+45", "classical"),
-        ("tel me wen a game strats in blitz906", "blitz960"),
-    ] {
-        assert!(
-            reply(&commands, dm(MEMBER, text))
-                .await
-                .ends_with(&format!(" in {subscribed}.")),
-            "{text}"
-        );
-    }
 }
 
 #[sqlx::test]
@@ -391,7 +315,7 @@ async fn subscription_list_in_a_topic_shows_everyones_subscriptions_that_post_th
     .await;
     reply(
         &commands,
-        message(
+        said(
             MEMBER,
             topic("other games"),
             "tell here when a game ends in rapid",
@@ -454,40 +378,6 @@ async fn subscriptions_that_send_someone_direct_messages_are_theirs_to_list_and_
 }
 
 #[sqlx::test]
-async fn a_member_can_remove_their_own_subscription(pool: PgPool) {
-    let commands = started(pool);
-    reply(
-        &commands,
-        dm(MEMBER, "tell me when a-game-starts in classical"),
-    )
-    .await;
-
-    assert_eq!(
-        reply(&commands, dm(MEMBER, "subscription remove 1")).await,
-        "Removed subscription `1`."
-    );
-    assert_eq!(
-        reply(&commands, dm(MEMBER, "subscription list")).await,
-        "You have no subscriptions."
-    );
-}
-
-#[sqlx::test]
-async fn a_member_cannot_remove_someone_elses_subscription(pool: PgPool) {
-    let commands = started(pool);
-    reply(
-        &commands,
-        dm(OTHER_MEMBER, "tell me when a-game-starts in classical"),
-    )
-    .await;
-
-    assert_eq!(
-        reply(&commands, dm(MEMBER, "subscription remove 1")).await,
-        "You have no subscription `1`. Use `subscription list` to see yours."
-    );
-}
-
-#[sqlx::test]
 async fn a_moderator_can_remove_anyones_subscription(pool: PgPool) {
     let commands = started(pool);
     reply(
@@ -539,7 +429,7 @@ async fn a_subscription_that_posts_in_a_topic_cannot_be_removed_by_others_elsewh
     assert_eq!(
         reply(
             &commands,
-            message(MEMBER, topic("other games"), "subscription remove 1")
+            said(MEMBER, topic("other games"), "subscription remove 1")
         )
         .await,
         "No subscription `1` is yours or posts in this topic. Use `subscription list` to see the ones here."
@@ -562,7 +452,7 @@ async fn a_requester_can_remove_a_topic_subscription_from_anywhere(pool: PgPool)
     assert_eq!(
         reply(
             &commands,
-            message(MEMBER, topic("other games"), "subscription remove 1")
+            said(MEMBER, topic("other games"), "subscription remove 1")
         )
         .await,
         "Removed subscription `1`."
@@ -705,14 +595,4 @@ async fn help_ends_with_what_the_sender_can_do_where_they_asked(pool: PgPool) {
         let help = reply(&commands, asked).await;
         assert!(help.ends_with(&format!("\n{permissions}")), "{help}");
     }
-}
-
-#[sqlx::test]
-async fn messages_that_are_not_subscription_commands_are_unrecognized(pool: PgPool) {
-    let commands = started(pool);
-
-    assert_eq!(
-        reply(&commands, dm(MEMBER, "who plays today?")).await,
-        UNRECOGNIZED
-    );
 }

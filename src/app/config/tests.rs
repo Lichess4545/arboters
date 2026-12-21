@@ -14,27 +14,41 @@ fn in_clean_environment(test: impl FnOnce(&mut Jail)) {
     });
 }
 
-fn load(jail: &mut Jail) -> Result<Config, Box<figment::Error>> {
-    jail.set_env("ARBOTERS_DATABASE__URL", "postgres://localhost/arboters");
-    jail.set_env("ARBOTERS_HELTOUR__BASE_URL", "https://heltour.example/api/");
-    jail.set_env("ARBOTERS_HELTOUR__TOKEN", "secret");
-    jail.set_env(
+const REQUIRED: [(&str, &str); 8] = [
+    ("ARBOTERS_DATABASE__URL", "postgres://localhost/arboters"),
+    ("ARBOTERS_HELTOUR__BASE_URL", "https://heltour.example/api/"),
+    ("ARBOTERS_HELTOUR__TOKEN", "secret"),
+    (
         "ARBOTERS_ZULIP__SITE",
         "https://chess.zulipchat.example.com",
-    );
-    jail.set_env(
+    ),
+    (
         "ARBOTERS_ZULIP__EMAIL",
         "arboters@chess.zulipchat.example.com",
-    );
-    jail.set_env("ARBOTERS_ZULIP__API_KEY", "secret");
-    jail.set_env(
+    ),
+    ("ARBOTERS_ZULIP__API_KEY", "secret"),
+    (
         "ARBOTERS_ACCOUNTS__PUBLIC_URL",
         "https://arboters.example.com/",
-    );
-    jail.set_env(
+    ),
+    (
         "ARBOTERS_ACCOUNTS__LICHESS_CLIENT_ID",
         "arboters.example.com",
-    );
+    ),
+];
+
+fn set_required_except(jail: &mut Jail, left_out: &str) {
+    for (name, value) in REQUIRED {
+        if name != left_out {
+            jail.set_env(name, value);
+        }
+    }
+}
+
+fn load(jail: &mut Jail) -> Result<Config, Box<figment::Error>> {
+    for (name, value) in REQUIRED {
+        jail.set_env(name, value);
+    }
     Config::from_env()
 }
 
@@ -64,49 +78,15 @@ fn with_only_the_required_variables_set_every_other_setting_takes_its_default() 
 }
 
 #[test]
-fn heltour_has_no_default_location() {
-    in_clean_environment(|jail| {
-        jail.set_env("ARBOTERS_DATABASE__URL", "postgres://localhost/arboters");
-        jail.set_env(
-            "ARBOTERS_ZULIP__SITE",
-            "https://chess.zulipchat.example.com",
-        );
-        jail.set_env(
-            "ARBOTERS_ZULIP__EMAIL",
-            "arboters@chess.zulipchat.example.com",
-        );
-        jail.set_env("ARBOTERS_ZULIP__API_KEY", "secret");
-        assert!(Config::from_env().is_err());
-    });
-}
-
-#[test]
-fn account_pages_have_no_default_public_url_or_lichess_client_id() {
-    for (set, value) in [
-        (
-            "ARBOTERS_ACCOUNTS__PUBLIC_URL",
-            "https://arboters.example.com/",
-        ),
-        (
-            "ARBOTERS_ACCOUNTS__LICHESS_CLIENT_ID",
-            "arboters.example.com",
-        ),
+fn heltour_and_account_pages_have_no_default_location_public_url_or_lichess_client_id() {
+    for left_out in [
+        "ARBOTERS_HELTOUR__BASE_URL",
+        "ARBOTERS_ACCOUNTS__PUBLIC_URL",
+        "ARBOTERS_ACCOUNTS__LICHESS_CLIENT_ID",
     ] {
         in_clean_environment(|jail| {
-            jail.set_env("ARBOTERS_DATABASE__URL", "postgres://localhost/arboters");
-            jail.set_env("ARBOTERS_HELTOUR__BASE_URL", "https://heltour.example/api/");
-            jail.set_env("ARBOTERS_HELTOUR__TOKEN", "secret");
-            jail.set_env(
-                "ARBOTERS_ZULIP__SITE",
-                "https://chess.zulipchat.example.com",
-            );
-            jail.set_env(
-                "ARBOTERS_ZULIP__EMAIL",
-                "arboters@chess.zulipchat.example.com",
-            );
-            jail.set_env("ARBOTERS_ZULIP__API_KEY", "secret");
-            jail.set_env(set, value);
-            assert!(Config::from_env().is_err(), "only {set} was enough");
+            set_required_except(jail, left_out);
+            assert!(Config::from_env().is_err(), "{left_out} has a default");
         });
     }
 }

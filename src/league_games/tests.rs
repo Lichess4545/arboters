@@ -1,28 +1,31 @@
-use std::collections::BTreeMap;
-
 use kameo::actor::Spawn;
 use serde_json::json;
 use time::macros::datetime;
 use wiremock::matchers::{method, path};
-use wiremock::{Mock, MockServer, Request, ResponseTemplate};
+use wiremock::{Mock, MockServer, ResponseTemplate};
 
 use super::*;
 use crate::game_monitor::{FixturesId, MatchedFixture};
-use crate::heltour;
-use crate::lichess::{self, Clock, Game, GameId, Variant};
-use crate::testing::{CLASSICAL_CLOCK, alice_vs_bob, fixture, heltour_at, league, tag};
+use crate::lichess::{self, Game, GameId, Variant};
+use crate::testing::{
+    CLASSICAL_CLOCK, Form, active_leagues, alice_vs_bob, clock, fixture, heltour_at,
+    heltour_league, league, posted_forms, tag,
+};
 
 const UPDATED: &str = r#"{"updated": 1, "reversed": false, "white": "alice", "black": "bob", "game_link_changed": true, "result_changed": false}"#;
 
-type Fields = BTreeMap<String, String>;
-
-async fn reports_of(events: Vec<GameEvent>) -> Vec<Fields> {
+async fn heltour_answering_updates(answer: &str) -> MockServer {
     let heltour = MockServer::start().await;
     Mock::given(method("POST"))
         .and(path("/api/update_pairing/"))
-        .respond_with(ResponseTemplate::new(200).set_body_string(UPDATED))
+        .respond_with(ResponseTemplate::new(200).set_body_string(answer))
         .mount(&heltour)
         .await;
+    heltour
+}
+
+async fn reports_of(events: Vec<GameEvent>) -> Vec<Form> {
+    let heltour = heltour_answering_updates(UPDATED).await;
     let reporter = Reporter::spawn((
         Reporter::new(
             heltour_at(&heltour),
@@ -35,18 +38,7 @@ async fn reports_of(events: Vec<GameEvent>) -> Vec<Fields> {
         reporter.ask(StreamMessage::Next(event)).await.unwrap();
     }
     assert!(reporter.is_alive());
-    let requests = heltour.received_requests().await.unwrap();
-    requests
-        .iter()
-        .filter(|request| request.method.as_str() == "POST")
-        .map(form)
-        .collect()
-}
-
-fn form(request: &Request) -> Fields {
-    url::form_urlencoded::parse(&request.body)
-        .into_owned()
-        .collect()
+    posted_forms(&heltour).await
 }
 
 fn fixture_in(league: &str, white: &str, black: &str) -> MatchedFixture {
@@ -98,7 +90,7 @@ fn finished(change: GameChange) -> GameEvent {
     }
 }
 
-fn report_to(league: &str, result: Option<&str>) -> Fields {
+fn report_to(league: &str, result: Option<&str>) -> Form {
     let game_link = GameId::new("abcd1234").link(&lichess::Config::default().base_url);
     [
         ("league", league),
@@ -143,22 +135,16 @@ struct Unreported(&'static str, GameEvent);
 
 #[tokio::test]
 async fn an_invalid_game_is_not_reported() {
-    let clock = |initial_seconds, increment_seconds| {
-        Some(Clock {
-            initial_seconds,
-            increment_seconds,
-        })
-    };
     let mut without_time_controls = started(game_where(|game| game.clock = None));
     without_time_controls.matched[0].fixture.time_control = None;
     let breaches = [
         Unreported(
             "initial time",
-            started(game_where(|game| game.clock = clock(1800, 45))),
+            started(game_where(|game| game.clock = Some(clock(30, 45)))),
         ),
         Unreported(
             "increment",
-            started(game_where(|game| game.clock = clock(2700, 30))),
+            started(game_where(|game| game.clock = Some(clock(45, 30)))),
         ),
         Unreported("no clock", started(game_where(|game| game.clock = None))),
         Unreported("no time controls", without_time_controls),
@@ -233,12 +219,7 @@ struct Reporting {
 
 impl Reporting {
     async fn start(scheduled: Option<OffsetDateTime>, answer: &str) -> Self {
-        let heltour = MockServer::start().await;
-        Mock::given(method("POST"))
-            .and(path("/api/update_pairing/"))
-            .respond_with(ResponseTemplate::new(200).set_body_string(answer))
-            .mount(&heltour)
-            .await;
+        let heltour = heltour_answering_updates(answer).await;
         let milliseconds = |at: OffsetDateTime| at.unix_timestamp() * 1000;
         Mock::given(method("GET"))
             .and(path("/api/v2/leagues/classical/rounds/"))
@@ -255,20 +236,14 @@ impl Reporting {
             .respond_with(ResponseTemplate::new(200).set_body_json(json!({"pairings": [pairing]})))
             .mount(&heltour)
             .await;
-        let classical = heltour::League {
-            tag: tag("classical"),
-            name: league::Name::try_new("Classical League").unwrap(),
-            time_control: Some(CLASSICAL_CLOCK),
-            variant: Variant::Standard,
-            rated: true,
-        };
         let reporter = Reporter::new(
             heltour_at(&heltour),
             lichess::Config::default().base_url,
-            watch::channel(ActiveLeagues {
-                leagues: vec![classical],
-            })
-            .1,
+            active_leagues(vec![heltour_league(
+                "classical",
+                "Classical League",
+                Some(CLASSICAL_CLOCK),
+            )]),
         );
         let reports = reporter.reports();
         Self {

@@ -9,15 +9,10 @@ use super::*;
 use crate::accounts::{NewLink, PostgresAccounts, Rule, Sharing, Unlinking};
 use crate::heltour::Heltour;
 use crate::testing::{
-    LeagueSite, heltour_at, link, named_league, set_rule, shared_account, user_id,
+    ALICE, LeagueSite, blindfold, heltour_at, link, named_league, set_rule, shared_account, user_id,
 };
 
-const ALICE: ChatUserId = ChatUserId(23);
 const BOB: ChatUserId = ChatUserId(24);
-
-fn blindfold() -> NamedLeague {
-    named_league("heltour", "blindfold", "Blindfold")
-}
 
 fn open() -> Vec<NamedLeague> {
     vec![

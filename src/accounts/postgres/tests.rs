@@ -6,31 +6,15 @@ use sqlx::migrate::Migrator;
 use super::*;
 use crate::accounts::{Holding, Row};
 use crate::testing::{
-    chat_user, league, link, named_league, rows, set_rule, shared_account, user_id,
+    ALICE, alice, blindfold, league, link, lonewolf, named_league, rows, set_rule, shared_account,
+    team4545, user_id,
 };
 
-const ALICE: ChatUserId = ChatUserId(23);
 const BOB: ChatUserId = ChatUserId(24);
-
-fn alice() -> ChatUser {
-    chat_user(ALICE, "Alice")
-}
 
 const SEPARATE: Rule = Rule::Accounts(Sharing::Separate);
 const SHARED: Rule = Rule::Accounts(Sharing::Shared);
 const UNLINKING_ALLOWED: Rule = Rule::Unlinking(Unlinking::Allowed);
-
-fn team4545() -> NamedLeague {
-    named_league("heltour", "team4545", "Team 4545")
-}
-
-fn lonewolf() -> NamedLeague {
-    named_league("heltour", "lonewolf", "Lone Wolf")
-}
-
-fn blindfold() -> NamedLeague {
-    named_league("heltour", "blindfold", "Blindfold")
-}
 
 fn open() -> Vec<NamedLeague> {
     vec![team4545(), lonewolf(), blindfold()]

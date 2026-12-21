@@ -13,8 +13,8 @@ use super::*;
 use crate::heltour::Heltour;
 use crate::http_client;
 use crate::lichess_api::Lichess;
-use crate::testing::heltour_at;
-use crate::zulip::{self, BotEmail};
+use crate::testing::{heltour_at, lichess_at, zulip_at};
+use crate::zulip;
 
 const PATIENCE: Duration = Duration::from_secs(5);
 const KNOWN_LICHESS_TOKEN: &str = "lip_known";
@@ -76,22 +76,11 @@ impl FakeServices {
 
     fn lichess(&self, token: &str) -> Lichess {
         let site = Url::parse(&self.0.uri()).unwrap();
-        Lichess::new(
-            http_client::new().unwrap(),
-            http_client::without_redirects().unwrap(),
-            &site,
-            Some(SecretString::from(token)),
-        )
+        lichess_at(&site, Some(SecretString::from(token)))
     }
 
     fn zulip(&self) -> zulip::Api {
-        let config = zulip::Config {
-            site: Url::parse(&self.0.uri()).unwrap(),
-            email: BotEmail::try_new("bot@chess.zulipchat.example.com").unwrap(),
-            api_key: SecretString::from("zulip_secret"),
-            inbox: zulip::InboxConfig::default(),
-        };
-        zulip::Api::new(http_client::new().unwrap(), &config)
+        zulip::Api::new(http_client::new().unwrap(), &zulip_at(&self.0))
     }
 }
 

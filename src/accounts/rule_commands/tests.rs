@@ -2,64 +2,25 @@ use sqlx::PgPool;
 
 use super::*;
 use crate::accounts::PostgresAccounts;
-use crate::chat::{
-    ChannelName, ChatUserId, CommandText, Conversation, FullName, MessageId, Revision, Role,
-    TopicName,
+use crate::chat::ChatUserId;
+use crate::testing::{
+    CLASSICAL_CLOCK, MEMBER, MODERATOR, StartedCommands, active_leagues, commands, edited,
+    heltour_league, reply, topic,
 };
-use crate::heltour::{League, league};
-use crate::lichess::Variant;
-use crate::testing::{CLASSICAL_CLOCK, StartedCommands, commands, tag};
-
-const MEMBER: ChatUserId = ChatUserId(10);
-const MODERATOR: ChatUserId = ChatUserId(11);
-
-fn league(tag_name: &str, name: &str) -> League {
-    League {
-        tag: tag(tag_name),
-        name: league::Name::try_new(name).unwrap(),
-        time_control: None,
-        variant: Variant::Standard,
-        rated: true,
-    }
-}
 
 fn started(pool: PgPool) -> StartedCommands {
-    let (_, active_leagues) = watch::channel(ActiveLeagues {
-        leagues: vec![
-            league("blindfold", "Blindfold League"),
-            League {
-                time_control: Some(CLASSICAL_CLOCK),
-                ..league("team4545", "Team 4545 League")
-            },
-            league("team4546", "Team 4546 League"),
-        ],
-    });
+    let active_leagues = active_leagues(vec![
+        heltour_league("blindfold", "Blindfold League", None),
+        heltour_league("team4545", "Team 4545 League", Some(CLASSICAL_CLOCK)),
+        heltour_league("team4546", "Team 4546 League", None),
+    ]);
     let (_, listener) =
         RuleCommands::new(PostgresAccounts::new(pool.clone()), active_leagues).listen();
     commands(vec![listener], pool)
 }
 
 fn said(sender: ChatUserId, text: &str) -> IncomingMessage {
-    IncomingMessage {
-        id: MessageId(1),
-        revision: Revision::Original,
-        sender,
-        sender_name: FullName::try_new(format!("User {}", sender.0)).unwrap(),
-        role: if sender == MODERATOR {
-            Role::Moderator
-        } else {
-            Role::Member
-        },
-        reply_to: Conversation::Topic {
-            channel: ChannelName::try_new("moderators").unwrap(),
-            topic: TopicName::try_new("rules").unwrap(),
-        },
-        text: CommandText::new(text),
-    }
-}
-
-async fn reply(commands: &StartedCommands, message: IncomingMessage) -> String {
-    commands.ask(message).await.unwrap().markdown().to_owned()
+    crate::testing::said(sender, topic("moderators", "rules"), text)
 }
 
 #[sqlx::test]
@@ -109,14 +70,12 @@ async fn an_edited_rule_sets_what_the_edit_says(pool: PgPool) {
     let original = said(MODERATOR, "league blindfold accounts separate");
     reply(&commands, original.clone()).await;
 
-    let edited = IncomingMessage {
-        revision: Revision::Edited,
-        text: CommandText::new("league blindfold accounts shared"),
-        ..original
-    };
-
     assert_eq!(
-        reply(&commands, edited).await,
+        reply(
+            &commands,
+            edited(&original, "league blindfold accounts shared")
+        )
+        .await,
         "In `blindfold`, accounts are `shared` and unlinking is `forbidden`."
     );
 }

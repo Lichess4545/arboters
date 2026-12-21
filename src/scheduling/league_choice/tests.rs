@@ -1,19 +1,8 @@
 use super::*;
-use crate::heltour::league;
-use crate::lichess::{Clock, Variant};
-use crate::testing::tag;
+use crate::testing::{clock, heltour_league};
 
 fn league(tag_name: &str, name: &str, minutes: u32) -> League {
-    League {
-        tag: tag(tag_name),
-        name: league::Name::try_new(name).unwrap(),
-        time_control: Some(Clock {
-            initial_seconds: minutes * 60,
-            increment_seconds: minutes,
-        }),
-        variant: Variant::Standard,
-        rated: true,
-    }
+    heltour_league(tag_name, name, Some(clock(minutes, minutes)))
 }
 
 fn active() -> ActiveLeagues {

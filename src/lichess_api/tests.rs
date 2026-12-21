@@ -1,4 +1,3 @@
-use std::collections::BTreeMap;
 use std::time::Duration;
 
 use futures::StreamExt;
@@ -12,10 +11,9 @@ use crate::accounts::SignIn;
 use crate::accounts::sign_in::{AuthorizationCode, ClientId, CodeVerifier, OAuthClient};
 use crate::game_monitor::{FeedEvent, GameFeeds, LichessError, PlayedGames};
 use crate::health::Check;
-use crate::http_client;
 use crate::league_games::Games;
 use crate::lichess::{GameId, GameState};
-use crate::testing::{alice_beat_bob, user_id, user_ids};
+use crate::testing::{OUR_USER_AGENT, alice_beat_bob, fields, form, lichess_at, user_id, user_ids};
 
 const GAME_LINE: &str = r#"{"id":"g1","rated":true,"variant":"standard","speed":"classical","status":20,"statusName":"started","players":{"white":{"userId":"alice"},"black":{"userId":"bob"}}}"#;
 const EXPORTED_WHITE_WON: &str = r#"{"id":"g1","rated":true,"variant":"standard","speed":"classical","perf":"classical","createdAt":1793644200000,"lastMoveAt":1793650000000,"status":"mate","source":"friend","players":{"white":{"user":{"name":"Alice","id":"alice"},"rating":1900,"ratingDiff":5},"black":{"user":{"name":"Bob","id":"bob"},"rating":1850,"ratingDiff":-5}},"winner":"white","clock":{"initial":2700,"increment":45,"totalTime":4500}}"#;
@@ -27,23 +25,7 @@ async fn lichess_answering(request: Mock, token: Option<&str>) -> (MockServer, L
     let server = MockServer::start().await;
     request.mount(&server).await;
     let site = Url::parse(&server.uri()).unwrap();
-    let token = token.map(SecretString::from);
-    (
-        server,
-        Lichess::new(
-            http_client::new().unwrap(),
-            http_client::without_redirects().unwrap(),
-            &site,
-            token,
-        ),
-    )
-}
-
-fn our_user_agent() -> String {
-    format!(
-        "arboters/{} (+https://github.com/Lichess4545/arboters)",
-        env!("CARGO_PKG_VERSION")
-    )
+    (server, lichess_at(&site, token.map(SecretString::from)))
 }
 
 fn games_by_users() -> MockBuilder {
@@ -65,7 +47,7 @@ async fn connecting_posts_the_usernames_comma_separated_with_the_bearer_token_an
     let request = games_by_users()
         .and(body_string("alice,bob"))
         .and(header(AUTHORIZATION, "Bearer lip_secret"))
-        .and(header(USER_AGENT, our_user_agent().as_str()))
+        .and(header(USER_AGENT, OUR_USER_AGENT))
         .respond_with(ResponseTemplate::new(200));
     let (_server, lichess) = lichess_answering(request, Some("lip_secret")).await;
 
@@ -176,7 +158,7 @@ async fn a_users_finished_and_ongoing_games_against_another_are_asked_for() {
         .and(query_param("moves", "false"))
         .and(header(ACCEPT, "application/x-ndjson"))
         .and(header(AUTHORIZATION, "Bearer lip_secret"))
-        .and(header(USER_AGENT, our_user_agent().as_str()))
+        .and(header(USER_AGENT, OUR_USER_AGENT))
         .respond_with(ResponseTemplate::new(200))
         .expect(1);
     let (_server, lichess) = lichess_answering(request, Some("lip_secret")).await;
@@ -253,25 +235,9 @@ fn oauth_client() -> OAuthClient {
     }
 }
 
-fn form(body: &[u8]) -> BTreeMap<String, String> {
-    url::form_urlencoded::parse(body).into_owned().collect()
-}
-
-fn pairs(entries: &[(&str, &str)]) -> BTreeMap<String, String> {
-    entries
-        .iter()
-        .map(|(name, value)| ((*name).to_owned(), (*value).to_owned()))
-        .collect()
-}
-
 #[test]
 fn signing_in_sends_the_user_to_lichess_as_the_client_with_a_challenge_and_the_state() {
-    let lichess = Lichess::new(
-        http_client::new().unwrap(),
-        http_client::without_redirects().unwrap(),
-        &Url::parse("https://lichess.example.com").unwrap(),
-        None,
-    );
+    let lichess = lichess_at(&Url::parse("https://lichess.example.com").unwrap(), None);
 
     let authorization = lichess.authorization(&oauth_client());
 
@@ -284,7 +250,7 @@ fn signing_in_sends_the_user_to_lichess_as_the_client_with_a_challenge_and_the_s
     assert!(challenge.is_some_and(|challenge| !challenge.is_empty()));
     assert_eq!(
         sent,
-        pairs(&[
+        fields(&[
             ("response_type", "code"),
             ("client_id", "arboters.example.com"),
             (
@@ -315,12 +281,7 @@ async fn a_code_exchange_does_not_follow_a_redirect() {
         .mount(&server)
         .await;
     let site = Url::parse(&server.uri()).unwrap();
-    let lichess = Lichess::new(
-        http_client::new().unwrap(),
-        http_client::without_redirects().unwrap(),
-        &site,
-        None,
-    );
+    let lichess = lichess_at(&site, None);
 
     let account = lichess
         .account_signed_in(
@@ -336,7 +297,7 @@ async fn a_code_exchange_does_not_follow_a_redirect() {
 #[tokio::test]
 async fn a_code_is_exchanged_with_its_verifier_for_a_token_that_reads_the_account_and_is_revoked() {
     let server = MockServer::start().await;
-    let expected = pairs(&[
+    let expected = fields(&[
         ("grant_type", "authorization_code"),
         ("code", "liu_code"),
         ("code_verifier", "v1"),
@@ -348,7 +309,7 @@ async fn a_code_is_exchanged_with_its_verifier_for_a_token_that_reads_the_accoun
     ]);
     Mock::given(method("POST"))
         .and(path("/api/token"))
-        .and(header(USER_AGENT, our_user_agent()))
+        .and(header(USER_AGENT, OUR_USER_AGENT))
         .and(move |request: &wiremock::Request| form(&request.body) == expected)
         .respond_with(ResponseTemplate::new(200).set_body_raw(
             r#"{"token_type": "Bearer", "access_token": "lio_user", "expires_in": 31536000}"#,
@@ -372,12 +333,7 @@ async fn a_code_is_exchanged_with_its_verifier_for_a_token_that_reads_the_accoun
         .mount(&server)
         .await;
     let site = Url::parse(&server.uri()).unwrap();
-    let lichess = Lichess::new(
-        http_client::new().unwrap(),
-        http_client::without_redirects().unwrap(),
-        &site,
-        Some("lip_bot".into()),
-    );
+    let lichess = lichess_at(&site, Some("lip_bot".into()));
 
     let account = lichess
         .account_signed_in(
@@ -397,7 +353,7 @@ async fn a_game_is_exported_as_json_without_its_moves() {
         .and(path("/game/export/g1"))
         .and(query_param("moves", "false"))
         .and(header(ACCEPT, "application/json"))
-        .and(header(USER_AGENT, our_user_agent().as_str()))
+        .and(header(USER_AGENT, OUR_USER_AGENT))
         .respond_with(ResponseTemplate::new(200).set_body_string(EXPORTED_WHITE_WON))
         .expect(1);
     let (_server, lichess) = lichess_answering(request, None).await;

@@ -6,11 +6,10 @@ use wiremock::matchers::{method, path};
 use wiremock::{Mock, MockServer, ResponseTemplate};
 
 use super::*;
-use crate::chat::{ChannelName, ChatUserId, MessageText, TopicName};
-use crate::http_client;
+use crate::chat::{ChannelName, ChatUserId};
 use crate::league_channels::{NewRegistration, Place, PostgresLeagueChannels};
 use crate::lichess_api::Lichess;
-use crate::testing::{Collector, alice_beat_bob, tag};
+use crate::testing::{alice_beat_bob, collector, lichess_at, overheard, tag};
 
 const GAMES: &str = "lonewolf games";
 
@@ -49,24 +48,13 @@ impl Harness {
             .await
             .unwrap();
         let site = Url::parse(&lichess.uri()).unwrap();
-        let api = Lichess::new(
-            http_client::new().unwrap(),
-            http_client::without_redirects().unwrap(),
-            &site,
-            None,
-        );
-        let (handing, handed) = mpsc::unbounded_channel();
-        let (asking, asked) = mpsc::unbounded_channel();
-        let (overhearing, mut overheard) = mpsc::unbounded_channel();
+        let api = lichess_at(&site, None);
+        let (handing, handed) = collector();
+        let (asking, asked) = collector();
+        let (overhearing, mut overheard) = collector::<Overhear>();
         let game_links = GameLinks::spawn((
-            GameLinks::new(
-                channels,
-                api,
-                site,
-                Collector::spawn(Collector(handing)).recipient(),
-                Some(Collector::spawn(Collector(asking)).recipient()),
-            ),
-            Collector::spawn(Collector(overhearing)).recipient::<Overhear>(),
+            GameLinks::new(channels, api, site, handing, Some(asking)),
+            overhearing,
         ));
         overheard.recv().await.unwrap();
         Self {
@@ -79,12 +67,7 @@ impl Harness {
 
     async fn post(&self, channel: &str, text: &str) {
         self.game_links
-            .ask(OverheardMessage {
-                sender: ChatUserId(10),
-                channel: ChannelName::try_new(channel).unwrap(),
-                topic: TopicName::try_new("round 3").unwrap(),
-                text: MessageText::new(text.to_owned()),
-            })
+            .ask(overheard(channel, "round 3", text))
             .await
             .unwrap();
     }
