@@ -14,13 +14,18 @@ use crate::testing::{
 
 const UPDATED: &str = r#"{"updated": 1, "reversed": false, "white": "alice", "black": "bob", "game_link_changed": true, "result_changed": false}"#;
 
-async fn reports_of(events: Vec<GameEvent>) -> Vec<Form> {
+async fn heltour_answering_updates(answer: &str) -> MockServer {
     let heltour = MockServer::start().await;
     Mock::given(method("POST"))
         .and(path("/api/update_pairing/"))
-        .respond_with(ResponseTemplate::new(200).set_body_string(UPDATED))
+        .respond_with(ResponseTemplate::new(200).set_body_string(answer))
         .mount(&heltour)
         .await;
+    heltour
+}
+
+async fn reports_of(events: Vec<GameEvent>) -> Vec<Form> {
+    let heltour = heltour_answering_updates(UPDATED).await;
     let reporter = Reporter::spawn((
         Reporter::new(
             heltour_at(&heltour),
@@ -220,12 +225,7 @@ struct Reporting {
 
 impl Reporting {
     async fn start(scheduled: Option<OffsetDateTime>, answer: &str) -> Self {
-        let heltour = MockServer::start().await;
-        Mock::given(method("POST"))
-            .and(path("/api/update_pairing/"))
-            .respond_with(ResponseTemplate::new(200).set_body_string(answer))
-            .mount(&heltour)
-            .await;
+        let heltour = heltour_answering_updates(answer).await;
         let milliseconds = |at: OffsetDateTime| at.unix_timestamp() * 1000;
         Mock::given(method("GET"))
             .and(path("/api/v2/leagues/classical/rounds/"))
