@@ -87,6 +87,20 @@ impl<R: Responses, L: MessageReader> ResponseCommands<R, L> {
         }
     }
 
+    pub fn listen(self) -> (ActorRef<Self>, Listener) {
+        let site = self.site.clone();
+        let response_commands = Self::spawn(self);
+        let listener = Listener::new(
+            move |message: &IncomingMessage| {
+                ResponseCommand::new(message, parse(&message.text, &site))
+            },
+            response_commands
+                .clone()
+                .reply_recipient::<ResponseCommand>(),
+        );
+        (response_commands, listener)
+    }
+
     async fn answer(&mut self, command: ResponseCommand) -> Handling {
         let outcome = match command.action {
             Action::Help(Help::Contents) => return Handling::Contents(&CONTENTS),
@@ -120,13 +134,7 @@ impl<R: Responses, L: MessageReader> ResponseCommands<R, L> {
     ) -> Result<String, ResponsesError> {
         let markdown = match self.reader.read(source).await {
             Ok(markdown) => markdown,
-            Err(ReadError::Unreadable) => {
-                return Ok("I can't read that message. It may have been deleted, or it may be in a private channel that I am not subscribed to.".to_owned());
-            }
-            Err(ReadError::Failed(cause)) => {
-                tracing::warn!(error = %cause, error.cause = cause_of(&*cause), zulip_message_id = source.0, "could not read a linked message");
-                return Ok(FAILURE.to_owned());
-            }
+            Err(error) => return Ok(read_failure(source, error)),
         };
         let preview = preview(&markdown);
         let id = self
@@ -139,19 +147,28 @@ impl<R: Responses, L: MessageReader> ResponseCommands<R, L> {
                 added_by: sender,
             })
             .await?;
-        let replaced = match self.added_by.insert(message, id) {
-            Some(earlier) if earlier != id => {
-                self.responses.remove(earlier).await?.then_some(earlier)
-            }
-            _ => None,
-        };
-        let replacement = replaced
+        let replacement = self
+            .replace_earlier(message, id)
+            .await?
             .map(|earlier| format!(" It replaces response `{earlier}`."))
             .unwrap_or_default();
         Ok(format!(
             "Response `{id}` answers {} with {preview}.{replacement}",
             phrase_shown(&phrase, matching)
         ))
+    }
+
+    async fn replace_earlier(
+        &mut self,
+        message: MessageId,
+        id: ResponseId,
+    ) -> Result<Option<ResponseId>, ResponsesError> {
+        Ok(match self.added_by.insert(message, id) {
+            Some(earlier) if earlier != id => {
+                self.responses.remove(earlier).await?.then_some(earlier)
+            }
+            _ => None,
+        })
     }
 
     async fn list(&self, phrase: Option<&Phrase>) -> Result<String, ResponsesError> {
@@ -201,6 +218,16 @@ impl<R: Responses, L: MessageReader> ResponseCommands<R, L> {
     }
 }
 
+fn read_failure(source: MessageId, error: ReadError) -> String {
+    match error {
+        ReadError::Unreadable => "I can't read that message. It may have been deleted, or it may be in a private channel that I am not subscribed to.".to_owned(),
+        ReadError::Failed(cause) => {
+            tracing::warn!(error = %cause, error.cause = cause_of(&*cause), zulip_message_id = source.0, "could not read a linked message");
+            FAILURE.to_owned()
+        }
+    }
+}
+
 fn line(response: &Response) -> String {
     format!(
         "- `{}` {}: {}",
@@ -232,22 +259,6 @@ fn preview(markdown: &str) -> String {
         shown.push('\u{2026}');
     }
     code(&shown)
-}
-
-impl<R: Responses, L: MessageReader> ResponseCommands<R, L> {
-    pub fn listen(self) -> (ActorRef<Self>, Listener) {
-        let site = self.site.clone();
-        let response_commands = Self::spawn(self);
-        let listener = Listener::new(
-            move |message: &IncomingMessage| {
-                ResponseCommand::new(message, parse(&message.text, &site))
-            },
-            response_commands
-                .clone()
-                .reply_recipient::<ResponseCommand>(),
-        );
-        (response_commands, listener)
-    }
 }
 
 impl<R: Responses, L: MessageReader> Actor for ResponseCommands<R, L> {
