@@ -1,27 +1,23 @@
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeSet;
 use std::time::Duration;
 
 use kameo::actor::Spawn;
 use rand::SeedableRng;
-use serde_json::json;
 use sqlx::PgPool;
-use tokio::sync::mpsc;
-use wiremock::matchers::{method, path};
-use wiremock::{Mock, MockServer, ResponseTemplate};
+use wiremock::MockServer;
 
 use super::*;
 use crate::chat::{ChannelName, ChatUserId, MessageId, MessageText, TopicName};
-use crate::http_client;
 use crate::responses::PostgresResponses;
 use crate::responses::model::NewResponse;
 use crate::responses::phrase::{Matching, Phrase};
-use crate::testing::{Collector, zulip_at};
+use crate::testing::{
+    Form, collector, fields, messenger_at, posted_forms, zulip_accepting_messages,
+};
 use crate::zulip::ZulipMessenger;
 
 const MEMBER: ChatUserId = ChatUserId(10);
 const MODERATOR: ChatUserId = ChatUserId(11);
-
-type Form = BTreeMap<String, String>;
 
 struct Chat {
     responder: ActorRef<Responder<PostgresResponses, ZulipMessenger>>,
@@ -30,44 +26,27 @@ struct Chat {
 }
 
 fn posted(channel: &str, topic: &str, content: &str) -> Form {
-    [
+    fields(&[
         ("type", "channel"),
         ("to", channel),
         ("topic", topic),
         ("content", content),
-    ]
-    .into_iter()
-    .map(|(key, value)| (key.to_owned(), value.to_owned()))
-    .collect()
-}
-
-async fn zulip_accepting_messages() -> MockServer {
-    let server = MockServer::start().await;
-    Mock::given(method("POST"))
-        .and(path("/api/v1/messages"))
-        .respond_with(
-            ResponseTemplate::new(200)
-                .set_body_json(json!({ "result": "success", "msg": "", "id": 42 })),
-        )
-        .mount(&server)
-        .await;
-    server
+    ])
 }
 
 impl Chat {
     async fn start(pool: PgPool, cooldown: Duration) -> Self {
         let responses = PostgresResponses::new(pool);
         let zulip = zulip_accepting_messages().await;
-        let (watches, mut watching) = mpsc::unbounded_channel();
-        let inbox = Collector::spawn(Collector(watches));
+        let (inbox, mut watching) = collector::<Overhear>();
         let responder = Responder::spawn((
             Responder::new(
                 responses.clone(),
-                ZulipMessenger::new(http_client::new().unwrap(), &zulip_at(&zulip)),
+                messenger_at(&zulip),
                 &Config { cooldown },
                 StdRng::seed_from_u64(4545),
             ),
-            inbox.recipient::<Overhear>(),
+            inbox,
         ));
         watching.recv().await.unwrap();
         Self {
@@ -113,17 +92,7 @@ impl Chat {
     }
 
     async fn replies(&self) -> Vec<Form> {
-        self.zulip
-            .received_requests()
-            .await
-            .unwrap()
-            .iter()
-            .map(|request| {
-                url::form_urlencoded::parse(&request.body)
-                    .into_owned()
-                    .collect()
-            })
-            .collect()
+        posted_forms(&self.zulip).await
     }
 
     async fn answers(&self) -> Vec<String> {

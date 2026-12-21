@@ -17,6 +17,7 @@ use super::*;
 use crate::chat::{ChannelName, ChatUser, Email, FullName, Role, TopicName};
 use crate::commands::{Proposal, Proposer};
 use crate::http_client;
+use crate::testing::{Form, collector, form, next};
 use crate::zulip::BotEmail;
 
 const BOT: u64 = 99;
@@ -26,7 +27,6 @@ const ANSWER: &str = "Subscription `1`: tell you when a-game-starts in classical
 const PROPOSE: &str = "schedule alice-bob";
 const CONFIRMED: &str = "Scheduled alice-bob.";
 
-type Form = BTreeMap<String, String>;
 type Reply = (StatusCode, Value);
 
 #[derive(Clone)]
@@ -38,12 +38,6 @@ struct FakeState {
     sent: mpsc::UnboundedSender<Form>,
     sent_ids: Arc<AtomicU64>,
     edits: mpsc::UnboundedSender<(u64, Form)>,
-}
-
-fn form(body: &str) -> Form {
-    url::form_urlencoded::parse(body.as_bytes())
-        .into_owned()
-        .collect()
 }
 
 fn success(fields: Value) -> Value {
@@ -87,7 +81,7 @@ async fn register(State(state): State<FakeState>, body: String) -> Json<Value> {
         *registered += 1;
         *registered
     };
-    state.registrations.send(form(&body)).unwrap();
+    state.registrations.send(form(body.as_bytes())).unwrap();
     Json(success(json!({
         "queue_id": format!("queue-{number}"),
         "last_event_id": -1,
@@ -110,7 +104,7 @@ async fn events(
 }
 
 async fn send_message(State(state): State<FakeState>, body: String) -> Json<Value> {
-    state.sent.send(form(&body)).unwrap();
+    state.sent.send(form(body.as_bytes())).unwrap();
     let id = state.sent_ids.fetch_add(1, Ordering::Relaxed);
     Json(success(json!({ "id": id })))
 }
@@ -120,7 +114,10 @@ async fn edit_message(
     Path(message_id): Path<u64>,
     body: String,
 ) -> Json<Value> {
-    state.edits.send((message_id, form(&body))).unwrap();
+    state
+        .edits
+        .send((message_id, form(body.as_bytes())))
+        .unwrap();
     Json(success(json!({})))
 }
 
@@ -196,66 +193,6 @@ impl Message<Confirm> for Answerer {
     ) -> impl Future<Output = Option<OutgoingMessage>> + Send {
         self.confirmed.send(confirm).unwrap();
         std::future::ready(Some(OutgoingMessage::new(CONFIRMED.to_owned())))
-    }
-}
-
-#[derive(Debug)]
-struct JoinWatcher {
-    joined: mpsc::UnboundedSender<Joined>,
-}
-
-impl Actor for JoinWatcher {
-    type Args = Self;
-    type Error = Infallible;
-
-    fn on_start(
-        watcher: Self,
-        _: ActorRef<Self>,
-    ) -> impl Future<Output = Result<Self, Self::Error>> + Send {
-        std::future::ready(Ok(watcher))
-    }
-}
-
-impl Message<Joined> for JoinWatcher {
-    type Reply = ();
-
-    fn handle(
-        &mut self,
-        joined: Joined,
-        _: &mut Context<Self, Self::Reply>,
-    ) -> impl Future<Output = ()> + Send {
-        self.joined.send(joined).unwrap();
-        std::future::ready(())
-    }
-}
-
-#[derive(Debug)]
-struct Overhearer {
-    overheard: mpsc::UnboundedSender<OverheardMessage>,
-}
-
-impl Actor for Overhearer {
-    type Args = Self;
-    type Error = Infallible;
-
-    fn on_start(
-        overhearer: Self,
-        _: ActorRef<Self>,
-    ) -> impl Future<Output = Result<Self, Self::Error>> + Send {
-        std::future::ready(Ok(overhearer))
-    }
-}
-
-impl Message<OverheardMessage> for Overhearer {
-    type Reply = ();
-
-    fn handle(
-        &mut self,
-        message: OverheardMessage,
-        _: &mut Context<Self, Self::Reply>,
-    ) -> impl Future<Output = ()> + Send {
-        self.overheard.send(message).unwrap();
-        std::future::ready(())
     }
 }
 
@@ -342,22 +279,14 @@ impl FakeZulip {
     }
 
     async fn overhear(&self) -> mpsc::UnboundedReceiver<OverheardMessage> {
-        let (overheard, overhearing) = mpsc::unbounded_channel();
-        let overhearer = Overhearer::spawn(Overhearer { overheard });
-        self.inbox
-            .ask(Overhear(overhearer.recipient()))
-            .await
-            .unwrap();
+        let (overhearer, overhearing) = collector();
+        self.inbox.ask(Overhear(overhearer)).await.unwrap();
         overhearing
     }
 
     async fn watch_joins(&self) -> mpsc::UnboundedReceiver<Joined> {
-        let (joined, joins) = mpsc::unbounded_channel();
-        let watcher = JoinWatcher::spawn(JoinWatcher { joined });
-        self.inbox
-            .ask(WatchJoins(watcher.recipient()))
-            .await
-            .unwrap();
+        let (watcher, joins) = collector();
+        self.inbox.ask(WatchJoins(watcher)).await.unwrap();
         joins
     }
 
@@ -372,15 +301,8 @@ impl FakeZulip {
     }
 
     async fn next_poll(&mut self) -> (String, String) {
-        within_a_while(self.polls.recv()).await
+        next(&mut self.polls).await
     }
-}
-
-async fn within_a_while<T>(next: impl Future<Output = Option<T>>) -> T {
-    tokio::time::timeout(Duration::from_secs(5), next)
-        .await
-        .unwrap()
-        .unwrap()
 }
 
 fn direct_message(id: i64, sender: u64, content: &str) -> Value {
@@ -520,7 +442,7 @@ fn games_topic() -> Conversation {
 async fn the_queue_is_registered_for_messages_edits_users_and_reactions_in_raw_markdown() {
     let (mut zulip, _) = FakeZulip::start().await;
 
-    let registration = within_a_while(zulip.registrations.recv()).await;
+    let registration = next(&mut zulip.registrations).await;
 
     assert_eq!(
         registration["event_types"],
@@ -533,7 +455,7 @@ async fn the_queue_is_registered_for_messages_edits_users_and_reactions_in_raw_m
 async fn registering_the_queue_does_not_fetch_every_user() {
     let (mut zulip, _) = FakeZulip::start().await;
 
-    let registration = within_a_while(zulip.registrations.recv()).await;
+    let registration = next(&mut zulip.registrations).await;
 
     assert_eq!(
         registration["fetch_event_types"],
@@ -545,7 +467,7 @@ async fn registering_the_queue_does_not_fetch_every_user() {
 async fn the_queue_is_registered_for_messages_in_every_public_channel() {
     let (mut zulip, _) = FakeZulip::start().await;
 
-    let registration = within_a_while(zulip.registrations.recv()).await;
+    let registration = next(&mut zulip.registrations).await;
 
     assert_eq!(registration["all_public_streams"], "true");
 }
@@ -557,7 +479,7 @@ async fn a_direct_message_is_handed_out_with_its_sender_role_and_conversation() 
     zulip.deliver(json!([direct_message(1, MODERATOR, " subscription list ")]));
 
     assert_eq!(
-        within_a_while(heard.recv()).await,
+        next(&mut heard).await,
         heard_from(
             1,
             MODERATOR,
@@ -574,7 +496,7 @@ async fn the_answer_to_a_direct_message_is_sent_to_its_sender() {
 
     zulip.deliver(json!([direct_message(1, MEMBER, "help")]));
 
-    let reply = within_a_while(zulip.sent.recv()).await;
+    let reply = next(&mut zulip.sent).await;
     assert_eq!(reply["type"], "direct");
     assert_eq!(reply["to"], "[10]");
     assert_eq!(reply["content"], ANSWER);
@@ -591,7 +513,7 @@ async fn the_answer_to_a_mention_is_sent_to_its_topic() {
         &["mentioned"]
     )]));
 
-    let reply = within_a_while(zulip.sent.recv()).await;
+    let reply = next(&mut zulip.sent).await;
     assert_eq!(reply["type"], "channel");
     assert_eq!(reply["to"], "chess");
     assert_eq!(reply["topic"], "games");
@@ -610,7 +532,7 @@ async fn a_channel_message_that_mentions_the_bot_is_handed_out_without_the_menti
     )]));
 
     assert_eq!(
-        within_a_while(heard.recv()).await,
+        next(&mut heard).await,
         heard_from(1, MEMBER, Role::Member, games_topic(), "subscription list")
     );
 }
@@ -626,7 +548,7 @@ async fn a_mention_that_names_the_bot_by_id_is_stripped_too() {
         &["mentioned"]
     )]));
 
-    assert_eq!(within_a_while(heard.recv()).await.text.as_str(), "help");
+    assert_eq!(next(&mut heard).await.text.as_str(), "help");
 }
 
 #[tokio::test]
@@ -642,10 +564,7 @@ async fn messages_not_addressed_to_the_bot_alone_are_ignored() {
         direct_message(6, MEMBER, "subscription list"),
     ]));
 
-    assert_eq!(
-        within_a_while(heard.recv()).await.text.as_str(),
-        "subscription list"
-    );
+    assert_eq!(next(&mut heard).await.text.as_str(), "subscription list");
 }
 
 #[tokio::test]
@@ -669,7 +588,7 @@ async fn an_expired_queue_is_registered_again() {
     zulip.deliver(json!([direct_message(1, MEMBER, "help")]));
 
     assert_eq!(after_expiry, ("queue-2".to_owned(), "-1".to_owned()));
-    assert_eq!(within_a_while(heard.recv()).await.text.as_str(), "help");
+    assert_eq!(next(&mut heard).await.text.as_str(), "help");
 }
 
 #[tokio::test]
@@ -688,7 +607,7 @@ async fn a_failed_poll_is_retried_on_the_same_queue() {
     zulip.deliver(json!([direct_message(1, MEMBER, "help")]));
 
     assert_eq!(after_failure, ("queue-1".to_owned(), "-1".to_owned()));
-    assert_eq!(within_a_while(heard.recv()).await.text.as_str(), "help");
+    assert_eq!(next(&mut heard).await.text.as_str(), "help");
 }
 
 #[tokio::test]
@@ -706,26 +625,26 @@ async fn heartbeats_are_acknowledged_and_the_poll_continues() {
 
     assert_eq!(after_heartbeat, ("queue-1".to_owned(), "3".to_owned()));
     assert_eq!(after_message, ("queue-1".to_owned(), "4".to_owned()));
-    assert_eq!(within_a_while(heard.recv()).await.text.as_str(), "help");
+    assert_eq!(next(&mut heard).await.text.as_str(), "help");
 }
 
 #[tokio::test]
 async fn an_edit_of_an_answered_message_is_handed_out_again_and_edits_the_reply() {
     let (mut zulip, mut heard) = FakeZulip::start().await;
     zulip.deliver(json!([direct_message(1, MEMBER, "tell me")]));
-    within_a_while(heard.recv()).await;
-    within_a_while(zulip.sent.recv()).await;
+    next(&mut heard).await;
+    next(&mut zulip.sent).await;
 
     zulip.deliver(json!([edit(2, 1001, MEMBER, "help", &[])]));
 
     assert_eq!(
-        within_a_while(heard.recv()).await,
+        next(&mut heard).await,
         IncomingMessage {
             revision: Revision::Edited,
             ..heard_from(1, MEMBER, Role::Member, dm_to(MEMBER), "help")
         }
     );
-    let (reply, edited) = within_a_while(zulip.edits.recv()).await;
+    let (reply, edited) = next(&mut zulip.edits).await;
     assert_eq!(reply, 5000);
     assert_eq!(edited["content"], ANSWER);
     assert!(zulip.sent.try_recv().is_err());
@@ -740,20 +659,17 @@ async fn an_edit_by_someone_other_than_the_sender_is_not_handed_out() {
         "@**Arboters** help",
         &["mentioned"]
     )]));
-    within_a_while(heard.recv()).await;
-    within_a_while(zulip.sent.recv()).await;
+    next(&mut heard).await;
+    next(&mut zulip.sent).await;
 
     zulip.deliver(json!([
         channel_edit(2, 1001, MODERATOR, "@**Arboters** link", &["mentioned"]),
         direct_message(3, MEMBER, "subscription list"),
     ]));
 
-    assert_eq!(
-        within_a_while(heard.recv()).await.text.as_str(),
-        "subscription list"
-    );
+    assert_eq!(next(&mut heard).await.text.as_str(), "subscription list");
     assert!(heard.try_recv().is_err());
-    within_a_while(zulip.sent.recv()).await;
+    next(&mut zulip.sent).await;
     assert!(zulip.edits.try_recv().is_err());
 }
 
@@ -766,8 +682,8 @@ async fn an_edit_in_a_channel_is_handed_out_without_the_mention_and_edits_the_re
         "@**Arboters** hello",
         &["mentioned"]
     )]));
-    within_a_while(heard.recv()).await;
-    within_a_while(zulip.sent.recv()).await;
+    next(&mut heard).await;
+    next(&mut zulip.sent).await;
 
     zulip.deliver(json!([channel_edit(
         2,
@@ -777,10 +693,10 @@ async fn an_edit_in_a_channel_is_handed_out_without_the_mention_and_edits_the_re
         &["mentioned"]
     )]));
 
-    let edited = within_a_while(heard.recv()).await;
+    let edited = next(&mut heard).await;
     assert_eq!(edited.text.as_str(), "hi");
     assert_eq!(edited.reply_to, games_topic());
-    let (reply, edited) = within_a_while(zulip.edits.recv()).await;
+    let (reply, edited) = next(&mut zulip.edits).await;
     assert_eq!(reply, 5000);
     assert_eq!(edited["content"], ANSWER);
 }
@@ -794,8 +710,8 @@ async fn topic_moves_unaddressed_edits_and_edits_of_unanswered_messages_are_igno
         "@**Arboters** help",
         &["mentioned"]
     )]));
-    within_a_while(heard.recv()).await;
-    within_a_while(zulip.sent.recv()).await;
+    next(&mut heard).await;
+    next(&mut zulip.sent).await;
 
     zulip.deliver(json!([
         topic_move(2, 1001, MEMBER),
@@ -814,12 +730,9 @@ async fn topic_moves_unaddressed_edits_and_edits_of_unanswered_messages_are_igno
         direct_message(6, MEMBER, "subscription list"),
     ]));
 
-    assert_eq!(
-        within_a_while(heard.recv()).await.text.as_str(),
-        "subscription list"
-    );
+    assert_eq!(next(&mut heard).await.text.as_str(), "subscription list");
     assert!(heard.try_recv().is_err());
-    within_a_while(zulip.sent.recv()).await;
+    next(&mut zulip.sent).await;
     assert!(zulip.edits.try_recv().is_err());
 }
 
@@ -843,7 +756,7 @@ async fn a_mention_by_name_alone_gets_the_id_of_the_one_active_user_with_that_na
 
     let mut texts = Vec::new();
     for _ in 0..3 {
-        texts.push(within_a_while(heard.recv()).await.text.as_str().to_owned());
+        texts.push(next(&mut heard).await.text.as_str().to_owned());
     }
     assert_eq!(
         texts,
@@ -868,7 +781,7 @@ async fn an_ordinary_channel_message_is_overheard_and_never_handed_out_as_a_comm
     ]));
 
     assert_eq!(
-        within_a_while(overheard.recv()).await,
+        next(&mut overheard).await,
         OverheardMessage {
             sender: ChatUserId(MEMBER),
             channel: ChannelName::try_new("chess").unwrap(),
@@ -876,8 +789,8 @@ async fn an_ordinary_channel_message_is_overheard_and_never_handed_out_as_a_comm
             text: MessageText::new("gg everyone".to_owned()),
         }
     );
-    assert_eq!(within_a_while(heard.recv()).await.text.as_str(), "help");
-    assert_eq!(within_a_while(heard.recv()).await.text.as_str(), "gg");
+    assert_eq!(next(&mut heard).await.text.as_str(), "help");
+    assert_eq!(next(&mut heard).await.text.as_str(), "gg");
 }
 
 #[tokio::test]
@@ -888,7 +801,7 @@ async fn a_user_who_joins_is_handed_out_with_their_real_email() {
     zulip.deliver(json!([user_joined(1, 23, Some("alice@example.com"))]));
 
     assert_eq!(
-        within_a_while(joins.recv()).await,
+        next(&mut joins).await,
         Joined {
             user: ChatUser {
                 id: ChatUserId(23),
@@ -907,7 +820,7 @@ async fn a_user_who_joins_without_a_real_email_is_handed_out_without_one() {
     zulip.deliver(json!([user_joined(1, 23, None)]));
 
     assert_eq!(
-        within_a_while(joins.recv()).await,
+        next(&mut joins).await,
         Joined {
             user: ChatUser {
                 id: ChatUserId(23),
@@ -941,9 +854,9 @@ async fn a_reply_is_handed_back_with_its_proposals_for_its_sender_to_confirm() {
 
     zulip.deliver(json!([direct_message(1, MEMBER, PROPOSE)]));
 
-    within_a_while(zulip.sent.recv()).await;
+    next(&mut zulip.sent).await;
     assert_eq!(
-        within_a_while(zulip.replied.recv()).await,
+        next(&mut zulip.replied).await,
         replied(5000, proposals(PROPOSE))
     );
 }
@@ -952,18 +865,15 @@ async fn a_reply_is_handed_back_with_its_proposals_for_its_sender_to_confirm() {
 async fn an_edit_of_a_proposing_command_edits_its_reply_and_replaces_its_proposals() {
     let (mut zulip, _heard) = FakeZulip::start().await;
     zulip.deliver(json!([direct_message(1, MEMBER, PROPOSE)]));
-    within_a_while(zulip.sent.recv()).await;
-    within_a_while(zulip.replied.recv()).await;
+    next(&mut zulip.sent).await;
+    next(&mut zulip.replied).await;
 
     zulip.deliver(json!([edit(2, 1001, MEMBER, "help", &[])]));
 
-    let (reply, edited) = within_a_while(zulip.edits.recv()).await;
+    let (reply, edited) = next(&mut zulip.edits).await;
     assert_eq!(reply, 5000);
     assert_eq!(edited["content"], ANSWER);
-    assert_eq!(
-        within_a_while(zulip.replied.recv()).await,
-        replied(5000, Vec::new())
-    );
+    assert_eq!(next(&mut zulip.replied).await, replied(5000, Vec::new()));
     assert!(zulip.sent.try_recv().is_err());
 }
 
@@ -974,13 +884,13 @@ async fn a_thumbs_up_asks_to_confirm_the_message_for_whoever_added_it_and_edits_
     zulip.deliver(json!([reaction(1, MEMBER, 5000)]));
 
     assert_eq!(
-        within_a_while(zulip.confirmed.recv()).await,
+        next(&mut zulip.confirmed).await,
         Confirm {
             reply: MessageId(5000),
             confirmer: ChatUserId(MEMBER),
         }
     );
-    let (reply, edited) = within_a_while(zulip.edits.recv()).await;
+    let (reply, edited) = next(&mut zulip.edits).await;
     assert_eq!(reply, 5000);
     assert_eq!(edited["content"], CONFIRMED);
 }
@@ -1002,8 +912,8 @@ async fn removed_custom_and_other_reactions_confirm_nothing() {
         direct_message(4, MEMBER, "help")
     ]));
 
-    within_a_while(heard.recv()).await;
-    within_a_while(zulip.replied.recv()).await;
+    next(&mut heard).await;
+    next(&mut zulip.replied).await;
     assert!(zulip.confirmed.try_recv().is_err());
     assert!(zulip.edits.try_recv().is_err());
 }

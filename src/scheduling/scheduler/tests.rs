@@ -1,5 +1,3 @@
-use std::collections::BTreeMap;
-use std::convert::Infallible;
 use std::sync::{Arc, Mutex};
 
 use kameo::actor::Spawn;
@@ -19,7 +17,8 @@ use crate::heltour::{Heltour, league};
 use crate::league_channels::{NewRegistration, Place, PostgresLeagueChannels};
 use crate::lichess::{Clock, Variant};
 use crate::testing::{
-    Collector, StartedCommands, commands, heltour_at, link, named_league, set_rule, tag, user_id,
+    Form, StartedCommands, collector, commands, fields, heltour_at, link, named_league,
+    posted_forms, set_rule, tag, user_id,
 };
 
 const PLAYER: ChatUserId = ChatUserId(10);
@@ -42,27 +41,6 @@ impl Messenger for RecordingMessenger {
             .push((conversation.clone(), message.markdown().to_owned()));
         std::future::ready(Ok(()))
     }
-}
-
-#[derive(Debug)]
-struct FakeInbox;
-
-impl Actor for FakeInbox {
-    type Args = Self;
-    type Error = Infallible;
-
-    fn on_start(
-        inbox: Self,
-        _: ActorRef<Self>,
-    ) -> impl Future<Output = Result<Self, Self::Error>> + Send {
-        std::future::ready(Ok(inbox))
-    }
-}
-
-impl Message<Overhear> for FakeInbox {
-    type Reply = ();
-
-    async fn handle(&mut self, _: Overhear, _: &mut Context<Self, Self::Reply>) {}
 }
 
 fn league(tag_name: &str, name: &str, minutes: u32) -> League {
@@ -155,8 +133,8 @@ impl Chat {
         });
         let channels = PostgresLeagueChannels::new(pool.clone());
         let messenger = RecordingMessenger::default();
-        let inbox = FakeInbox::spawn(FakeInbox);
-        let (announcements, announced) = mpsc::unbounded_channel();
+        let (inbox, mut overhearing) = collector::<Overhear>();
+        let (announcements, announced) = collector();
         let scheduler = Scheduler::spawn((
             Scheduler::new(
                 channels.clone(),
@@ -164,11 +142,11 @@ impl Chat {
                 PostgresAccounts::new(pool.clone()),
                 messenger.clone(),
                 active_leagues,
-                Collector::spawn(Collector(announcements)).recipient(),
+                announcements,
             ),
-            inbox.recipient(),
+            inbox,
         ));
-        scheduler.wait_for_startup().await;
+        overhearing.recv().await.unwrap();
         let commands = commands(vec![Scheduler::listener(scheduler.clone())], pool.clone());
         Self {
             scheduler,
@@ -256,19 +234,8 @@ impl Chat {
         self.messenger.deliveries.lock().unwrap().clone()
     }
 
-    async fn schedules_sent(&self) -> Vec<BTreeMap<String, String>> {
-        self.heltour
-            .received_requests()
-            .await
-            .unwrap()
-            .iter()
-            .filter(|request| request.method.as_str() == "POST")
-            .map(|request| {
-                url::form_urlencoded::parse(&request.body)
-                    .into_owned()
-                    .collect()
-            })
-            .collect()
+    async fn schedules_sent(&self) -> Vec<Form> {
+        posted_forms(&self.heltour).await
     }
 }
 
@@ -304,11 +271,11 @@ async fn a_direct_message_naming_the_league_schedules_the_pairing_in_heltour(poo
     );
     assert_eq!(
         chat.schedules_sent().await,
-        [BTreeMap::from([
-            ("league".to_owned(), "lonewolf".to_owned()),
-            ("white".to_owned(), "alice".to_owned()),
-            ("black".to_owned(), "bob".to_owned()),
-            ("datetime".to_owned(), format!("{date}T18:00:00+00:00")),
+        [fields(&[
+            ("league", "lonewolf"),
+            ("white", "alice"),
+            ("black", "bob"),
+            ("datetime", &format!("{date}T18:00:00+00:00")),
         ])]
     );
 }
@@ -407,7 +374,7 @@ async fn messages_overheard_elsewhere_or_without_a_schedule_get_no_answer(pool: 
         .await;
 
     assert_eq!(chat.delivered(), []);
-    assert_eq!(chat.schedules_sent().await, Vec::<BTreeMap<_, _>>::new());
+    assert_eq!(chat.schedules_sent().await, Vec::<Form>::new());
 }
 
 #[sqlx::test]
@@ -449,7 +416,7 @@ async fn a_time_outside_the_round_is_answered_and_not_sent_to_heltour(pool: PgPo
         )),
         "{reply}"
     );
-    assert_eq!(chat.schedules_sent().await, Vec::<BTreeMap<_, _>>::new());
+    assert_eq!(chat.schedules_sent().await, Vec::<Form>::new());
     assert!(chat.announced_nothing());
 }
 
@@ -710,7 +677,7 @@ async fn a_time_alone_from_a_sender_without_a_linked_account_points_to_link(pool
             "I don't know which Lichess account you play **Lone Wolf** with, so I can't find your pairing. Send me `link` in a direct message to link your account, or name both players, like `<white> v <black> wed 18:00`.".to_owned()
         )]
     );
-    assert_eq!(chat.schedules_sent().await, Vec::<BTreeMap<_, _>>::new());
+    assert_eq!(chat.schedules_sent().await, Vec::<Form>::new());
 }
 
 #[sqlx::test]

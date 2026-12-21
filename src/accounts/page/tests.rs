@@ -13,11 +13,9 @@ use wiremock::{Mock, MockServer, ResponseTemplate};
 use super::*;
 use crate::accounts::{Holding, NamedLeague, PostgresAccounts, Row, Rule, Sharing, Unlinking};
 use crate::chat::ChatUserId;
-use crate::http_client;
-use crate::lichess_api::Lichess;
 use crate::testing::{
-    LeagueSite, accounts_config, chat_user, link, named_league, page_owner, public_url, rows,
-    set_rule, shared_account, user_id,
+    LeagueSite, accounts_config, chat_user, form, lichess_at, link, named_league, page_owner,
+    public_url, rows, set_rule, shared_account, user_id,
 };
 
 const ALICE: ChatUserId = ChatUserId(23);
@@ -102,12 +100,7 @@ impl Site {
 
     fn router(&self) -> Router {
         let site = Url::parse(&self.lichess.uri()).unwrap();
-        let lichess = Lichess::new(
-            http_client::new().unwrap(),
-            http_client::without_redirects().unwrap(),
-            &site,
-            None,
-        );
+        let lichess = lichess_at(&site, None);
         let accounts = PostgresAccounts::new(self.pool.clone());
         Pages::new(
             accounts.clone(),
@@ -409,9 +402,7 @@ async fn signing_in_proves_the_login_with_the_verifier_of_the_challenge_sent_to_
     let [exchange] = &site.requests_to("POST", "/api/token").await[..] else {
         panic!("expected one token exchange");
     };
-    let sent: BTreeMap<String, String> = url::form_urlencoded::parse(&exchange.body)
-        .into_owned()
-        .collect();
+    let sent = form(&exchange.body);
     let verifier = PkceCodeVerifier::new(sent["code_verifier"].clone());
     assert_eq!(
         PkceCodeChallenge::from_code_verifier_sha256(&verifier).as_str(),

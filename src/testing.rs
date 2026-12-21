@@ -1,12 +1,17 @@
+use std::collections::BTreeMap;
 use std::net::Ipv4Addr;
 use std::time::Duration;
 
 use kameo::Actor;
-use kameo::actor::{ActorRef, Spawn};
+use kameo::actor::{ActorRef, Recipient, Spawn};
 use kameo::message::{Context, Message};
+use secrecy::SecretString;
+use serde_json::json;
 use sqlx::PgPool;
 use tokio::sync::mpsc;
 use url::Url;
+use wiremock::matchers::{method, path};
+use wiremock::{Mock, MockServer, ResponseTemplate};
 
 use crate::accounts::{
     self, Accounts, ChatAccounts, Choice, Holder, Holding, LeagueName, LeagueSiteUser, LinkOutcome,
@@ -20,7 +25,8 @@ use crate::http_client;
 use crate::lichess::{
     Clock, Color, Game, GameId, GameState, GameStatus, Player, Speed, UserId, Variant,
 };
-use crate::zulip::{self, BotEmail, InboxConfig};
+use crate::lichess_api::Lichess;
+use crate::zulip::{self, BotEmail, InboxConfig, ZulipMessenger};
 
 pub const CLASSICAL_CLOCK: Clock = Clock {
     initial_seconds: 2700,
@@ -127,6 +133,21 @@ impl<T: Send + 'static> Message<T> for Collector<T> {
     }
 }
 
+pub fn collector<T: Send + 'static>() -> (Recipient<T>, mpsc::UnboundedReceiver<T>) {
+    let (collecting, collected) = mpsc::unbounded_channel();
+    (
+        Collector::spawn(Collector(collecting)).recipient(),
+        collected,
+    )
+}
+
+pub async fn next<T>(received: &mut mpsc::UnboundedReceiver<T>) -> T {
+    tokio::time::timeout(Duration::from_secs(5), received.recv())
+        .await
+        .unwrap()
+        .unwrap()
+}
+
 pub fn named_league(source: &str, key: &str, name: &str) -> NamedLeague {
     NamedLeague {
         league: league(source, key),
@@ -231,13 +252,19 @@ pub async fn set_rule(pool: &PgPool, league: &League, rule: Rule) {
         .unwrap();
 }
 
+pub const OUR_USER_AGENT: &str = concat!(
+    "arboters/",
+    env!("CARGO_PKG_VERSION"),
+    " (+https://github.com/Lichess4545/arboters)"
+);
+
 pub const HELTOUR_UPDATE_TIMEOUT: Duration = Duration::from_millis(500);
 pub const HELTOUR_UPDATE_RETRIES: usize = 2;
 
-pub fn heltour_at(server: &wiremock::MockServer) -> Heltour {
+pub fn heltour_at(server: &MockServer) -> Heltour {
     let config = heltour::Config {
         base_url: Url::parse(&format!("{}/api/", server.uri())).unwrap(),
-        token: secrecy::SecretString::from("heltour_secret"),
+        token: SecretString::from("heltour_secret"),
         update_timeout: HELTOUR_UPDATE_TIMEOUT,
         update_retries: HELTOUR_UPDATE_RETRIES,
         update_initial_backoff: Duration::from_millis(1),
@@ -245,13 +272,63 @@ pub fn heltour_at(server: &wiremock::MockServer) -> Heltour {
     Heltour::new(http_client::new().unwrap(), &config)
 }
 
-pub fn zulip_at(server: &wiremock::MockServer) -> zulip::Config {
+pub fn zulip_at(server: &MockServer) -> zulip::Config {
     zulip::Config {
         site: server.uri().parse().unwrap(),
         email: BotEmail::try_new("bot@chess.zulipchat.example.com").unwrap(),
-        api_key: secrecy::SecretString::from("key"),
+        api_key: SecretString::from("key"),
         inbox: InboxConfig::default(),
     }
+}
+
+pub fn messenger_at(server: &MockServer) -> ZulipMessenger {
+    ZulipMessenger::new(http_client::new().unwrap(), &zulip_at(server))
+}
+
+pub async fn zulip_accepting_messages() -> MockServer {
+    let server = MockServer::start().await;
+    Mock::given(method("POST"))
+        .and(path("/api/v1/messages"))
+        .respond_with(
+            ResponseTemplate::new(200)
+                .set_body_json(json!({ "result": "success", "msg": "", "id": 42 })),
+        )
+        .mount(&server)
+        .await;
+    server
+}
+
+pub type Form = BTreeMap<String, String>;
+
+pub fn form(body: &[u8]) -> Form {
+    url::form_urlencoded::parse(body).into_owned().collect()
+}
+
+pub fn fields(pairs: &[(&str, &str)]) -> Form {
+    pairs
+        .iter()
+        .map(|(key, value)| ((*key).to_owned(), (*value).to_owned()))
+        .collect()
+}
+
+pub async fn posted_forms(server: &MockServer) -> Vec<Form> {
+    server
+        .received_requests()
+        .await
+        .unwrap()
+        .iter()
+        .filter(|request| request.method.as_str() == "POST")
+        .map(|request| form(&request.body))
+        .collect()
+}
+
+pub fn lichess_at(site: &Url, token: Option<SecretString>) -> Lichess {
+    Lichess::new(
+        http_client::new().unwrap(),
+        http_client::without_redirects().unwrap(),
+        site,
+        token,
+    )
 }
 
 pub fn public_url() -> PublicUrl {

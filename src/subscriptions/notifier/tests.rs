@@ -1,13 +1,8 @@
-use std::collections::BTreeMap;
 use std::sync::{Arc, Mutex};
 
 use kameo::actor::Spawn;
-use secrecy::SecretString;
-use serde_json::json;
 use sqlx::PgPool;
 use time::macros::datetime;
-use wiremock::matchers::{method, path};
-use wiremock::{Mock, MockServer, ResponseTemplate};
 
 use super::*;
 use crate::chat::{
@@ -15,13 +10,13 @@ use crate::chat::{
 };
 use crate::game_monitor::{Difference, FixturesId, GameChange, MatchedFixture};
 use crate::heltour::{PairingResult, league};
-use crate::http_client;
 use crate::league_games::{Notice, Outcome};
 use crate::lichess;
 use crate::scheduling;
 use crate::subscriptions::{Event, NewSubscription, PostgresSubscriptions, SubscriptionSource};
-use crate::testing::{alice_vs_bob, fixture, tag, user_id};
-use crate::zulip::{self, BotEmail, InboxConfig, ZulipMessenger};
+use crate::testing::{
+    alice_vs_bob, fixture, messenger_at, posted_forms, tag, user_id, zulip_accepting_messages,
+};
 
 #[derive(Clone, Debug, Default)]
 struct RecordingMessenger {
@@ -260,15 +255,7 @@ async fn subscribers_to_scheduled_games_hear_when_a_game_of_theirs_is_scheduled(
 
 #[sqlx::test]
 async fn a_warning_reaches_starts_subscribers_and_an_outcome_finishes_subscribers(pool: PgPool) {
-    let zulip = MockServer::start().await;
-    Mock::given(method("POST"))
-        .and(path("/api/v1/messages"))
-        .respond_with(
-            ResponseTemplate::new(200)
-                .set_body_json(json!({ "result": "success", "msg": "", "id": 42 })),
-        )
-        .mount(&zulip)
-        .await;
+    let zulip = zulip_accepting_messages().await;
     let stored = PostgresSubscriptions::new(pool);
     let finishes = |league: &str, source| NewSubscription {
         event: Event::Finished,
@@ -281,16 +268,10 @@ async fn a_warning_reaches_starts_subscribers_and_an_outcome_finishes_subscriber
     ] {
         stored.subscribe(subscription).await.unwrap();
     }
-    let config = zulip::Config {
-        site: zulip.uri().parse().unwrap(),
-        email: BotEmail::try_new("bot@chess.zulipchat.example.com").unwrap(),
-        api_key: SecretString::from("key"),
-        inbox: InboxConfig::default(),
-    };
     let notifier = Notifier::spawn((
         Notifier::new(
             stored,
-            ZulipMessenger::new(http_client::new().unwrap(), &config),
+            messenger_at(&zulip),
             lichess::Config::default().base_url,
         ),
         broadcast::channel(1).1,
@@ -313,17 +294,7 @@ async fn a_warning_reaches_starts_subscribers_and_an_outcome_finishes_subscriber
             .unwrap();
     }
 
-    let sent: Vec<BTreeMap<String, String>> = zulip
-        .received_requests()
-        .await
-        .unwrap()
-        .iter()
-        .map(|request| {
-            url::form_urlencoded::parse(&request.body)
-                .into_owned()
-                .collect()
-        })
-        .collect();
+    let sent = posted_forms(&zulip).await;
     let delivered: Vec<(&str, &str)> = sent
         .iter()
         .map(|form| (&*form["to"], &*form["content"]))

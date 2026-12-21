@@ -1,22 +1,20 @@
-use std::collections::BTreeMap;
-
 use kameo::actor::Spawn;
 use serde_json::json;
 use time::macros::datetime;
 use wiremock::matchers::{method, path};
-use wiremock::{Mock, MockServer, Request, ResponseTemplate};
+use wiremock::{Mock, MockServer, ResponseTemplate};
 
 use super::*;
 use crate::game_monitor::{FixturesId, MatchedFixture};
 use crate::heltour;
 use crate::lichess::{self, Clock, Game, GameId, Variant};
-use crate::testing::{CLASSICAL_CLOCK, alice_vs_bob, fixture, heltour_at, league, tag};
+use crate::testing::{
+    CLASSICAL_CLOCK, Form, alice_vs_bob, fixture, heltour_at, league, posted_forms, tag,
+};
 
 const UPDATED: &str = r#"{"updated": 1, "reversed": false, "white": "alice", "black": "bob", "game_link_changed": true, "result_changed": false}"#;
 
-type Fields = BTreeMap<String, String>;
-
-async fn reports_of(events: Vec<GameEvent>) -> Vec<Fields> {
+async fn reports_of(events: Vec<GameEvent>) -> Vec<Form> {
     let heltour = MockServer::start().await;
     Mock::given(method("POST"))
         .and(path("/api/update_pairing/"))
@@ -35,18 +33,7 @@ async fn reports_of(events: Vec<GameEvent>) -> Vec<Fields> {
         reporter.ask(StreamMessage::Next(event)).await.unwrap();
     }
     assert!(reporter.is_alive());
-    let requests = heltour.received_requests().await.unwrap();
-    requests
-        .iter()
-        .filter(|request| request.method.as_str() == "POST")
-        .map(form)
-        .collect()
-}
-
-fn form(request: &Request) -> Fields {
-    url::form_urlencoded::parse(&request.body)
-        .into_owned()
-        .collect()
+    posted_forms(&heltour).await
 }
 
 fn fixture_in(league: &str, white: &str, black: &str) -> MatchedFixture {
@@ -98,7 +85,7 @@ fn finished(change: GameChange) -> GameEvent {
     }
 }
 
-fn report_to(league: &str, result: Option<&str>) -> Fields {
+fn report_to(league: &str, result: Option<&str>) -> Form {
     let game_link = GameId::new("abcd1234").link(&lichess::Config::default().base_url);
     [
         ("league", league),

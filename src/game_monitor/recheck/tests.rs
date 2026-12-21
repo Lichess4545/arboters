@@ -13,11 +13,9 @@ use super::*;
 use crate::game_monitor::{
     FixturesStore, NewFixtures, Period, PostgresFixturesStore, PostgresRecheckStore,
 };
-use crate::http_client;
 use crate::lichess_api::Lichess;
-use crate::testing::{Collector, alice_beat_bob, fixture, league};
+use crate::testing::{alice_beat_bob, collector, fixture, league, lichess_at, next};
 
-const PATIENCE: Duration = Duration::from_secs(5);
 const ROUND_STARTS: OffsetDateTime = datetime!(2026-11-02 18:00:00.123 UTC);
 const ROUND_STARTS_MILLIS: &str = "1793642400123";
 const EXPORTED_WHITE_WON: &str = r#"{"id":"g1","rated":true,"variant":"standard","speed":"classical","createdAt":1793644200000,"lastMoveAt":1793650000000,"status":"mate","players":{"white":{"user":{"name":"Alice","id":"alice"},"rating":1900},"black":{"user":{"name":"Bob","id":"bob"},"rating":1850}},"winner":"white","clock":{"initial":2700,"increment":45,"totalTime":4500}}"#;
@@ -68,27 +66,15 @@ fn start_rechecking(
 ) -> Rechecking {
     let site = Url::parse(&lichess.uri()).unwrap();
     let (_, active) = watch::channel(active);
-    let (handed, games) = mpsc::unbounded_channel();
+    let (handed, games) = collector();
     let rechecker = Rechecker::spawn(Rechecker::new(
-        Lichess::new(
-            http_client::new().unwrap(),
-            http_client::without_redirects().unwrap(),
-            &site,
-            None,
-        ),
+        lichess_at(&site, None),
         PostgresRecheckStore::new(pool.clone()),
         active,
-        Collector::spawn(Collector(handed)).recipient(),
+        handed,
         config,
     ));
     Rechecking { rechecker, games }
-}
-
-async fn next<T>(received: &mut mpsc::UnboundedReceiver<T>) -> T {
-    tokio::time::timeout(PATIENCE, received.recv())
-        .await
-        .unwrap()
-        .unwrap()
 }
 
 fn games_of(white: &str) -> MockBuilder {

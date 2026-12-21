@@ -20,10 +20,11 @@ use crate::game_monitor::{
     Decision, GameChange, Period, PostgresFixturesStore, PostgresPublishedEventsStore,
     StreamConnected, Win,
 };
-use crate::http_client;
 use crate::lichess::{Game, GameId, GameStatus};
 use crate::lichess_api::Lichess;
-use crate::testing::{Collector, alice_vs_bob, fixture, league, player, user_id, user_ids};
+use crate::testing::{
+    alice_vs_bob, collector, fixture, league, lichess_at, next, player, user_id, user_ids,
+};
 
 const STARTED: &str = r#"{"id":"g1","rated":true,"variant":"standard","speed":"classical","status":20,"statusName":"started","players":{"white":{"userId":"alice"},"black":{"userId":"bob"}}}"#;
 
@@ -161,26 +162,19 @@ impl Harness {
     }
 
     async fn next_event(&mut self) -> GameEvent {
-        next(&mut self.events).await
-    }
-
-    async fn next_connection(&mut self) -> StreamConnected {
-        tokio::time::timeout(Duration::from_secs(5), self.connections.recv())
+        tokio::time::timeout(Duration::from_secs(5), self.events.recv())
             .await
             .unwrap()
             .unwrap()
     }
 
+    async fn next_connection(&mut self) -> StreamConnected {
+        next(&mut self.connections).await
+    }
+
     fn owned_by(&self, owner: Option<&str>) {
         self.token_owner.send_replace(owner.map(user_id));
     }
-}
-
-async fn next(events: &mut broadcast::Receiver<GameEvent>) -> GameEvent {
-    tokio::time::timeout(Duration::from_secs(5), events.recv())
-        .await
-        .unwrap()
-        .unwrap()
 }
 
 async fn harness(pool: PgPool, stream: lichess::StreamConfig) -> Harness {
@@ -210,20 +204,15 @@ async fn harness_with_token(
         token: token.map(SecretString::from),
         stream,
     };
-    let (connection_sender, connections) = mpsc::unbounded_channel();
+    let (connection_sender, connections) = collector();
     let (token_owner_sender, token_owner) = watch::channel(None);
     let fixtures_store = PostgresFixturesStore::new(pool.clone());
     let monitor = GameMonitor::new(
-        Lichess::new(
-            http_client::new().unwrap(),
-            http_client::without_redirects().unwrap(),
-            &config.base_url,
-            config.token.clone(),
-        ),
+        lichess_at(&config.base_url, config.token.clone()),
         config,
         fixtures_store.clone(),
         PostgresPublishedEventsStore::new(pool),
-        Collector::spawn(Collector(connection_sender)).recipient(),
+        connection_sender,
     );
     let events = monitor.events();
     let active_fixtures = monitor.active_fixtures();
