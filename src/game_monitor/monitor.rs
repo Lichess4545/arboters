@@ -18,7 +18,7 @@ use super::fixtures::{Fixtures, FixturesId, NewFixtures};
 use super::live::Connection;
 use super::{
     CurrentFixtures, FindCurrentFixtures, FixturesStore, League, PublishedEventsStore, Recorded,
-    StoreError, StreamConnected, SubmitFixtures,
+    StoreError, StreamConnected, SubmitFixtures, metrics,
 };
 
 const GAME_EVENTS_CAPACITY: usize = 16_384;
@@ -106,6 +106,7 @@ impl<F: FixturesStore, P: PublishedEventsStore> GameMonitor<F, P> {
 
     fn activate(&mut self, fixtures: Fixtures, monitor: &ActorRef<Self>) {
         complete_when_ended(&fixtures, monitor.downgrade());
+        metrics::fixtures_active(&fixtures.league, fixtures.games.len());
         self.active.insert(fixtures.league.clone(), fixtures);
         self.publish_active_fixtures();
     }
@@ -123,6 +124,7 @@ impl<F: FixturesStore, P: PublishedEventsStore> GameMonitor<F, P> {
             tracing::error!(error = %error, error.cause = cause_of(&error), fixtures_id = %id, "could not mark the fixtures complete");
         }
         self.active.remove(&league);
+        metrics::fixtures_complete(&league);
         self.publish_active_fixtures();
         tracing::info!(fixtures_id = %id, league_source = %league.source, league_key = %league.key, "fixtures complete");
         self.watch_active_players(monitor);
@@ -198,6 +200,7 @@ impl<F: FixturesStore, P: PublishedEventsStore> GameMonitor<F, P> {
                 )
             })
             .collect();
+        metrics::watching(self.watched.len(), self.connections.len());
         tracing::info!(
             watched_users = self.watched.len(),
             users_per_connection,
@@ -210,15 +213,18 @@ impl<F: FixturesStore, P: PublishedEventsStore> GameMonitor<F, P> {
         match self.published_events.record(&event).await {
             Ok(Recorded::First) => self.publish(event),
             Ok(Recorded::Again) => {
+                metrics::game_event_repeated(&event.change);
                 tracing::trace!(game_id = %event.game().id, game_event = ?event.kind(), "game event already published");
             }
             Err(error) => {
+                metrics::game_event_unrecorded(&event.change);
                 tracing::error!(error = %error, error.cause = cause_of(&error), game_id = %event.game().id, game_event = ?event.kind(), "could not record the game event, so it is not published");
             }
         }
     }
 
     fn publish(&self, event: GameEvent) {
+        metrics::game_event_published(&event);
         tracing::info!(
             game_id = %event.game().id,
             game_event = ?event.kind(),

@@ -1,4 +1,5 @@
 mod config;
+pub mod metrics;
 
 use secrecy::ExposeSecret;
 use sqlx::PgPool;

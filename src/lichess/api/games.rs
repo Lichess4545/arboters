@@ -9,8 +9,9 @@ use crate::lichess::game::{ImpossibleStatus, StatusName};
 use crate::lichess::{
     Clock, Color, Game, GameId, GameState, GameStatus, Player, Speed, UserId, Variant,
 };
+use crate::telemetry::metrics::measured;
 
-use super::Api;
+use super::{Api, LICHESS};
 
 const GAMES_USER_PATH: &str = "api/games/user/";
 const NDJSON: HeaderValue = HeaderValue::from_static("application/x-ndjson");
@@ -60,11 +61,8 @@ impl Api {
         query: &GamesUserQuery,
         timeout: Duration,
     ) -> Result<Vec<GameState>, GamesUserError> {
-        let response = self
-            .games_user_request(username, query)
-            .timeout(timeout)
-            .send()
-            .await?;
+        let request = self.games_user_request(username, query).timeout(timeout);
+        let response = measured(LICHESS, "games_user", request.send()).await?;
         match response.status() {
             StatusCode::OK => decode_lines(&response.text().await?),
             StatusCode::TOO_MANY_REQUESTS => Err(GamesUserError::RateLimited),

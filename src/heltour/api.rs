@@ -13,12 +13,14 @@ use crate::accounts::LeagueSiteUser;
 use crate::chat::{ChatUserId, Email};
 use crate::lichess;
 use crate::telemetry::cause_of;
+use crate::telemetry::metrics::measured;
 
-use super::Config;
 use super::active_leagues::ActiveLeagues;
 use super::league::{self, League};
 use super::pairing::{CurrentRound, Pairing, Round, RoundId};
+use super::{Config, metrics};
 
+const HELTOUR: &str = "Heltour";
 const CHAT_ACCOUNT_TIMEOUT: Duration = Duration::from_secs(30);
 const LEAGUES_PATH: &str = "v2/leagues/";
 const ONLY_ACTIVE: [(&str, &str); 1] = [("active", "true")];
@@ -249,7 +251,7 @@ impl Heltour {
     }
 
     pub async fn test_token(&self) -> reqwest::Result<()> {
-        send(self.request(Method::GET, TOKEN_TEST_PATH))
+        send("test_token", self.request(Method::GET, TOKEN_TEST_PATH))
             .await
             .map(drop)
     }
@@ -260,7 +262,7 @@ impl Heltour {
 
     pub async fn active_leagues(&self, timeout: Duration) -> Result<ActiveLeagues, ReadError> {
         let request = self.read(LEAGUES_PATH, timeout).query(&ONLY_ACTIVE);
-        let answer: LeaguesAnswer = answer(request).await?;
+        let answer: LeaguesAnswer = answer("active_leagues", request).await?;
         Ok(ActiveLeagues {
             leagues: answer.leagues,
         })
@@ -308,7 +310,7 @@ impl Heltour {
     ) -> Result<Vec<Round>, ReadError> {
         let path = format!("{LEAGUES_PATH}{league}/rounds/");
         let request = self.read(&path, timeout).query(&ONLY_ACTIVE);
-        let answer: RoundsAnswer = answer(request).await?;
+        let answer: RoundsAnswer = answer("active_rounds", request).await?;
         Ok(answer.rounds)
     }
 
@@ -319,7 +321,7 @@ impl Heltour {
         timeout: Duration,
     ) -> Result<Vec<Pairing>, ReadError> {
         let path = format!("{LEAGUES_PATH}{league}/rounds/{round}/");
-        let answer: RoundPairingsAnswer = answer(self.read(&path, timeout)).await?;
+        let answer: RoundPairingsAnswer = answer("pairings", self.read(&path, timeout)).await?;
         Ok(answer
             .pairings
             .into_iter()
@@ -331,14 +333,13 @@ impl Heltour {
         &self,
         email: &Email,
     ) -> Result<Option<lichess::UserId>, FindPlayerError> {
-        let response = self
+        let request = self
             .request(Method::POST, PLAYER_BY_EMAIL_PATH)
             .json(&EmailBody {
                 email: email.as_str(),
             })
-            .timeout(PLAYER_BY_EMAIL_TIMEOUT)
-            .send()
-            .await?;
+            .timeout(PLAYER_BY_EMAIL_TIMEOUT);
+        let response = measured(HELTOUR, "player_with_email", request.send()).await?;
         match response.status() {
             StatusCode::NOT_FOUND => Ok(None),
             StatusCode::CONFLICT => Err(FindPlayerError::Ambiguous),
@@ -367,7 +368,8 @@ impl Heltour {
         &self,
         account: &lichess::UserId,
     ) -> Result<Option<LeagueSiteUser>, ChatAccountError> {
-        let response = self.chat_account(Method::GET, account).send().await?;
+        let request = self.chat_account(Method::GET, account);
+        let response = measured(HELTOUR, "chat_user_of", request.send()).await?;
         if response.status() == StatusCode::NOT_FOUND {
             return Ok(None);
         }
@@ -380,10 +382,8 @@ impl Heltour {
         account: &lichess::UserId,
         chat_user: ChatUserId,
     ) -> Result<LeagueSiteUser, ChatAccountError> {
-        let response = self
-            .chat_user_change(Method::PUT, account, chat_user)
-            .send()
-            .await?;
+        let request = self.chat_user_change(Method::PUT, account, chat_user);
+        let response = measured(HELTOUR, "link_chat_user", request.send()).await?;
         let answer: HeldChatAccountAnswer =
             accepting(response, StatusCode::CONFLICT)?.json().await?;
         Ok(answer.chat_user_id)
@@ -394,10 +394,8 @@ impl Heltour {
         account: &lichess::UserId,
         chat_user: ChatUserId,
     ) -> Result<(), ChatAccountError> {
-        let response = self
-            .chat_user_change(Method::DELETE, account, chat_user)
-            .send()
-            .await?;
+        let request = self.chat_user_change(Method::DELETE, account, chat_user);
+        let response = measured(HELTOUR, "unlink_chat_user", request.send()).await?;
         match response.status() {
             StatusCode::CONFLICT | StatusCode::NOT_FOUND => Ok(()),
             _ => Ok(response.error_for_status().map(drop)?),
@@ -410,6 +408,7 @@ impl Heltour {
             .sleep(tokio::time::sleep)
             .when(UpdatePairingError::may_pass_on_its_own)
             .notify(|error, delay| {
+                metrics::pairing_update_retried();
                 tracing::warn!(error = %error, error.cause = cause_of(error), league_source = league::MONITORED_SOURCE, league_key = %update.league, white = %update.white, black = %update.black, retry_in_seconds = delay.as_secs_f64(), "could not update the pairing on heltour; retrying");
             })
             .await
@@ -428,7 +427,7 @@ impl Heltour {
             .request(Method::POST, UPDATE_PAIRING_PATH)
             .form(&form)
             .timeout(self.update_timeout);
-        let answer: UpdatePairingAnswer = answer(request).await?;
+        let answer: UpdatePairingAnswer = answer("update_pairing", request).await?;
         answer
             .error
             .map_or(Ok(()), |refusal| Err(UpdatePairingError::Refused(refusal)))
@@ -448,7 +447,7 @@ impl Heltour {
             .request(Method::POST, UPDATE_PAIRING_PATH)
             .form(&form)
             .timeout(self.update_timeout);
-        match answer(request).await? {
+        match answer("schedule_pairing", request).await? {
             SchedulePairingAnswer::Refused { error } => Err(UpdatePairingError::Refused(error)),
             SchedulePairingAnswer::Scheduled { reversed } => Ok(oriented(schedule, reversed)),
         }
@@ -494,8 +493,10 @@ fn status_may_pass_on_its_own(status: StatusCode) -> bool {
         || status == StatusCode::TOO_MANY_REQUESTS
 }
 
-async fn send(request: RequestBuilder) -> reqwest::Result<Response> {
-    request.send().await?.error_for_status()
+async fn send(endpoint: &'static str, request: RequestBuilder) -> reqwest::Result<Response> {
+    measured(HELTOUR, endpoint, request.send())
+        .await?
+        .error_for_status()
 }
 
 fn accepting(response: Response, status: StatusCode) -> reqwest::Result<Response> {
@@ -511,8 +512,11 @@ async fn found_player(response: Response) -> reqwest::Result<lichess::UserId> {
     Ok(player.id)
 }
 
-async fn answer<T: DeserializeOwned>(request: RequestBuilder) -> reqwest::Result<T> {
-    send(request).await?.json().await
+async fn answer<T: DeserializeOwned>(
+    endpoint: &'static str,
+    request: RequestBuilder,
+) -> reqwest::Result<T> {
+    send(endpoint, request).await?.json().await
 }
 
 #[cfg(test)]

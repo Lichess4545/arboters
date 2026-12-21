@@ -16,7 +16,7 @@ use crate::lichess;
 use crate::scheduling::GameScheduled;
 use crate::telemetry::{actor_name, cause_of, listed};
 
-use super::{Event, Subscriptions};
+use super::{Event, Subscriptions, metrics};
 use rendering::{render, render_report, render_scheduled};
 
 #[derive(Debug)]
@@ -108,17 +108,21 @@ impl<R: Subscriptions, M: Messenger> Notifier<R, M> {
         for target in &targets {
             match self.messenger.send(target, notification).await {
                 Ok(()) => {
+                    metrics::notification_delivered(event);
                     tracing::debug!(subscription_event = ?event, %white, %black, conversation = ?target, "notification delivered");
                 }
-                Err(error) => tracing::warn!(
-                    error = %error,
-                    error.cause = cause_of(&error),
-                    subscription_event = ?event,
-                    %white,
-                    %black,
-                    conversation = ?target,
-                    "notification delivery failed"
-                ),
+                Err(error) => {
+                    metrics::notification_failed(event);
+                    tracing::warn!(
+                        error = %error,
+                        error.cause = cause_of(&error),
+                        subscription_event = ?event,
+                        %white,
+                        %black,
+                        conversation = ?target,
+                        "notification delivery failed"
+                    );
+                }
             }
         }
     }

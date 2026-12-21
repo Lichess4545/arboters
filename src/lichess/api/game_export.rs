@@ -4,9 +4,10 @@ use reqwest::StatusCode;
 use reqwest::header::{ACCEPT, HeaderValue};
 
 use crate::lichess::{GameId, GameState};
+use crate::telemetry::metrics::measured;
 
-use super::Api;
 use super::games::exported_game;
+use super::{Api, LICHESS};
 
 const GAME_EXPORT_PATH: &str = "game/export/";
 const JSON: HeaderValue = HeaderValue::from_static("application/json");
@@ -36,7 +37,7 @@ impl Api {
             .header(ACCEPT, JSON)
             .query(&WITHOUT_MOVES)
             .timeout(timeout);
-        let response = self.authorized(request).send().await?;
+        let response = measured(LICHESS, "game_export", self.authorized(request).send()).await?;
         match response.status() {
             StatusCode::OK => Ok(exported_game(&response.text().await?)?),
             status => Err(GameExportError::UnexpectedStatus(status)),

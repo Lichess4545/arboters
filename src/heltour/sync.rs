@@ -6,14 +6,14 @@ use std::time::Duration;
 use kameo::actor::Recipient;
 use time::OffsetDateTime;
 use tokio::sync::{oneshot, watch};
-use tokio::time::MissedTickBehavior;
+use tokio::time::{Instant, MissedTickBehavior};
 
 use crate::game_monitor::{Fixture, NewFixtures, Period, SubmitFixtures};
 use crate::telemetry::cause_of;
 
 use super::league::MONITORED_SOURCE;
 use super::pairing::{Pairing, Round};
-use super::{ActiveLeagues, Heltour, League, ReadError};
+use super::{ActiveLeagues, Heltour, League, ReadError, metrics};
 
 pub use config::Config;
 
@@ -46,19 +46,23 @@ async fn refresh(
     active_leagues: &watch::Sender<ActiveLeagues>,
     timeout: Duration,
 ) -> Result<(), MonitorStopped> {
+    let started = Instant::now();
     let leagues = match heltour.active_leagues(timeout).await {
         Ok(leagues) => leagues,
         Err(error) => {
+            metrics::sync_failed(started.elapsed());
             tracing::warn!(error = %error, error.cause = cause_of(&error), "keeping the previous leagues and fixtures");
             return Ok(());
         }
     };
     tracing::debug!(leagues = leagues.leagues.len(), "read the active leagues");
+    metrics::leagues_active(leagues.leagues.len());
     let current = leagues.leagues.clone();
     active_leagues.send_replace(leagues);
     for league in &current {
         refresh_fixtures_of(heltour, monitor, league, timeout).await?;
     }
+    metrics::synced(started.elapsed());
     Ok(())
 }
 
@@ -69,12 +73,17 @@ async fn refresh_fixtures_of(
     timeout: Duration,
 ) -> Result<(), MonitorStopped> {
     match current_fixtures(heltour, league, timeout).await {
-        Ok(Some(fixtures)) => submit(monitor, fixtures).await,
+        Ok(Some(fixtures)) => {
+            metrics::fixtures_submitted(&league.tag);
+            submit(monitor, fixtures).await
+        }
         Ok(None) => {
+            metrics::no_current_round(&league.tag);
             tracing::debug!(league_source = MONITORED_SOURCE, league_key = %league.tag, "no current round");
             Ok(())
         }
         Err(error) => {
+            metrics::fixtures_unread(&league.tag);
             tracing::warn!(error = %error, error.cause = cause_of(&error), league_source = MONITORED_SOURCE, league_key = %league.tag, "keeping the previous fixtures");
             Ok(())
         }

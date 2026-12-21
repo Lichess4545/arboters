@@ -2,6 +2,7 @@ mod api;
 mod config;
 mod inbox;
 mod messenger;
+pub mod metrics;
 mod reader;
 
 pub use api::{Api, ApiError};

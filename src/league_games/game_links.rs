@@ -11,7 +11,7 @@ use crate::league_channels::{Intent, LeagueChannels};
 use crate::lichess::{self, GameId, GameState};
 use crate::telemetry::{actor_name, cause_of};
 
-use super::GameAsked;
+use super::{GameAsked, metrics};
 
 const GAME_EXPORT_TIMEOUT: Duration = Duration::from_secs(30);
 
@@ -52,6 +52,8 @@ impl<C: LeagueChannels> GameLinks<C> {
         };
         if self.registered_for_games(message).await {
             self.hand_over(&id).await;
+        } else {
+            metrics::game_link_unfollowed();
         }
     }
 
@@ -71,8 +73,12 @@ impl<C: LeagueChannels> GameLinks<C> {
 
     async fn hand_over(&self, id: &GameId) {
         let game = match self.lichess.game_export(id, GAME_EXPORT_TIMEOUT).await {
-            Ok(game) => game,
+            Ok(game) => {
+                metrics::game_link_taken();
+                game
+            }
             Err(error) => {
+                metrics::game_link_unreadable();
                 tracing::warn!(error = %error, error.cause = cause_of(&error), game_id = %id, "could not read a linked game from lichess");
                 return;
             }

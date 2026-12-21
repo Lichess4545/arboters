@@ -6,6 +6,7 @@ mod commands;
 mod config;
 mod cooldown;
 mod link;
+pub mod metrics;
 mod model;
 mod phrase;
 mod postgres;

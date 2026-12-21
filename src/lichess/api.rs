@@ -16,6 +16,8 @@ pub use oauth::TokenError;
 pub use stream::{FeedError, FeedEvent, GameFeed};
 pub use token::TokenInfo;
 
+const LICHESS: &str = "Lichess";
+
 #[derive(Clone, Debug)]
 pub struct Api {
     http: reqwest::Client,

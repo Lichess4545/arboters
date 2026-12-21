@@ -8,7 +8,7 @@ use serde::de::DeserializeOwned;
 use crate::chat::{IncomingMessage, OutgoingMessage, Proposal, Proposer};
 use crate::telemetry::cause_of;
 
-use super::{Handling, Hear};
+use super::{Handling, Hear, metrics};
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Confirmed<P>(pub P);
@@ -53,6 +53,7 @@ where
             confirmer
                 .ask(Confirmed(terms))
                 .await
+                .inspect(|_| metrics::confirmed(proposer))
                 .inspect_err(|error| {
                     tracing::warn!(error = %error, error.cause = cause_of(error), proposer = proposer.0, "listener failed to take a confirmation");
                 })
@@ -67,7 +68,10 @@ fn stored<P: Serialize>(
     terms: &P,
 ) -> Handling<Proposal> {
     match serde_json::to_value(terms) {
-        Ok(terms) => Handling::Proposed(prompt, Proposal::new(proposer, terms)),
+        Ok(terms) => {
+            metrics::proposed(proposer);
+            Handling::Proposed(prompt, Proposal::new(proposer, terms))
+        }
         Err(error) => {
             tracing::error!(error = %error, error.cause = cause_of(&error), proposer = proposer.0, "could not store a proposal");
             Handling::Answered(prompt)

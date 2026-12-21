@@ -6,7 +6,7 @@ use crate::telemetry::cause_of;
 
 use super::{
     Accounts, AccountsError, ChatAccounts, Choice, Holder, LeagueSiteStatus, LinkOutcome,
-    NamedLeague, Row, Slot, UnlinkOutcome,
+    NamedLeague, Row, Slot, UnlinkOutcome, metrics,
 };
 
 #[derive(Clone, Debug)]
@@ -73,6 +73,18 @@ impl<A: Accounts, C: ChatAccounts> Linking<A, C> {
         choice: &Choice,
         open: &[NamedLeague],
     ) -> Result<LinkOutcome, AccountsError> {
+        let outcome = self.try_link(chat_user, slot, choice, open).await;
+        metrics::link_asked(&outcome);
+        outcome
+    }
+
+    async fn try_link(
+        &self,
+        chat_user: ChatUserId,
+        slot: &Slot,
+        choice: &Choice,
+        open: &[NamedLeague],
+    ) -> Result<LinkOutcome, AccountsError> {
         let links = self.accounts.links(chat_user).await?;
         let allowed = links.link(slot, choice, &self.accounts.rules().await?, open);
         let LinkOutcome::Linked(new) = &allowed else {
@@ -98,7 +110,9 @@ impl<A: Accounts, C: ChatAccounts> Linking<A, C> {
         slot: &Slot,
         open: &[NamedLeague],
     ) -> Result<UnlinkOutcome, AccountsError> {
-        let outcome = self.accounts.unlink(chat_user, slot, open).await?;
+        let outcome = self.accounts.unlink(chat_user, slot, open).await;
+        metrics::unlink_asked(&outcome);
+        let outcome = outcome?;
         if matches!(outcome, UnlinkOutcome::Unlinked { .. }) {
             log_unlinked(chat_user, slot);
         }
@@ -116,7 +130,7 @@ impl<A: Accounts, C: ChatAccounts> Linking<A, C> {
             Ok(Holder::Nobody) => self.chat_accounts.claim(account, owner).await,
             held => held,
         };
-        match held {
+        let status = match held {
             Ok(Holder::ThisChatUser) => LeagueSiteStatus::Linked,
             Ok(Holder::AnotherChatUser(holder)) => {
                 tracing::info!(chat_user_id = owner.0, lichess_user = %account, league_site_user = %holder, "the league site links a linked Lichess account to someone else");
@@ -131,7 +145,9 @@ impl<A: Accounts, C: ChatAccounts> Linking<A, C> {
                 tracing::warn!(error = %error, error.cause = cause_of(&error), chat_user_id = owner.0, lichess_user = %account, "could not check whom the league site links a Lichess account to");
                 LeagueSiteStatus::Unchecked
             }
-        }
+        };
+        metrics::league_site_checked(status);
+        status
     }
 
     async fn claim(

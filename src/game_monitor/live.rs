@@ -5,7 +5,7 @@ use tokio::task::JoinHandle;
 use crate::lichess::{self, FeedError, FeedEvent, GameFeed, GameState};
 use crate::telemetry::cause_of;
 
-use super::StreamConnected;
+use super::{StreamConnected, metrics};
 
 #[derive(Debug)]
 pub struct Connection {
@@ -60,6 +60,7 @@ async fn supervise(
             .await
         {
             Ok(feed) => {
+                metrics::feed_connected();
                 tracing::info!(watched_users = user_ids.len(), "game feed connected");
                 let report = StreamConnected {
                     players: user_ids.len(),
@@ -83,6 +84,7 @@ async fn supervise(
             Some(FeedError::RateLimited) => delay.max(config.rate_limit_backoff),
             _ => delay,
         };
+        metrics::feed_stopped(failure.as_ref());
         match &failure {
             Some(error @ (FeedError::Undecodable { .. } | FeedError::LineTooLong { .. })) => {
                 tracing::error!(error = %error, error.cause = cause_of(error), retry_in_seconds = delay.as_secs_f64(), watched_users = user_ids.len(), "could not read the game feed");
@@ -112,8 +114,12 @@ async fn relay(
         match feed.next_event().await {
             None => return Relay::Ended,
             Some(Err(error)) => return Relay::Failed(error),
-            Some(Ok(FeedEvent::Heartbeat)) => *upcoming_delays = reconnect_delays.build(),
+            Some(Ok(FeedEvent::Heartbeat)) => {
+                metrics::feed_heartbeat_read();
+                *upcoming_delays = reconnect_delays.build();
+            }
             Some(Ok(FeedEvent::Game(state))) => {
+                metrics::feed_game_read();
                 *upcoming_delays = reconnect_delays.build();
                 let Some(observer) = games.upgrade() else {
                     return Relay::ObserverGone;

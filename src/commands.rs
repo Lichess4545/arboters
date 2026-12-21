@@ -8,6 +8,7 @@ use kameo::message::{Context, Message};
 use kameo::{Actor, Reply};
 use serde::Serialize;
 use serde::de::DeserializeOwned;
+use tokio::time::Instant;
 
 use crate::chat::spelling::{Found, closest};
 use crate::chat::{
@@ -17,6 +18,7 @@ use crate::telemetry::{actor_name, cause_of};
 
 mod config;
 mod confirmations;
+pub mod metrics;
 mod postgres;
 mod proposing;
 
@@ -317,6 +319,7 @@ impl<C: Confirmations> Message<IncomingMessage> for Commands<C> {
         message: IncomingMessage,
         _: &mut Context<Self, Self::Reply>,
     ) -> CommandReply {
+        let started = Instant::now();
         let matched = self
             .listeners
             .iter()
@@ -324,6 +327,7 @@ impl<C: Confirmations> Message<IncomingMessage> for Commands<C> {
         let handlings = join_all(matched).await;
         let answers: Vec<&str> = handlings.iter().filter_map(Handling::answer).collect();
         if !answers.is_empty() {
+            metrics::answered(started.elapsed());
             tracing::info!(
                 chat_user_id = message.sender.0,
                 answers = answers.len(),
@@ -347,9 +351,11 @@ impl<C: Confirmations> Message<IncomingMessage> for Commands<C> {
             .copied()
             .collect();
         let markdown = if entries.is_empty() {
+            metrics::unrecognized(started.elapsed());
             tracing::info!(chat_user_id = message.sender.0, "command not recognized");
             UNRECOGNIZED.to_owned()
         } else {
+            metrics::help_sent(started.elapsed());
             tracing::info!(chat_user_id = message.sender.0, "help contents sent");
             contents(&entries)
         };

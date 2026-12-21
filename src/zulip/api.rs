@@ -1,7 +1,7 @@
 use std::time::Duration;
 
 use nutype::nutype;
-use reqwest::{Method, StatusCode};
+use reqwest::{Method, RequestBuilder, StatusCode};
 use secrecy::{ExposeSecret, SecretString};
 use serde::Deserialize;
 use serde::de::{DeserializeOwned, IgnoredAny};
@@ -12,9 +12,11 @@ use crate::chat::{
     OutgoingMessage, Role, TopicName,
 };
 use crate::telemetry::cause_of;
+use crate::telemetry::metrics::measured;
 
 use super::{BotEmail, Config};
 
+const ZULIP: &str = "Zulip";
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(30);
 const LONG_POLL_TIMEOUT: Duration = Duration::from_secs(90);
 const EVENT_TYPES: &str = r#"["message","update_message","realm_user","reaction"]"#;
@@ -298,7 +300,7 @@ impl Api {
     }
 
     #[expect(clippy::expect_used)]
-    fn request(&self, method: Method, path: &str) -> reqwest::RequestBuilder {
+    fn request(&self, method: Method, path: &str) -> RequestBuilder {
         let endpoint = self.site.join("api/v1/").and_then(|api| api.join(path));
         self.http
             .request(method, endpoint.expect("relative path"))
@@ -307,60 +309,47 @@ impl Api {
     }
 
     pub async fn own_user(&self) -> Result<Bot, ApiError> {
-        read(self.request(Method::GET, "users/me").send().await?).await
+        answer("own_user", self.request(Method::GET, "users/me")).await
     }
 
     pub async fn role_of(&self, user_id: ChatUserId) -> Result<Role, ApiError> {
-        let found: UserEnvelope = read(
-            self.request(Method::GET, &format!("users/{}", user_id.0))
-                .send()
-                .await?,
-        )
-        .await?;
+        let request = self.request(Method::GET, &format!("users/{}", user_id.0));
+        let found: UserEnvelope = answer("role_of", request).await?;
         Ok(role_from(found.user.role))
     }
 
     pub async fn members(&self) -> Result<Vec<Member>, ApiError> {
-        let Members { members } = read(self.request(Method::GET, "users").send().await?).await?;
+        let Members { members } = answer("members", self.request(Method::GET, "users")).await?;
         Ok(members)
     }
 
     pub async fn markdown_of(&self, id: MessageId) -> Result<MessageText, ApiError> {
-        let found: LinkedMessageEnvelope = read(
-            self.request(Method::GET, &format!("messages/{}", id.0))
-                .query(&[("apply_markdown", "false")])
-                .send()
-                .await?,
-        )
-        .await?;
+        let request = self
+            .request(Method::GET, &format!("messages/{}", id.0))
+            .query(&[("apply_markdown", "false")]);
+        let found: LinkedMessageEnvelope = answer("markdown_of", request).await?;
         Ok(found.message.content)
     }
 
     pub async fn register(&self) -> Result<Queue, ApiError> {
-        let response = self
-            .request(Method::POST, "register")
-            .form(&[
-                ("event_types", EVENT_TYPES),
-                ("fetch_event_types", FETCHED_EVENT_TYPES),
-                ("apply_markdown", "false"),
-                ("all_public_streams", "true"),
-            ])
-            .send()
-            .await?;
-        read(response).await
+        let request = self.request(Method::POST, "register").form(&[
+            ("event_types", EVENT_TYPES),
+            ("fetch_event_types", FETCHED_EVENT_TYPES),
+            ("apply_markdown", "false"),
+            ("all_public_streams", "true"),
+        ]);
+        answer("register", request).await
     }
 
     pub async fn events(&self, queue: &Queue) -> Result<Batch, ApiError> {
-        let response = self
+        let request = self
             .request(Method::GET, "events")
             .query(&[
                 ("queue_id", queue.id.to_string()),
                 ("last_event_id", queue.last_event_id.0.to_string()),
             ])
-            .timeout(LONG_POLL_TIMEOUT)
-            .send()
-            .await?;
-        let Events { events } = read(response).await?;
+            .timeout(LONG_POLL_TIMEOUT);
+        let Events { events } = answer("events", request).await?;
         let mut batch = Batch {
             last_event_id: None,
             events: Vec::new(),
@@ -404,7 +393,7 @@ impl Api {
                 ("content", message.markdown()),
             ]),
         };
-        let SentMessage { id } = read(request.send().await?).await?;
+        let SentMessage { id } = answer("send_message", request).await?;
         Ok(id)
     }
 
@@ -416,7 +405,7 @@ impl Api {
         let request = self
             .request(Method::PATCH, &format!("messages/{}", id.0))
             .form(&[("content", message.markdown())]);
-        read::<IgnoredAny>(request.send().await?).await?;
+        answer::<IgnoredAny>("edit_message", request).await?;
         Ok(())
     }
 }
@@ -448,6 +437,13 @@ fn joined(event: &serde_json::Value) -> Option<Result<Event, serde_json::Error>>
         Ok(UserChange::Other) => None,
         Err(error) => Some(Err(error)),
     }
+}
+
+async fn answer<T: DeserializeOwned>(
+    endpoint: &'static str,
+    request: RequestBuilder,
+) -> Result<T, ApiError> {
+    read(measured(ZULIP, endpoint, request.send()).await?).await
 }
 
 async fn read<T: DeserializeOwned>(response: reqwest::Response) -> Result<T, ApiError> {
