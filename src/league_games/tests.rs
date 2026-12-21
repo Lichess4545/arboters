@@ -378,3 +378,28 @@ async fn a_counted_or_declined_game_is_told_at_its_end_whenever_it_is_played() {
         );
     }
 }
+
+#[tokio::test]
+async fn a_game_asked_about_is_told_away_from_its_scheduled_time() {
+    let mut reports = Reporting::start(None, UPDATED).await;
+    let game = unrated_at(SCHEDULED);
+    reports
+        .reporter
+        .ask(GameAsked(game.id.clone()))
+        .await
+        .unwrap();
+
+    assert_eq!(
+        reports.told(GameChange::Started(game.clone())).await,
+        Some(Notice::Warning(unrated()))
+    );
+    assert_eq!(
+        reports
+            .told(GameChange::Decided {
+                game: game.clone(),
+                decision: Decision::WhiteWon(Win::Checkmate),
+            })
+            .await,
+        Some(Notice::Outcome(Outcome::Invalid(Breach::Terms(unrated()))))
+    );
+}

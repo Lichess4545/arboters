@@ -225,7 +225,8 @@ fn help(league: &str) -> String {
          - `registration remove <id>` removes a registration, like `registration remove 3`.\n\
          \n\
          `<intent>` is `scheduling` or `games`. A topic's registration replaces its channel's for that intent.\n\
-         In a channel or topic registered for scheduling, I read players' messages as the times of their games. See `help schedule`."
+         In a channel or topic registered for scheduling, I read players' messages as the times of their games. See `help schedule`.\n\
+         In one registered for games, I watch the game of each Lichess game link posted there, as I watch the league's games."
     )
 }
 

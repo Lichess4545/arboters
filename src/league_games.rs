@@ -1,6 +1,7 @@
 mod config;
+mod game_links;
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeSet, HashSet};
 use std::convert::Infallible;
 use std::time::Duration;
 
@@ -22,10 +23,11 @@ use crate::game_monitor::{
 use crate::heltour::{
     ActiveLeagues, Heltour, PairingResult, PairingUpdate, Refusal, UpdatePairingError, league,
 };
-use crate::lichess::Game;
+use crate::lichess::{Game, GameId};
 use crate::telemetry::{actor_name, cause_of};
 
 pub use config::Config;
+pub use game_links::{GameLinks, InboxUnavailable};
 
 const REPORTS_CAPACITY: usize = 256;
 const SCHEDULED_TIME_TIMEOUT: Duration = Duration::from_secs(30);
@@ -37,7 +39,11 @@ pub struct Reporter {
     lichess: Url,
     active_leagues: watch::Receiver<ActiveLeagues>,
     reports: broadcast::Sender<GameReport>,
+    asked: HashSet<GameId>,
 }
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct GameAsked(pub GameId);
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Breach {
@@ -80,6 +86,7 @@ impl Reporter {
             lichess,
             active_leagues,
             reports: broadcast::Sender::new(REPORTS_CAPACITY),
+            asked: HashSet::new(),
         }
     }
 
@@ -88,14 +95,15 @@ impl Reporter {
         self.reports.subscribe()
     }
 
-    async fn report(&self, event: &GameEvent) {
+    async fn report(&mut self, event: &GameEvent) {
+        let asked = self.was_asked_about(event);
         for matched in &event.matched {
             let Some(league) = league::Tag::of_monitored(&matched.league) else {
                 continue;
             };
             let outcome = self.report_to(&league, matched, event).await;
             let (Some(notice), Some(league_name)) = (
-                self.notice(&league, matched, event, outcome).await,
+                self.notice(&league, matched, event, (outcome, asked)).await,
                 self.name_of(&league),
             ) else {
                 continue;
@@ -114,10 +122,10 @@ impl Reporter {
         league: &league::Tag,
         matched: &MatchedFixture,
         event: &GameEvent,
-        outcome: Outcome,
+        (outcome, asked): (Outcome, bool),
     ) -> Option<Notice> {
         let notice = notice_of(event.kind(), outcome)?;
-        if !breaks_settings(&notice) {
+        if asked || !breaks_settings(&notice) {
             return Some(notice);
         }
         let scheduled = self
@@ -128,6 +136,14 @@ impl Reporter {
             .created_at
             .unwrap_or_else(OffsetDateTime::now_utc);
         near(scheduled, played).then_some(notice)
+    }
+
+    fn was_asked_about(&mut self, event: &GameEvent) -> bool {
+        let id = &event.game().id;
+        match event.kind() {
+            GameEventKind::GameStarted => self.asked.contains(id),
+            GameEventKind::GameFinished => self.asked.remove(id),
+        }
     }
 
     async fn scheduled_time(
@@ -293,6 +309,19 @@ impl Actor for Reporter {
     ) -> impl Future<Output = Result<Self, Self::Error>> + Send {
         actor_ref.attach_stream(game_monitor::event_stream(events), (), ());
         std::future::ready(Ok(reporter))
+    }
+}
+
+impl Message<GameAsked> for Reporter {
+    type Reply = ();
+
+    fn handle(
+        &mut self,
+        GameAsked(game): GameAsked,
+        _: &mut Context<Self, Self::Reply>,
+    ) -> impl Future<Output = Self::Reply> + Send {
+        self.asked.insert(game);
+        std::future::ready(())
     }
 }
 

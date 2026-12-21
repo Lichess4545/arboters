@@ -5,7 +5,8 @@ mod oauth;
 mod user;
 
 pub use api::{
-    Api, FeedError, FeedEvent, GameFeed, GamesUserError, GamesUserQuery, TokenError, TokenInfo,
+    Api, FeedError, FeedEvent, GameExportError, GameFeed, GamesUserError, GamesUserQuery,
+    TokenError, TokenInfo,
 };
 pub use config::{Config, StreamConfig};
 pub use game::{Clock, Color, Game, GameId, GameState, GameStatus, Player, Speed, Variant};

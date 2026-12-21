@@ -160,10 +160,13 @@ fn decode_lines(body: &str) -> Result<Vec<GameState>, GamesUserError> {
 }
 
 fn decode(line: &str) -> Result<GameState, GamesUserError> {
-    serde_json::from_str::<ExportedGame>(line)
+    exported_game(line).map_err(|source| GamesUserError::Undecodable {
+        line: line.to_owned(),
+        source,
+    })
+}
+
+pub(super) fn exported_game(json: &str) -> Result<GameState, serde_json::Error> {
+    serde_json::from_str::<ExportedGame>(json)
         .and_then(|game| GameState::try_from(game).map_err(serde::de::Error::custom))
-        .map_err(|source| GamesUserError::Undecodable {
-            line: line.to_owned(),
-            source,
-        })
 }
