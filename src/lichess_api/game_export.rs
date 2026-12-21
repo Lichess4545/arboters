@@ -5,7 +5,7 @@ use reqwest::header::{ACCEPT, HeaderValue};
 
 use crate::lichess::{GameId, GameState};
 
-use super::Api;
+use super::Lichess;
 use super::games::exported_game;
 
 const GAME_EXPORT_PATH: &str = "game/export/";
@@ -22,7 +22,7 @@ pub enum GameExportError {
     Undecodable(#[from] serde_json::Error),
 }
 
-impl Api {
+impl Lichess {
     #[expect(clippy::expect_used)]
     pub async fn game_export(
         &self,

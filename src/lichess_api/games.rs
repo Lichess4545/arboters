@@ -5,12 +5,10 @@ use reqwest::header::{ACCEPT, HeaderValue};
 use serde::Deserialize;
 use time::OffsetDateTime;
 
-use crate::lichess::game::{ImpossibleStatus, StatusName};
-use crate::lichess::{
-    Clock, Color, Game, GameId, GameState, GameStatus, Player, Speed, UserId, Variant,
-};
+use crate::lichess::{Clock, Color, Game, GameId, GameState, Player, Speed, UserId, Variant};
 
-use super::Api;
+use super::Lichess;
+use super::status::{ImpossibleStatus, StatusName};
 
 const GAMES_USER_PATH: &str = "api/games/user/";
 const NDJSON: HeaderValue = HeaderValue::from_static("application/x-ndjson");
@@ -53,7 +51,7 @@ pub enum GamesUserError {
     },
 }
 
-impl Api {
+impl Lichess {
     pub async fn games_user(
         &self,
         username: &UserId,
@@ -137,7 +135,7 @@ impl TryFrom<ExportedGame> for GameState {
 
     fn try_from(game: ExportedGame) -> Result<Self, Self::Error> {
         Ok(Self {
-            status: GameStatus::new(game.status, game.winner)?,
+            status: game.status.with_winner(game.winner)?,
             game: Game {
                 id: game.id,
                 white: game.players.white.into(),

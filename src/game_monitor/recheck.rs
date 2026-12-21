@@ -13,7 +13,8 @@ use tokio::sync::watch;
 use tokio::time::{Instant, MissedTickBehavior};
 use tokio_stream::wrappers::IntervalStream;
 
-use crate::lichess::{self, GameState, GamesUserError, GamesUserQuery};
+use crate::lichess::GameState;
+use crate::lichess_api::{GamesUserError, GamesUserQuery, Lichess};
 use crate::telemetry::{actor_name, cause_of};
 
 use super::fixtures::{Fixture, Fixtures};
@@ -26,7 +27,7 @@ const RESUME_OVERLAP: Duration = Duration::from_mins(1);
 
 #[derive(Debug)]
 pub struct Rechecker<S> {
-    lichess: lichess::Api,
+    lichess: Lichess,
     store: S,
     active_fixtures: watch::Receiver<Vec<Fixtures>>,
     games: Recipient<GameState>,
@@ -69,7 +70,7 @@ impl Due {
 impl<S: RecheckStore> Rechecker<S> {
     #[must_use]
     pub fn new(
-        lichess: lichess::Api,
+        lichess: Lichess,
         store: S,
         active_fixtures: watch::Receiver<Vec<Fixtures>>,
         games: Recipient<GameState>,

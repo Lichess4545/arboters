@@ -12,7 +12,8 @@ use serde::Deserialize;
 
 use crate::chat::ChatUser;
 use crate::game_monitor::{League, league};
-use crate::lichess::{self, Account, AuthorizationCode, CodeVerifier, OAuthClient};
+use crate::lichess::{self, AuthorizationCode, CodeVerifier, OAuthClient};
+use crate::lichess_api::{self, Account, Lichess};
 use crate::telemetry::cause_of;
 
 use super::{
@@ -32,7 +33,7 @@ pub struct Pages<A, C> {
     accounts: A,
     linking: Linking<A, C>,
     links: PageLinks<A>,
-    lichess: lichess::Api,
+    lichess: Lichess,
     client: OAuthClient,
     login_lifetime: Duration,
     open_leagues: OpenLeagues,
@@ -73,7 +74,7 @@ struct SignedIn {
 #[derive(Debug, thiserror::Error)]
 enum SignInFailed {
     #[error(transparent)]
-    Token(#[from] lichess::TokenError),
+    Token(#[from] lichess_api::TokenError),
     #[error("Lichess did not tell which account the token belongs to")]
     Account(#[from] reqwest::Error),
 }
@@ -90,7 +91,7 @@ impl<A: Accounts, C: ChatAccounts> Pages<A, C> {
     pub fn new(
         accounts: A,
         linking: Linking<A, C>,
-        lichess: lichess::Api,
+        lichess: Lichess,
         config: &Config,
         open_leagues: OpenLeagues,
     ) -> Self {

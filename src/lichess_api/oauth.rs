@@ -9,11 +9,9 @@ use oauth2::{
 };
 use secrecy::{ExposeSecret, SecretString};
 
-use crate::lichess::{
-    AccessToken, Authorization, AuthorizationCode, CodeVerifier, OAuthClient, State,
-};
+use crate::lichess::{Authorization, AuthorizationCode, CodeVerifier, OAuthClient, State};
 
-use super::Api;
+use super::Lichess;
 
 const OAUTH_PATH: &str = "oauth";
 const TOKEN_PATH: &str = "api/token";
@@ -22,13 +20,18 @@ const OAUTH_TIMEOUT: Duration = Duration::from_secs(10);
 type LichessOAuth =
     BasicClient<EndpointSet, EndpointNotSet, EndpointNotSet, EndpointNotSet, EndpointSet>;
 
+#[derive(Debug)]
+pub struct AccessToken {
+    pub(super) secret: SecretString,
+}
+
 #[derive(Debug, thiserror::Error)]
 #[error("Lichess did not trade the authorization code for a token")]
 pub struct TokenError(
     #[from] RequestTokenError<HttpClientError<reqwest::Error>, BasicErrorResponse>,
 );
 
-impl Api {
+impl Lichess {
     #[must_use]
     pub fn oauth(&self, client: &OAuthClient) -> Authorization {
         let (challenge, verifier) = PkceCodeChallenge::new_random_sha256();

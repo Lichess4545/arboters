@@ -8,7 +8,8 @@ use url::Url;
 
 use crate::chat::{Overhear, OverheardMessage};
 use crate::league_channels::{Intent, LeagueChannels};
-use crate::lichess::{self, GameId, GameState};
+use crate::lichess::{GameId, GameState};
+use crate::lichess_api::Lichess;
 use crate::telemetry::{actor_name, cause_of};
 
 use super::GameAsked;
@@ -22,7 +23,7 @@ pub struct InboxUnavailable(#[from] SendError<Overhear>);
 #[derive(Debug)]
 pub struct GameLinks<C> {
     channels: C,
-    lichess: lichess::Api,
+    lichess: Lichess,
     site: Url,
     monitor: Recipient<GameState>,
     reporter: Option<Recipient<GameAsked>>,
@@ -32,7 +33,7 @@ impl<C: LeagueChannels> GameLinks<C> {
     #[must_use]
     pub const fn new(
         channels: C,
-        lichess: lichess::Api,
+        lichess: Lichess,
         site: Url,
         monitor: Recipient<GameState>,
         reporter: Option<Recipient<GameAsked>>,

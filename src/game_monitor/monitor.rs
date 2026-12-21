@@ -11,6 +11,7 @@ use tokio::sync::{broadcast, watch};
 use tokio_stream::wrappers::WatchStream;
 
 use crate::lichess;
+use crate::lichess_api::Lichess;
 use crate::telemetry::{actor_name, cause_of, listed};
 
 use super::event::{GameChange, GameEvent, MatchedFixture};
@@ -25,7 +26,7 @@ const GAME_EVENTS_CAPACITY: usize = 16_384;
 
 #[derive(Debug)]
 pub struct GameMonitor<F, P> {
-    lichess: lichess::Api,
+    lichess: Lichess,
     config: lichess::Config,
     fixtures_store: F,
     published_events: P,
@@ -45,7 +46,7 @@ struct FixturesEnded(FixturesId);
 impl<F: FixturesStore, P: PublishedEventsStore> GameMonitor<F, P> {
     #[must_use]
     pub fn new(
-        lichess: lichess::Api,
+        lichess: Lichess,
         config: lichess::Config,
         fixtures_store: F,
         published_events: P,

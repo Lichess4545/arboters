@@ -4,7 +4,8 @@ use backon::{BackoffBuilder, ExponentialBackoff, ExponentialBuilder};
 use kameo::actor::{Recipient, WeakRecipient};
 use tokio::task::JoinHandle;
 
-use crate::lichess::{self, FeedError, FeedEvent, GameFeed, GameState};
+use crate::lichess::{self, GameState};
+use crate::lichess_api::{FeedError, FeedEvent, GameFeed, Lichess};
 use crate::telemetry::cause_of;
 
 use super::StreamConnected;
@@ -16,7 +17,7 @@ pub struct Connection {
 
 impl Connection {
     pub fn open(
-        lichess: lichess::Api,
+        lichess: Lichess,
         user_ids: Vec<lichess::UserId>,
         config: lichess::StreamConfig,
         games: WeakRecipient<GameState>,
@@ -52,7 +53,7 @@ enum Relay {
 }
 
 struct Watching {
-    lichess: lichess::Api,
+    lichess: Lichess,
     user_ids: Vec<lichess::UserId>,
     config: lichess::StreamConfig,
     games: WeakRecipient<GameState>,

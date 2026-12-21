@@ -10,12 +10,10 @@ use time::OffsetDateTime;
 use tokio_util::codec::{FramedRead, LinesCodec, LinesCodecError};
 use tokio_util::io::StreamReader;
 
-use crate::lichess::game::StatusName;
-use crate::lichess::{
-    Clock, Color, Game, GameId, GameState, GameStatus, Player, Speed, UserId, Variant,
-};
+use crate::lichess::{Clock, Color, Game, GameId, GameState, Player, Speed, UserId, Variant};
 
-use super::Api;
+use super::Lichess;
+use super::status::StatusName;
 
 const GAMES_BY_USERS_PATH: &str = "api/stream/games-by-users";
 
@@ -59,7 +57,7 @@ impl From<GameStreamError> for FeedError {
     }
 }
 
-impl Api {
+impl Lichess {
     pub async fn stream_games_by_users(
         &self,
         user_ids: &[UserId],
@@ -203,7 +201,10 @@ impl From<StreamedPlayer> for Player {
 fn decode(line: &str) -> Result<GameState, serde_json::Error> {
     let game: StreamedGame = serde_json::from_str(line)?;
     Ok(GameState {
-        status: GameStatus::new(game.status_name, game.winner).map_err(serde::de::Error::custom)?,
+        status: game
+            .status_name
+            .with_winner(game.winner)
+            .map_err(serde::de::Error::custom)?,
         game: Game {
             id: game.id,
             white: game.players.white.into(),

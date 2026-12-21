@@ -9,6 +9,7 @@ pub mod http_client;
 pub mod league_channels;
 pub mod league_games;
 pub mod lichess;
+pub mod lichess_api;
 pub mod responses;
 pub mod scheduling;
 pub mod status;

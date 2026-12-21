@@ -8,9 +8,7 @@ use wiremock::{Mock, MockBuilder, MockServer, ResponseTemplate};
 
 use super::*;
 use crate::http_client;
-use crate::lichess::{
-    AccessToken, Account, AuthorizationCode, ClientId, CodeVerifier, GameId, GameState, OAuthClient,
-};
+use crate::lichess::{AuthorizationCode, ClientId, CodeVerifier, GameId, GameState, OAuthClient};
 use crate::testing::{alice_beat_bob, user_id, user_ids};
 
 const GAME_LINE: &str = r#"{"id":"g1","rated":true,"variant":"standard","speed":"classical","status":20,"statusName":"started","players":{"white":{"userId":"alice"},"black":{"userId":"bob"}}}"#;
@@ -19,14 +17,14 @@ const INACTIVITY_TIMEOUT: Duration = Duration::from_secs(60);
 const MAX_LINE_BYTES: usize = 1024;
 const TIMEOUT: Duration = Duration::from_secs(5);
 
-async fn lichess_answering(request: Mock, token: Option<&str>) -> (MockServer, Api) {
+async fn lichess_answering(request: Mock, token: Option<&str>) -> (MockServer, Lichess) {
     let server = MockServer::start().await;
     request.mount(&server).await;
     let site = Url::parse(&server.uri()).unwrap();
     let token = token.map(SecretString::from);
     (
         server,
-        Api::new(
+        Lichess::new(
             http_client::new().unwrap(),
             http_client::without_redirects().unwrap(),
             &site,
@@ -159,7 +157,7 @@ fn games_of_alice() -> MockBuilder {
     Mock::given(method("GET")).and(path("/api/games/user/alice"))
 }
 
-async fn games_of_alice_against_bob(lichess: &Api) -> Result<Vec<GameState>, GamesUserError> {
+async fn games_of_alice_against_bob(lichess: &Lichess) -> Result<Vec<GameState>, GamesUserError> {
     let query = GamesUserQuery {
         vs: user_id("bob"),
         since: datetime!(2026-11-02 18:00:00.123 UTC),
@@ -272,7 +270,7 @@ fn pairs(entries: &[(&str, &str)]) -> BTreeMap<String, String> {
 
 #[test]
 fn signing_in_sends_the_user_to_lichess_as_the_client_with_a_challenge_and_the_state() {
-    let lichess = Api::new(
+    let lichess = Lichess::new(
         http_client::new().unwrap(),
         http_client::without_redirects().unwrap(),
         &Url::parse("https://lichess.example.com").unwrap(),
@@ -321,7 +319,7 @@ async fn a_code_exchange_does_not_follow_a_redirect() {
         .mount(&server)
         .await;
     let site = Url::parse(&server.uri()).unwrap();
-    let lichess = Api::new(
+    let lichess = Lichess::new(
         http_client::new().unwrap(),
         http_client::without_redirects().unwrap(),
         &site,
@@ -371,7 +369,7 @@ async fn a_code_is_exchanged_with_its_verifier_for_the_token_that_reads_the_acco
         .mount(&server)
         .await;
     let site = Url::parse(&server.uri()).unwrap();
-    let lichess = Api::new(
+    let lichess = Lichess::new(
         http_client::new().unwrap(),
         http_client::without_redirects().unwrap(),
         &site,

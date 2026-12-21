@@ -69,7 +69,7 @@ fn start_rechecking(
     let (_, active) = watch::channel(active);
     let (handed, games) = mpsc::unbounded_channel();
     let rechecker = Rechecker::spawn(Rechecker::new(
-        lichess::Api::new(
+        Lichess::new(
             http_client::new().unwrap(),
             http_client::without_redirects().unwrap(),
             &site,

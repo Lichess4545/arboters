@@ -100,7 +100,7 @@ impl Site {
     }
 
     fn router(&self) -> Router {
-        let lichess = lichess::Api::new(
+        let lichess = Lichess::new(
             http_client::new().unwrap(),
             http_client::without_redirects().unwrap(),
             &Url::parse(&self.lichess.uri()).unwrap(),

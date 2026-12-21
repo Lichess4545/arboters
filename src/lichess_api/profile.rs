@@ -2,9 +2,9 @@ use url::Url;
 
 use crate::lichess::UserId;
 
-use super::Api;
+use super::Lichess;
 
-impl Api {
+impl Lichess {
     #[expect(clippy::expect_used)]
     #[must_use]
     pub fn profile(&self, user: &UserId) -> Url {

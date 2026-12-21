@@ -8,6 +8,7 @@ use crate::accounts::{
 };
 use crate::chat::ChatUser;
 use crate::lichess;
+use crate::lichess_api::Lichess;
 
 struct Stylesheet {
     href: &'static str,
@@ -106,7 +107,7 @@ pub fn accounts(
     owner: &ChatUser,
     token: &PageToken,
     accounts_page: &AccountsPage,
-    lichess: &lichess::Api,
+    lichess: &Lichess,
 ) -> Markup {
     let rows = &accounts_page.rows;
     page(
@@ -150,7 +151,7 @@ fn league_row(
     token: &PageToken,
     row: &Row,
     league_site: &BTreeMap<lichess::UserId, LeagueSiteStatus>,
-    lichess: &lichess::Api,
+    lichess: &Lichess,
 ) -> Markup {
     let slot = row.slot();
     html! {

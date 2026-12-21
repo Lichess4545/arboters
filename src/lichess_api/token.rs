@@ -6,7 +6,7 @@ use serde::Deserialize;
 
 use crate::lichess::UserId;
 
-use super::Api;
+use super::Lichess;
 
 const TOKEN_TEST_PATH: &str = "api/token/test";
 
@@ -16,7 +16,7 @@ pub struct TokenInfo {
     pub user_id: UserId,
 }
 
-impl Api {
+impl Lichess {
     #[expect(clippy::expect_used)]
     pub async fn token_test(&self) -> reqwest::Result<Vec<Option<TokenInfo>>> {
         let Some(token) = &self.token else {

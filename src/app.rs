@@ -29,6 +29,7 @@ use crate::http_client;
 use crate::league_channels::{LeagueChannelCommands, PostgresLeagueChannels};
 use crate::league_games::{GameLinks, GameReport, Reporter};
 use crate::lichess;
+use crate::lichess_api::Lichess;
 use crate::responses::{PostgresResponses, Responder, ResponseCommands};
 use crate::scheduling::Scheduler;
 use crate::status::{Shutdown, Signal, Status};
@@ -157,8 +158,8 @@ fn reporter(
     ))
 }
 
-fn lichess_api(config: &lichess::Config, http: &reqwest::Client) -> reqwest::Result<lichess::Api> {
-    Ok(lichess::Api::new(
+fn lichess_api(config: &lichess::Config, http: &reqwest::Client) -> reqwest::Result<Lichess> {
+    Ok(Lichess::new(
         http.clone(),
         http_client::without_redirects()?,
         &config.base_url,
@@ -238,7 +239,7 @@ fn account_pages(
     config: &Config,
     pool: &PgPool,
     linking: &accounts::Linking<PostgresAccounts, Heltour>,
-    lichess: &lichess::Api,
+    lichess: &Lichess,
     active_leagues: &watch::Sender<ActiveLeagues>,
 ) -> Router {
     Pages::new(
@@ -263,7 +264,7 @@ impl Checking {
         http: &reqwest::Client,
         pool: &PgPool,
         heltour: Heltour,
-        lichess: &lichess::Api,
+        lichess: &Lichess,
     ) -> Self {
         let health_check = HealthCheck::new(
             config.health,
@@ -311,7 +312,7 @@ struct Games {
 impl Games {
     async fn start(
         (config, pool, conversations): (&Config, &PgPool, &Conversations),
-        (heltour, lichess, active_leagues): (Heltour, lichess::Api, watch::Sender<ActiveLeagues>),
+        (heltour, lichess, active_leagues): (Heltour, Lichess, watch::Sender<ActiveLeagues>),
         (monitor, token_owner, reporter): (
             GameMonitor<PostgresFixturesStore, PostgresPublishedEventsStore>,
             watch::Receiver<Option<lichess::UserId>>,

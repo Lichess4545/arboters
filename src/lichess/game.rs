@@ -110,25 +110,6 @@ pub enum Variant {
     FromPosition,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub(super) enum StatusName {
-    Created,
-    Started,
-    Aborted,
-    Mate,
-    Resign,
-    Stalemate,
-    Timeout,
-    Draw,
-    Outoftime,
-    Cheat,
-    NoStart,
-    UnknownFinish,
-    InsufficientMaterialClaim,
-    VariantEnd,
-}
-
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum GameStatus {
     Created,
@@ -147,37 +128,7 @@ pub enum GameStatus {
     VariantEnd { winner: Color },
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, thiserror::Error)]
-#[error("lichess never ends a game as {status:?} with winner {winner:?}")]
-pub(super) struct ImpossibleStatus {
-    status: StatusName,
-    winner: Option<Color>,
-}
-
 impl GameStatus {
-    pub(super) const fn new(
-        status: StatusName,
-        winner: Option<Color>,
-    ) -> Result<Self, ImpossibleStatus> {
-        match (status, winner) {
-            (StatusName::Created, None) => Ok(Self::Created),
-            (StatusName::Started, None) => Ok(Self::Started),
-            (StatusName::Aborted, None) => Ok(Self::Aborted),
-            (StatusName::Stalemate, None) => Ok(Self::Stalemate),
-            (StatusName::Draw, None) => Ok(Self::Draw),
-            (StatusName::InsufficientMaterialClaim, None) => Ok(Self::InsufficientMaterialClaim),
-            (StatusName::Mate, Some(winner)) => Ok(Self::Mate { winner }),
-            (StatusName::Resign, Some(winner)) => Ok(Self::Resign { winner }),
-            (StatusName::Cheat, Some(winner)) => Ok(Self::Cheat { winner }),
-            (StatusName::NoStart, Some(winner)) => Ok(Self::NoStart { winner }),
-            (StatusName::VariantEnd, Some(winner)) => Ok(Self::VariantEnd { winner }),
-            (StatusName::Timeout, winner) => Ok(Self::Timeout { winner }),
-            (StatusName::Outoftime, winner) => Ok(Self::Outoftime { winner }),
-            (StatusName::UnknownFinish, winner) => Ok(Self::UnknownFinish { winner }),
-            (status, winner) => Err(ImpossibleStatus { status, winner }),
-        }
-    }
-
     /// ```
     /// use arboters::lichess::{Color, GameStatus};
     ///

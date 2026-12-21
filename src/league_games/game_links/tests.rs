@@ -48,7 +48,7 @@ impl Harness {
             .await
             .unwrap();
         let site = Url::parse(&lichess.uri()).unwrap();
-        let api = lichess::Api::new(
+        let api = Lichess::new(
             http_client::new().unwrap(),
             http_client::without_redirects().unwrap(),
             &site,

@@ -1,9 +1,5 @@
 use nutype::nutype;
-use secrecy::SecretString;
-use serde::Deserialize;
 use url::Url;
-
-use super::UserId;
 
 #[nutype(
     sanitize(trim),
@@ -32,14 +28,4 @@ pub struct Authorization {
     pub url: Url,
     pub state: State,
     pub verifier: CodeVerifier,
-}
-
-#[derive(Debug)]
-pub struct AccessToken {
-    pub(super) secret: SecretString,
-}
-
-#[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
-pub struct Account {
-    pub id: UserId,
 }

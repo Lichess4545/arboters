@@ -213,7 +213,7 @@ async fn harness_with_token(
     let (token_owner_sender, token_owner) = watch::channel(None);
     let fixtures_store = PostgresFixturesStore::new(pool.clone());
     let monitor = GameMonitor::new(
-        lichess::Api::new(
+        Lichess::new(
             http_client::new().unwrap(),
             http_client::without_redirects().unwrap(),
             &config.base_url,

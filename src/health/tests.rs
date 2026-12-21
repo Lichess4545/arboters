@@ -70,9 +70,9 @@ impl FakeServices {
         heltour_at(&self.0)
     }
 
-    fn lichess(&self, token: &str) -> lichess::Api {
+    fn lichess(&self, token: &str) -> Lichess {
         let site = Url::parse(&self.0.uri()).unwrap();
-        lichess::Api::new(
+        Lichess::new(
             http_client::new().unwrap(),
             http_client::without_redirects().unwrap(),
             &site,

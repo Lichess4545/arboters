@@ -18,9 +18,13 @@ const USED_BY_EVERY_MODULE: &[&str] = &["http_client", "telemetry"];
 const DEPENDENCIES: &[(&str, &[Dependency])] = &[
     ("chat", &[]),
     ("lichess", &[]),
+    ("lichess_api", &[To("lichess")]),
     ("commands", &[To("chat")]),
-    ("game_monitor", &[To("lichess")]),
-    ("health", &[To("heltour"), To("lichess"), To("zulip")]),
+    ("game_monitor", &[To("lichess"), To("lichess_api")]),
+    (
+        "health",
+        &[To("heltour"), To("lichess"), To("lichess_api"), To("zulip")],
+    ),
     (
         "heltour",
         &[
@@ -51,6 +55,7 @@ const DEPENDENCIES: &[(&str, &[Dependency])] = &[
             To("commands"),
             To("game_monitor"),
             To("lichess"),
+            To("lichess_api"),
             Within("scheduling", "src/accounts/players_of"),
             Within("heltour", "src/accounts/rule_commands"),
         ],
@@ -83,6 +88,7 @@ const DEPENDENCIES: &[(&str, &[Dependency])] = &[
             To("heltour"),
             To("league_channels"),
             To("lichess"),
+            To("lichess_api"),
         ],
     ),
     ("status", &[To("chat"), To("game_monitor"), To("health")]),
@@ -108,6 +114,7 @@ const HTTP_ADAPTERS: &[&str] = &[
     "src/heltour/chat_accounts",
     "src/heltour/players",
     "src/heltour/rounds",
+    "src/lichess_api",
     "src/zulip",
 ];
 
@@ -195,7 +202,7 @@ const DEVIATIONS: &[Deviation] = &[
                 "//! League concepts as heltour defines them in `heltour/tournament/models.py`.",
             ),
             (
-                "src/lichess/api/stream.rs",
+                "src/lichess_api/stream.rs",
                 "// The games-by-users stream spec types rating as an integer:",
             ),
             (

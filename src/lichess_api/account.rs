@@ -1,15 +1,21 @@
 use std::time::Duration;
 
 use secrecy::ExposeSecret;
+use serde::Deserialize;
 
-use crate::lichess::{AccessToken, Account};
+use crate::lichess::UserId;
 
-use super::Api;
+use super::{AccessToken, Lichess};
 
 const ACCOUNT_PATH: &str = "api/account";
 const ACCOUNT_TIMEOUT: Duration = Duration::from_secs(10);
 
-impl Api {
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
+pub struct Account {
+    pub id: UserId,
+}
+
+impl Lichess {
     #[expect(clippy::expect_used)]
     pub async fn account(&self, token: &AccessToken) -> reqwest::Result<Account> {
         self.http
