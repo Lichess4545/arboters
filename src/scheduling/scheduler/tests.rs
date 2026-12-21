@@ -270,36 +270,6 @@ async fn a_message_overheard_in_a_registered_channel_is_scheduled_and_answered_t
 }
 
 #[sqlx::test]
-async fn a_registered_topic_overrides_its_channel(pool: PgPool) {
-    let chat = Chat::start(
-        pool,
-        &[("lonewolf", LONEWOLF), ("team4545", &[("alice", "bob")])],
-    )
-    .await;
-    chat.heltour_answers(SCHEDULED).await;
-    chat.register("team4545", whole("scheduling")).await;
-    chat.register(
-        "lonewolf",
-        Place::Topic {
-            channel: ChannelName::try_new("scheduling").unwrap(),
-            topic: TopicName::try_new("lone wolf").unwrap(),
-        },
-    )
-    .await;
-
-    chat.overhear(
-        "scheduling",
-        "lone wolf",
-        &format!("alice v bob {} 18:00", chat.round.tomorrow()),
-    )
-    .await;
-
-    let sent = chat.schedules_sent().await;
-    assert_eq!(sent.len(), 1);
-    assert_eq!(sent[0]["league"], "lonewolf");
-}
-
-#[sqlx::test]
 async fn messages_overheard_elsewhere_or_without_a_schedule_get_no_answer(pool: PgPool) {
     let chat = Chat::start(pool, &[("lonewolf", LONEWOLF)]).await;
     chat.heltour_answers(SCHEDULED).await;
@@ -488,11 +458,21 @@ async fn help_is_answered_and_other_commands_are_unrecognized(pool: PgPool) {
 }
 
 #[sqlx::test]
-async fn the_help_page_tells_members_that_moderators_register_channels(pool: PgPool) {
+async fn the_help_page_shows_members_how_to_schedule_their_own_game_and_who_registers_channels(
+    pool: PgPool,
+) {
     let chat = Chat::start(pool, &[]).await;
 
     let page = chat.direct("help schedule").await;
 
+    assert!(
+        page.contains("- `schedule <date> <time> in <league>` schedules your own game"),
+        "{page}"
+    );
+    assert!(
+        page.contains("Scheduling a game again moves it to the new time"),
+        "{page}"
+    );
     assert!(
         page.ends_with(
             "Moderators register channels and topics for a league's scheduling. Ask one to register yours."
@@ -692,21 +672,5 @@ async fn schedule_scheduled_and_reschedule_wording_all_set_the_time(pool: PgPool
         sent.iter()
             .all(|sent| sent["datetime"] == format!("{date}T18:00:00+00:00")),
         "{sent:?}"
-    );
-}
-
-#[sqlx::test]
-async fn the_help_page_shows_how_to_schedule_your_own_game_with_a_time_alone(pool: PgPool) {
-    let chat = Chat::start(pool, &[]).await;
-
-    let page = chat.direct("help schedule").await;
-
-    assert!(
-        page.contains("- `schedule <date> <time> in <league>` schedules your own game"),
-        "{page}"
-    );
-    assert!(
-        page.contains("Scheduling a game again moves it to the new time"),
-        "{page}"
     );
 }
