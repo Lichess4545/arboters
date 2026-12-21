@@ -1,5 +1,6 @@
 mod api;
 mod config;
+mod health_check;
 mod inbox;
 mod messenger;
 mod reader;

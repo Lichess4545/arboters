@@ -4,6 +4,7 @@ mod active_leagues;
 mod api;
 mod chat_accounts;
 mod config;
+mod health_check;
 pub mod league;
 mod pairing;
 mod players;

@@ -57,8 +57,8 @@ pub async fn run(config: Config) -> anyhow::Result<()> {
     let (response_commands, responses_listener) = start_response_commands(&config, &http, &pool);
     let (link_commands, link_listener) = start_link_commands(&config, &pool);
     let (ruling, rules_listener) = Ruling::start(&pool, &active_leagues);
-    let checking = Checking::start(&config, &http, &pool, heltour.clone(), &lichess_api);
-    let status = Status::spawn((status, checking.health()));
+    let (health_check, health, token_owner) = start_health(&config, &http, &pool, &lichess_api);
+    let status = Status::spawn((status, health.clone()));
     let conversations = Conversations::spawn(
         (&http, &messenger),
         &config,
@@ -106,17 +106,18 @@ pub async fn run(config: Config) -> anyhow::Result<()> {
     let mut games = Games::start(
         (&config, &pool, &conversations),
         (heltour, lichess_api, active_leagues),
-        (monitor, checking.token_owner(), reporter),
+        (monitor, token_owner, reporter),
     )
     .await;
 
-    let mut http_server = HttpServer::start([(probes, checking.probes()), (pages, account_pages)]);
+    let mut http_server =
+        HttpServer::start([(probes, http::router(health)), (pages, account_pages)]);
 
     let down: anyhow::Result<Signal> = tokio::select! {
         signal = shutdown_requested() => Ok(signal),
         error = http_server.stopped() => Err(error),
         () = status.wait_for_shutdown() => Err(anyhow::anyhow!("status stopped unexpectedly")),
-        error = checking.stopped() => Err(error),
+        error = HealthCheck::stopped(&health_check) => Err(error),
         error = games.stopped() => Err(error),
         error = conversations.stopped() => Err(error),
         error = responding.stopped() => Err(error),
@@ -135,7 +136,7 @@ pub async fn run(config: Config) -> anyhow::Result<()> {
     registering.stop().await;
     ruling.stop().await;
     scheduling.stop().await;
-    checking.stop().await;
+    stop(&health_check).await;
     post_shutdown(&status, &down).await;
     let http_exit = http_server.stop().await;
 
@@ -253,53 +254,27 @@ fn account_pages(
     .router()
 }
 
-struct Checking {
-    health_check: ActorRef<HealthCheck>,
-    health: watch::Receiver<Option<Health>>,
-    token_owner: watch::Receiver<Option<lichess::UserId>>,
-}
+type Checks = HealthCheck<PgPool, Heltour, Lichess, zulip::Api>;
 
-impl Checking {
-    fn start(
-        config: &Config,
-        http: &reqwest::Client,
-        pool: &PgPool,
-        heltour: Heltour,
-        lichess: &Lichess,
-    ) -> Self {
-        let health_check = HealthCheck::new(
-            config.health,
-            pool.clone(),
-            heltour,
-            config.lichess.token.is_some().then(|| lichess.clone()),
-            zulip::Api::new(http.clone(), &config.zulip),
-        );
-        Self {
-            health: health_check.health(),
-            token_owner: health_check.token_owner(),
-            health_check: HealthCheck::spawn(health_check),
-        }
-    }
-
-    fn health(&self) -> watch::Receiver<Option<Health>> {
-        self.health.clone()
-    }
-
-    fn token_owner(&self) -> watch::Receiver<Option<lichess::UserId>> {
-        self.token_owner.clone()
-    }
-
-    fn probes(&self) -> Router {
-        http::router(self.health())
-    }
-
-    async fn stopped(&self) -> anyhow::Error {
-        HealthCheck::stopped(&self.health_check).await
-    }
-
-    async fn stop(&self) {
-        stop(&self.health_check).await;
-    }
+fn start_health(
+    config: &Config,
+    http: &reqwest::Client,
+    pool: &PgPool,
+    lichess: &Lichess,
+) -> (
+    ActorRef<Checks>,
+    watch::Receiver<Option<Health>>,
+    watch::Receiver<Option<lichess::UserId>>,
+) {
+    let health_check = HealthCheck::new(
+        config.health,
+        pool.clone(),
+        Heltour::new(http.clone(), &config.heltour),
+        config.lichess.token.is_some().then(|| lichess.clone()),
+        zulip::Api::new(http.clone(), &config.zulip),
+    );
+    let (health, token_owner) = (health_check.health(), health_check.token_owner());
+    (HealthCheck::spawn(health_check), health, token_owner)
 }
 
 type Monitor = GameMonitor<Lichess, PostgresFixturesStore, PostgresPublishedEventsStore>;
@@ -676,7 +651,7 @@ impl Linking {
         let filling = linking.clone();
         #[expect(
             clippy::disallowed_methods,
-            reason = "known deviation, detached timer tasks: `app` also starts `Linking::fill_league_site` with a `tokio::spawn` whose handle it drops: agents/architecture/known-deviations.md"
+            reason = "known deviation, detached tasks: `app` starts `Linking::fill_league_site` with a `tokio::spawn` whose handle it drops: agents/architecture/known-deviations.md"
         )]
         tokio::spawn(async move { filling.fill_league_site().await });
         Self { commands, linker }

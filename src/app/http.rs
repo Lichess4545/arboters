@@ -48,7 +48,7 @@ async fn readiness(State(health): State<watch::Receiver<Option<Health>>>) -> Sta
     if matches!(
         &*health.borrow(),
         Some(Health {
-            postgres: Availability::Available(()),
+            postgres: Availability::Available,
             ..
         })
     ) {

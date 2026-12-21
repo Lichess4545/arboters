@@ -54,10 +54,10 @@ impl Messenger for RecordingMessenger {
 
 fn everything_available() -> Health {
     Health {
-        postgres: Availability::Available(()),
-        heltour: Availability::Available(()),
+        postgres: Availability::Available,
+        heltour: Availability::Available,
         lichess: None,
-        zulip: Availability::Available(()),
+        zulip: Availability::Available,
     }
 }
 

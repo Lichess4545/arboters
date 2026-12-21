@@ -23,21 +23,20 @@ const DEPENDENCIES: &[(&str, &[Dependency])] = &[
         &[
             To("lichess"),
             To("game_monitor"),
+            To("health"),
             To("league_games"),
             To("accounts"),
         ],
     ),
     ("commands", &[To("chat")]),
     ("game_monitor", &[To("lichess")]),
-    (
-        "health",
-        &[To("heltour"), To("lichess"), To("lichess_api"), To("zulip")],
-    ),
+    ("health", &[To("lichess")]),
     (
         "heltour",
         &[
             To("chat"),
             To("game_monitor"),
+            To("health"),
             To("lichess"),
             To("accounts"),
             To("scheduling"),
@@ -98,7 +97,10 @@ const DEPENDENCIES: &[(&str, &[Dependency])] = &[
         ],
     ),
     ("status", &[To("chat"), To("game_monitor"), To("health")]),
-    ("zulip", &[To("chat"), To("commands"), To("responses")]),
+    (
+        "zulip",
+        &[To("chat"), To("commands"), To("health"), To("responses")],
+    ),
     ("http_client", &[]),
     ("telemetry", &[]),
 ];
@@ -109,6 +111,7 @@ const POSTGRES_ADAPTERS: &[&str] = &[
     "src/game_monitor/stores/fixtures",
     "src/game_monitor/stores/published_events",
     "src/game_monitor/stores/rechecks",
+    "src/health/postgres",
     "src/league_channels/postgres",
     "src/responses/postgres",
     "src/subscriptions/postgres",
@@ -118,13 +121,12 @@ const HTTP_ADAPTERS: &[&str] = &[
     "src/accounts/page",
     "src/heltour/api",
     "src/heltour/chat_accounts",
+    "src/heltour/health_check",
     "src/heltour/players",
     "src/heltour/rounds",
     "src/lichess_api",
     "src/zulip",
 ];
-
-const QUERIES_BESIDE_POSTGRES_ADAPTERS: &[&str] = &["src/health/checks"];
 
 const HELTOUR: &str = "heltour";
 
@@ -821,8 +823,7 @@ fn is_adapter(file: &SourceFile) -> bool {
 fn may_query(file: &SourceFile) -> bool {
     POSTGRES_ADAPTERS
         .iter()
-        .chain(QUERIES_BESIDE_POSTGRES_ADAPTERS)
-        .any(|allowed| is_within(&file.path, allowed))
+        .any(|adapter| is_within(&file.path, adapter))
 }
 
 fn served_domains(file: &SourceFile, ports: &BTreeMap<String, String>) -> BTreeSet<String> {
