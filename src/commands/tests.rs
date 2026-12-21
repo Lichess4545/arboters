@@ -10,7 +10,6 @@ use crate::chat::{ChatUserId, CommandText, Conversation, FullName, MessageId, Re
 const LIFETIME: Duration = Duration::from_hours(1);
 const SENDER: ChatUserId = ChatUserId(10);
 const REPLY: MessageId = MessageId(5000);
-const SCHEDULING: Proposer = Proposer("scheduling");
 
 #[derive(Debug)]
 struct Word(&'static str);
@@ -154,7 +153,7 @@ fn scheduling() -> (Listener, mpsc::UnboundedReceiver<Game>) {
                 .map(|pairing| Pairing(pairing.to_owned()))
         },
         scheduler.clone().reply_recipient::<Pairing>(),
-        SCHEDULING,
+        Proposer::new("scheduling"),
         scheduler.reply_recipient::<Confirmed<Game>>(),
     );
     (listener, confirming)
@@ -351,7 +350,7 @@ async fn a_proposal_no_listener_proposes_any_more_confirms_nothing(pool: PgPool)
         .ask(Replied {
             reply: REPLY,
             confirmer: SENDER,
-            proposals: vec![Proposal::new(Proposer("retired"), json!("alice-bob"))],
+            proposals: vec![Proposal::new(Proposer::new("retired"), json!("alice-bob"))],
         })
         .await
         .unwrap();

@@ -30,32 +30,32 @@ where
     fn hear(&self, message: &IncomingMessage) -> Option<BoxFuture<'static, Handling<Proposal>>> {
         let found = (self.parse)(message)?;
         let answerer = self.answerer.clone();
-        let proposer = self.proposer;
+        let proposer = self.proposer.clone();
         Some(Box::pin(async move {
             answerer
                 .ask(found)
                 .await
                 .unwrap_or_else(|error| {
-                    tracing::warn!(error = %error, error.cause = cause_of(&error), proposer = proposer.0, "listener failed to take a command");
+                    tracing::warn!(error = %error, error.cause = cause_of(&error), proposer = %proposer, "listener failed to take a command");
                     Handling::Declined
                 })
-                .proposing(|prompt, terms| stored(proposer, prompt, &terms))
+                .proposing(|prompt, terms| stored(&proposer, prompt, &terms))
         }))
     }
 
     fn confirm(&self, proposal: &Proposal) -> Option<BoxFuture<'static, Option<OutgoingMessage>>> {
-        if !proposal.is_from(self.proposer) {
+        if !proposal.is_from(&self.proposer) {
             return None;
         }
         let terms = read(proposal)?;
         let confirmer = self.confirmer.clone();
-        let proposer = self.proposer;
+        let proposer = self.proposer.clone();
         Some(Box::pin(async move {
             confirmer
                 .ask(Confirmed(terms))
                 .await
                 .inspect_err(|error| {
-                    tracing::warn!(error = %error, error.cause = cause_of(error), proposer = proposer.0, "listener failed to take a confirmation");
+                    tracing::warn!(error = %error, error.cause = cause_of(error), proposer = %proposer, "listener failed to take a confirmation");
                 })
                 .ok()
         }))
@@ -63,14 +63,14 @@ where
 }
 
 fn stored<P: Serialize>(
-    proposer: Proposer,
+    proposer: &Proposer,
     prompt: OutgoingMessage,
     terms: &P,
 ) -> Handling<Proposal> {
     match serde_json::to_value(terms) {
-        Ok(terms) => Handling::Proposed(prompt, Proposal::new(proposer, terms)),
+        Ok(terms) => Handling::Proposed(prompt, Proposal::new(proposer.clone(), terms)),
         Err(error) => {
-            tracing::error!(error = %error, error.cause = cause_of(&error), proposer = proposer.0, "could not store a proposal");
+            tracing::error!(error = %error, error.cause = cause_of(&error), proposer = %proposer, "could not store a proposal");
             Handling::Answered(prompt)
         }
     }
@@ -79,7 +79,7 @@ fn stored<P: Serialize>(
 fn read<P: DeserializeOwned>(proposal: &Proposal) -> Option<P> {
     P::deserialize(proposal.terms())
         .inspect_err(|error| {
-            tracing::error!(error = %error, error.cause = cause_of(error), proposer = proposal.proposer(), "could not read a stored proposal");
+            tracing::error!(error = %error, error.cause = cause_of(error), proposer = %proposal.proposer(), "could not read a stored proposal");
         })
         .ok()
 }

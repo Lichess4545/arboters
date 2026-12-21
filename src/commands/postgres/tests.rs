@@ -9,7 +9,7 @@ const BOB: ChatUserId = ChatUserId(24);
 const LIFETIME: Duration = Duration::from_hours(1);
 
 fn proposals(proposed: &str) -> Vec<Proposal> {
-    vec![Proposal::new(Proposer("scheduling"), json!(proposed))]
+    vec![Proposal::new(Proposer::new("scheduling"), json!(proposed))]
 }
 
 fn replied(proposed: &str) -> Replied {

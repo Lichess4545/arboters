@@ -84,7 +84,7 @@ impl<C: Confirmations> Commands<C> {
             .find_map(|listener| listener.confirm(proposal));
         if confirmed.is_none() {
             tracing::warn!(
-                proposer = proposal.proposer(),
+                proposer = %proposal.proposer(),
                 "no listener confirms a proposal"
             );
         }
