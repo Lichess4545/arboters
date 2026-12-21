@@ -15,9 +15,9 @@ use crate::telemetry::{actor_name, cause_of};
 
 use super::Config;
 use super::link::LinkMistake;
-use super::model::{NewResponse, Response, ResponseId};
+use super::model::{NewResponse, Response, ResponseId, Responses, ResponsesError};
 use super::phrase::{Matching, Phrase};
-use super::{MessageReader, ReadError, Responses, ResponsesError};
+use super::{MessageReader, ReadError};
 use parsing::{Mistake, parse};
 
 const PREVIEW_LENGTH: usize = 60;

@@ -9,7 +9,9 @@ use sqlx::PgPool;
 
 use super::*;
 use crate::chat::{ChannelName, ChatUserId, DeliveryError, MessageId, MessageText, TopicName};
-use crate::responses::{Matching, NewResponse, Phrase, PostgresResponses};
+use crate::responses::PostgresResponses;
+use crate::responses::model::NewResponse;
+use crate::responses::phrase::{Matching, Phrase};
 
 const MEMBER: ChatUserId = ChatUserId(10);
 const MODERATOR: ChatUserId = ChatUserId(11);

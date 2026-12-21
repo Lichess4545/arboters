@@ -2,6 +2,7 @@ use std::collections::BTreeMap;
 
 use kameo::Actor;
 use kameo::actor::{ActorRef, Recipient};
+use kameo::error::SendError;
 use kameo::message::{Context, Message};
 use rand::rngs::StdRng;
 use rand::seq::IndexedRandom;
@@ -12,8 +13,11 @@ use crate::telemetry::{actor_name, cause_of};
 
 use super::Config;
 use super::cooldown::Cooldown;
-use super::model::Response;
-use super::{InboxUnavailable, Responses};
+use super::model::{Response, Responses};
+
+#[derive(Debug, thiserror::Error)]
+#[error("the responder could not overhear the inbox")]
+pub struct InboxUnavailable(#[from] SendError<Overhear>);
 
 #[derive(Debug)]
 pub struct Responder<R, M> {

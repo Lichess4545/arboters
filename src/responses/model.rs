@@ -29,3 +29,21 @@ pub struct Response {
     pub matching: Matching,
     pub markdown: MessageText,
 }
+
+#[derive(Debug, thiserror::Error)]
+#[error("responses query failed")]
+pub struct ResponsesError(#[from] sqlx::Error);
+
+pub trait Responses: Clone + Send + Sync + 'static {
+    fn add(
+        &self,
+        response: NewResponse,
+    ) -> impl Future<Output = Result<ResponseId, ResponsesError>> + Send;
+
+    fn list(
+        &self,
+        phrase: Option<&Phrase>,
+    ) -> impl Future<Output = Result<Vec<Response>, ResponsesError>> + Send;
+
+    fn remove(&self, id: ResponseId) -> impl Future<Output = Result<bool, ResponsesError>> + Send;
+}

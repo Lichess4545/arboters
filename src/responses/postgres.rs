@@ -2,9 +2,8 @@ use sqlx::PgPool;
 
 use crate::chat::MessageText;
 
-use super::model::{NewResponse, Response, ResponseId};
+use super::model::{NewResponse, Response, ResponseId, Responses, ResponsesError};
 use super::phrase::{Matching, Phrase};
-use super::{Responses, ResponsesError};
 
 #[derive(Clone, Debug)]
 pub struct PostgresResponses {

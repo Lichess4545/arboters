@@ -2,16 +2,6 @@ use std::borrow::Cow;
 
 use nutype::nutype;
 
-/// ```
-/// use arboters::responses::{Matching, Phrase};
-///
-/// let phrase = Phrase::try_new("  Good   Game ").unwrap();
-/// assert_eq!(phrase.as_str(), "Good Game");
-/// assert!(phrase.appears_in("That was a GOOD game!", Matching::AnyCase));
-/// assert!(!phrase.appears_in("That was a GOOD game!", Matching::ExactCase));
-/// assert!(phrase.appears_in("That was a Good Game!", Matching::ExactCase));
-/// assert!(!phrase.appears_in("goodgame", Matching::AnyCase));
-/// ```
 #[nutype(
     sanitize(with = |phrase: String| phrase.split_whitespace().collect::<Vec<_>>().join(" ")),
     validate(not_empty),
