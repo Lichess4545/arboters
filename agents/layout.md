@@ -25,7 +25,7 @@ It contains: one line per module with what it depends on, and the flow of messag
 | `migrations/` | `sqlx` migrations | |
 | `grafana/arboters.json` | A Grafana dashboard that counts the JSON log lines in Loki | |
 | `flake.nix` | The release build and the container images | |
-| `ci/` | Release hooks and the nixpkgs pin check | |
+| `ci/` | Release hooks, the nixpkgs pin check, and the pull request check | |
 
 ## Who sends what
 
