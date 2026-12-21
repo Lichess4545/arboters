@@ -222,12 +222,9 @@ async fn a_moderator_asking_for_help_sees_the_register_line_and_its_page(pool: P
             .contains("- `register`: ")
     );
     for text in ["help register", "help registration"] {
-        assert!(
-            reply(&commands, said_here(MODERATOR, text))
-                .await
-                .contains("`registration list`"),
-            "{text}"
-        );
+        let page = reply(&commands, said_here(MODERATOR, text)).await;
+        assert!(page.contains("`registration list`"), "{text}");
+        assert!(page.contains("See `help schedule`."), "{text}");
     }
 }
 

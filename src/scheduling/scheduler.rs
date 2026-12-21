@@ -7,7 +7,7 @@ use tokio::sync::watch;
 use crate::chat::spelling::matches;
 use crate::chat::{
     ChannelName, ChatUserId, CommandText, Conversation, IncomingMessage, Messenger,
-    OutgoingMessage, Overhear, OverheardMessage, TopicName,
+    OutgoingMessage, Overhear, OverheardMessage, Role, TopicName,
 };
 use crate::commands::{Entry, Handling, Help, Listener, Section, asked_for_help};
 use crate::heltour::{ActiveLeagues, League};
@@ -47,6 +47,7 @@ enum Action {
 #[derive(Debug)]
 pub struct ScheduleCommand {
     sender: ChatUserId,
+    role: Role,
     reply_to: Conversation,
     text: CommandText,
     action: Action,
@@ -56,6 +57,7 @@ impl ScheduleCommand {
     fn new(message: &IncomingMessage, action: Option<Action>) -> Option<Self> {
         Some(Self {
             sender: message.sender,
+            role: message.role,
             reply_to: message.reply_to.clone(),
             text: message.text.clone(),
             action: action?,
@@ -94,7 +96,10 @@ impl<C: LeagueChannels, R: Rounds, M: Messenger> Scheduler<C, R, M> {
         let words = match command.action {
             Action::Help(Help::Contents) => return Handling::Contents(&CONTENTS),
             Action::Help(Help::Page(())) => {
-                return Handling::answered(replies::help(&self.active_leagues.borrow().example()));
+                return Handling::answered(replies::help(
+                    &self.active_leagues.borrow().example(),
+                    command.role,
+                ));
             }
             Action::Schedule(words) => words,
         };

@@ -1,6 +1,6 @@
 use time::OffsetDateTime;
 
-use crate::chat::global_time;
+use crate::chat::{Role, global_time};
 use crate::heltour::League;
 
 use super::date_time::Window;
@@ -168,14 +168,20 @@ pub fn refused(refusal: Refusal, league: &League, asked: Asked) -> String {
     }
 }
 
-pub fn help(league: &str) -> String {
+pub fn help(league: &str, role: Role) -> String {
+    let registering = if role.moderates() {
+        "Register a channel with `register this channel for scheduling in <league>`, or one topic with `register this topic for scheduling in <league>`. See `help register`."
+    } else {
+        "Moderators register channels and topics for a league's scheduling. Ask one to register yours."
+    };
     format!(
         "**Scheduling**\n\
          Tell the league when your game will be played.\n\
          - `schedule <white> v <black> <date> <time> in <league>` schedules your game, like `schedule alice v bob wed 18:00 in {league}` or `schedule alice v bob nov 18 18:00 in {league}`.\n\
          - `<white> v <black> <date> <time>`, written in a channel or topic registered for a league's scheduling, schedules it without mentioning me, like `alice v bob wed 18:00`.\n\
          \n\
-         Write both players' Lichess usernames, and the time in UTC. `reschedule` works like `schedule`, and in a registered channel or topic you can leave out `in <league>`."
+         Write both players' Lichess usernames, and the time in UTC. `reschedule` works like `schedule`. In a registered channel or topic, or one whose name names the league, you can leave out `in <league>`.\n\
+         {registering}"
     )
 }
 
