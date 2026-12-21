@@ -1,6 +1,7 @@
 mod event;
 mod fixtures;
 pub mod league;
+mod lichess_games;
 mod live;
 mod monitor;
 pub mod recheck;
@@ -18,6 +19,7 @@ pub use event::{
 use fixtures::Fixtures;
 pub use fixtures::{Difference, Fixture, FixturesId, NewFixtures, Period};
 pub use league::League;
+pub use lichess_games::{FeedEvent, GameFeeds, LichessError, PlayedGames};
 pub use monitor::GameMonitor;
 pub use recheck::Rechecker;
 pub use stores::{

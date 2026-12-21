@@ -1,14 +1,14 @@
 use std::time::Duration;
 
 use backon::{BackoffBuilder, ExponentialBackoff, ExponentialBuilder};
+use futures::{Stream, StreamExt};
 use kameo::actor::{Recipient, WeakRecipient};
 use tokio::task::JoinHandle;
 
 use crate::lichess::{self, GameState};
-use crate::lichess_api::{FeedError, FeedEvent, GameFeed, Lichess};
 use crate::telemetry::cause_of;
 
-use super::StreamConnected;
+use super::{FeedEvent, GameFeeds, LichessError, StreamConnected};
 
 #[derive(Debug)]
 pub struct Connection {
@@ -16,15 +16,15 @@ pub struct Connection {
 }
 
 impl Connection {
-    pub fn open(
-        lichess: Lichess,
+    pub fn open<G: GameFeeds>(
+        feeds: G,
         user_ids: Vec<lichess::UserId>,
         config: lichess::StreamConfig,
         games: WeakRecipient<GameState>,
         connected: Recipient<StreamConnected>,
     ) -> Self {
         let watching = Watching {
-            lichess,
+            feeds,
             user_ids,
             config,
             games,
@@ -48,19 +48,19 @@ impl Drop for Connection {
 
 enum Relay {
     Ended,
-    Failed(FeedError),
+    Failed(LichessError),
     ObserverGone,
 }
 
-struct Watching {
-    lichess: Lichess,
+struct Watching<G> {
+    feeds: G,
     user_ids: Vec<lichess::UserId>,
     config: lichess::StreamConfig,
     games: WeakRecipient<GameState>,
     connected: Recipient<StreamConnected>,
 }
 
-impl Watching {
+impl<G: GameFeeds> Watching<G> {
     async fn supervise(self) {
         let reconnect_delays = self.reconnect_delays();
         let mut upcoming_delays = reconnect_delays.build();
@@ -92,8 +92,8 @@ impl Watching {
         upcoming_delays: &mut ExponentialBackoff,
     ) -> Relay {
         let connected = self
-            .lichess
-            .stream_games_by_users(
+            .feeds
+            .follow(
                 &self.user_ids,
                 self.config.inactivity_timeout,
                 self.config.max_line_bytes,
@@ -119,19 +119,19 @@ impl Watching {
         }
     }
 
-    fn delay_after(&self, failure: Option<&FeedError>, backoff: Option<Duration>) -> Duration {
+    fn delay_after(&self, failure: Option<&LichessError>, backoff: Option<Duration>) -> Duration {
         let delay = backoff.unwrap_or(self.config.max_backoff);
         match failure {
-            Some(FeedError::RateLimited) => delay.max(self.config.rate_limit_backoff),
+            Some(LichessError::RateLimited) => delay.max(self.config.rate_limit_backoff),
             _ => delay,
         }
     }
 
-    fn log_reconnect(&self, failure: Option<&FeedError>, delay: Duration) {
+    fn log_reconnect(&self, failure: Option<&LichessError>, delay: Duration) {
         let retry_in_seconds = delay.as_secs_f64();
         let watched_users = self.user_ids.len();
         match failure {
-            Some(error @ (FeedError::Undecodable { .. } | FeedError::LineTooLong { .. })) => {
+            Some(error @ LichessError::Undecodable(_)) => {
                 tracing::error!(error = %error, error.cause = cause_of(error), retry_in_seconds, watched_users, "could not read the game feed");
             }
             Some(error) => {
@@ -145,13 +145,13 @@ impl Watching {
 }
 
 async fn relay(
-    mut feed: GameFeed,
+    mut feed: impl Stream<Item = Result<FeedEvent, LichessError>> + Unpin,
     games: &WeakRecipient<GameState>,
     reconnect_delays: ExponentialBuilder,
     upcoming_delays: &mut ExponentialBackoff,
 ) -> Relay {
     loop {
-        match feed.next_event().await {
+        match feed.next().await {
             None => return Relay::Ended,
             Some(Err(error)) => return Relay::Failed(error),
             Some(Ok(FeedEvent::Heartbeat)) => *upcoming_delays = reconnect_delays.build(),

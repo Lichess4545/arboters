@@ -1,12 +1,14 @@
 use std::collections::BTreeMap;
 use std::time::Duration;
 
+use futures::StreamExt;
 use reqwest::header::{ACCEPT, AUTHORIZATION, CONTENT_TYPE, USER_AGENT};
 use time::macros::datetime;
 use wiremock::matchers::{body_string, header, method, path, query_param};
 use wiremock::{Mock, MockBuilder, MockServer, ResponseTemplate};
 
 use super::*;
+use crate::game_monitor::{FeedEvent, GameFeeds, LichessError, PlayedGames};
 use crate::http_client;
 use crate::lichess::{AuthorizationCode, ClientId, CodeVerifier, GameId, GameState, OAuthClient};
 use crate::testing::{alice_beat_bob, user_id, user_ids};
@@ -44,11 +46,11 @@ fn games_by_users() -> MockBuilder {
     Mock::given(method("POST")).and(path("/api/stream/games-by-users"))
 }
 
-async fn feed_streaming(body: String) -> (MockServer, GameFeed) {
+async fn feed_streaming(body: String) -> (MockServer, <Lichess as GameFeeds>::Feed) {
     let answer = games_by_users().respond_with(ResponseTemplate::new(200).set_body_string(body));
     let (server, lichess) = lichess_answering(answer, None).await;
     let feed = lichess
-        .stream_games_by_users(&user_ids(&["alice"]), INACTIVITY_TIMEOUT, MAX_LINE_BYTES)
+        .follow(&user_ids(&["alice"]), INACTIVITY_TIMEOUT, MAX_LINE_BYTES)
         .await
         .unwrap();
     (server, feed)
@@ -63,14 +65,14 @@ async fn connecting_posts_the_usernames_comma_separated_with_the_bearer_token_an
         .respond_with(ResponseTemplate::new(200));
     let (_server, lichess) = lichess_answering(request, Some("lip_secret")).await;
 
-    lichess
-        .stream_games_by_users(
+    let followed = lichess
+        .follow(
             &user_ids(&["alice", "bob"]),
             INACTIVITY_TIMEOUT,
             MAX_LINE_BYTES,
         )
-        .await
-        .unwrap();
+        .await;
+    assert!(followed.is_ok());
 }
 
 #[tokio::test]
@@ -79,9 +81,9 @@ async fn a_429_stream_answer_is_reported_as_rate_limited() {
     let (_server, lichess) = lichess_answering(answer, None).await;
     assert!(matches!(
         lichess
-            .stream_games_by_users(&user_ids(&["alice"]), INACTIVITY_TIMEOUT, MAX_LINE_BYTES)
+            .follow(&user_ids(&["alice"]), INACTIVITY_TIMEOUT, MAX_LINE_BYTES)
             .await,
-        Err(FeedError::RateLimited)
+        Err(LichessError::RateLimited)
     ));
 }
 
@@ -91,36 +93,30 @@ async fn any_other_failing_stream_answer_is_reported_as_unavailable() {
     let (_server, lichess) = lichess_answering(answer, None).await;
     assert!(matches!(
         lichess
-            .stream_games_by_users(&user_ids(&["alice"]), INACTIVITY_TIMEOUT, MAX_LINE_BYTES)
+            .follow(&user_ids(&["alice"]), INACTIVITY_TIMEOUT, MAX_LINE_BYTES)
             .await,
-        Err(FeedError::Unavailable(_))
+        Err(LichessError::Unavailable(_))
     ));
 }
 
 #[tokio::test]
 async fn a_game_line_streamed_by_lichess_is_a_game() {
     let (_server, mut feed) = feed_streaming(format!("{GAME_LINE}\n")).await;
-    assert!(matches!(
-        feed.next_event().await,
-        Some(Ok(FeedEvent::Game(_)))
-    ));
+    assert!(matches!(feed.next().await, Some(Ok(FeedEvent::Game(_)))));
 }
 
 #[tokio::test]
 async fn a_blank_keepalive_line_is_a_heartbeat() {
     let (_server, mut feed) = feed_streaming("\n".to_owned()).await;
-    assert!(matches!(
-        feed.next_event().await,
-        Some(Ok(FeedEvent::Heartbeat))
-    ));
+    assert!(matches!(feed.next().await, Some(Ok(FeedEvent::Heartbeat))));
 }
 
 #[tokio::test]
 async fn an_undecodable_line_is_an_error() {
     let (_server, mut feed) = feed_streaming(format!("{{garbage}}\n{GAME_LINE}\n")).await;
     assert!(matches!(
-        feed.next_event().await,
-        Some(Err(FeedError::Undecodable { line, .. })) if line == "{garbage}"
+        feed.next().await,
+        Some(Err(LichessError::Undecodable(error))) if error.to_string() == "could not read a lichess game: {garbage}"
     ));
 }
 
@@ -129,10 +125,8 @@ async fn an_oversized_line_is_an_error() {
     let oversized = "x".repeat(MAX_LINE_BYTES + 1);
     let (_server, mut feed) = feed_streaming(format!("{oversized}\n{GAME_LINE}\n")).await;
     assert!(matches!(
-        feed.next_event().await,
-        Some(Err(FeedError::LineTooLong {
-            max_bytes: MAX_LINE_BYTES
-        }))
+        feed.next().await,
+        Some(Err(LichessError::Undecodable(error))) if error.to_string() == format!("lichess sent a line longer than {MAX_LINE_BYTES} bytes")
     ));
 }
 
@@ -143,13 +137,13 @@ async fn a_stream_silent_for_the_inactivity_timeout_is_reported_inactive() {
     let (_server, lichess) = lichess_answering(silent, None).await;
     assert!(matches!(
         lichess
-            .stream_games_by_users(
+            .follow(
                 &user_ids(&["alice"]),
                 Duration::from_millis(50),
                 MAX_LINE_BYTES
             )
             .await,
-        Err(FeedError::Inactive(_))
+        Err(LichessError::Unavailable(error)) if error.to_string() == "lichess sent nothing for 50ms"
     ));
 }
 
@@ -157,12 +151,15 @@ fn games_of_alice() -> MockBuilder {
     Mock::given(method("GET")).and(path("/api/games/user/alice"))
 }
 
-async fn games_of_alice_against_bob(lichess: &Lichess) -> Result<Vec<GameState>, GamesUserError> {
-    let query = GamesUserQuery {
-        vs: user_id("bob"),
-        since: datetime!(2026-11-02 18:00:00.123 UTC),
-    };
-    lichess.games_user(&user_id("alice"), &query, TIMEOUT).await
+async fn games_of_alice_against_bob(lichess: &Lichess) -> Result<Vec<GameState>, LichessError> {
+    lichess
+        .between(
+            &user_id("alice"),
+            &user_id("bob"),
+            datetime!(2026-11-02 18:00:00.123 UTC),
+            TIMEOUT,
+        )
+        .await
 }
 
 #[tokio::test]
@@ -205,7 +202,7 @@ async fn an_undecodable_game_of_a_user_is_an_error() {
 
     assert!(matches!(
         games_of_alice_against_bob(&lichess).await,
-        Err(GamesUserError::Undecodable { line, .. }) if line == "{garbage}"
+        Err(LichessError::Undecodable(error)) if error.to_string() == "could not read a lichess game: {garbage}"
     ));
 }
 
@@ -216,7 +213,7 @@ async fn a_429_games_answer_is_reported_as_rate_limited() {
 
     assert!(matches!(
         games_of_alice_against_bob(&lichess).await,
-        Err(GamesUserError::RateLimited)
+        Err(LichessError::RateLimited)
     ));
 }
 

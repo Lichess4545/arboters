@@ -13,9 +13,7 @@ use url::Url;
 
 pub use account::Account;
 pub use game_export::GameExportError;
-pub use games::{GamesUserError, GamesUserQuery};
 pub use oauth::{AccessToken, TokenError};
-pub use stream::{FeedError, FeedEvent, GameFeed};
 pub use token::TokenInfo;
 
 #[derive(Clone, Debug)]

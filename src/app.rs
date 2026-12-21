@@ -301,12 +301,14 @@ impl Checking {
     }
 }
 
+type Monitor = GameMonitor<Lichess, PostgresFixturesStore, PostgresPublishedEventsStore>;
+
 struct Games {
-    monitor: ActorRef<GameMonitor<PostgresFixturesStore, PostgresPublishedEventsStore>>,
+    monitor: ActorRef<Monitor>,
     reporter: Option<ActorRef<Reporter>>,
     game_links: ActorRef<GameLinks<PostgresLeagueChannels>>,
     sync: JoinHandle<()>,
-    rechecker: ActorRef<Rechecker<PostgresRecheckStore>>,
+    rechecker: ActorRef<Rechecker<Lichess, PostgresRecheckStore>>,
 }
 
 impl Games {
@@ -314,7 +316,7 @@ impl Games {
         (config, pool, conversations): (&Config, &PgPool, &Conversations),
         (heltour, lichess, active_leagues): (Heltour, Lichess, watch::Sender<ActiveLeagues>),
         (monitor, token_owner, reporter): (
-            GameMonitor<PostgresFixturesStore, PostgresPublishedEventsStore>,
+            Monitor,
             watch::Receiver<Option<lichess::UserId>>,
             Option<Reporter>,
         ),

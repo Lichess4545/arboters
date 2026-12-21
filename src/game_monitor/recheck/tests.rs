@@ -14,6 +14,7 @@ use crate::game_monitor::{
     FixturesStore, NewFixtures, Period, PostgresFixturesStore, PostgresRecheckStore,
 };
 use crate::http_client;
+use crate::lichess_api::Lichess;
 use crate::testing::{Collector, alice_beat_bob, fixture, league};
 
 const PATIENCE: Duration = Duration::from_secs(5);
@@ -55,7 +56,7 @@ async fn store_round(
 }
 
 struct Rechecking {
-    rechecker: ActorRef<Rechecker<PostgresRecheckStore>>,
+    rechecker: ActorRef<Rechecker<Lichess, PostgresRecheckStore>>,
     games: mpsc::UnboundedReceiver<GameState>,
 }
 

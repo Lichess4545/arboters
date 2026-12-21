@@ -11,22 +11,21 @@ use tokio::sync::{broadcast, watch};
 use tokio_stream::wrappers::WatchStream;
 
 use crate::lichess;
-use crate::lichess_api::Lichess;
 use crate::telemetry::{actor_name, cause_of, listed};
 
 use super::event::{GameChange, GameEvent, MatchedFixture};
 use super::fixtures::{Fixtures, FixturesId, NewFixtures};
 use super::live::Connection;
 use super::{
-    FixturesStore, League, PublishedEventsStore, Recorded, StoreError, StreamConnected,
+    FixturesStore, GameFeeds, League, PublishedEventsStore, Recorded, StoreError, StreamConnected,
     SubmitFixtures,
 };
 
 const GAME_EVENTS_CAPACITY: usize = 16_384;
 
 #[derive(Debug)]
-pub struct GameMonitor<F, P> {
-    lichess: Lichess,
+pub struct GameMonitor<G, F, P> {
+    feeds: G,
     config: lichess::Config,
     fixtures_store: F,
     published_events: P,
@@ -43,17 +42,17 @@ pub struct GameMonitor<F, P> {
 #[derive(Clone, Copy, Debug)]
 struct FixturesEnded(FixturesId);
 
-impl<F: FixturesStore, P: PublishedEventsStore> GameMonitor<F, P> {
+impl<G: GameFeeds, F: FixturesStore, P: PublishedEventsStore> GameMonitor<G, F, P> {
     #[must_use]
     pub fn new(
-        lichess: Lichess,
+        feeds: G,
         config: lichess::Config,
         fixtures_store: F,
         published_events: P,
         connected: Recipient<StreamConnected>,
     ) -> Self {
         Self {
-            lichess,
+            feeds,
             config,
             fixtures_store,
             published_events,
@@ -192,7 +191,7 @@ impl<F: FixturesStore, P: PublishedEventsStore> GameMonitor<F, P> {
             .chunks(users_per_connection.get())
             .map(|chunk| {
                 Connection::open(
-                    self.lichess.clone(),
+                    self.feeds.clone(),
                     chunk.to_vec(),
                     self.config.stream.clone(),
                     games.clone(),
@@ -241,7 +240,7 @@ fn ended_after(
     stream::once(Box::pin(tokio::time::sleep(remaining))).map(move |()| FixturesEnded(id))
 }
 
-impl<F: FixturesStore, P: PublishedEventsStore> Actor for GameMonitor<F, P> {
+impl<G: GameFeeds, F: FixturesStore, P: PublishedEventsStore> Actor for GameMonitor<G, F, P> {
     type Args = (Self, watch::Receiver<Option<lichess::UserId>>);
     type Error = StoreError;
 
@@ -260,7 +259,9 @@ impl<F: FixturesStore, P: PublishedEventsStore> Actor for GameMonitor<F, P> {
     }
 }
 
-impl<F: FixturesStore, P: PublishedEventsStore> Message<SubmitFixtures> for GameMonitor<F, P> {
+impl<G: GameFeeds, F: FixturesStore, P: PublishedEventsStore> Message<SubmitFixtures>
+    for GameMonitor<G, F, P>
+{
     type Reply = Option<FixturesId>;
 
     async fn handle(
@@ -272,8 +273,8 @@ impl<F: FixturesStore, P: PublishedEventsStore> Message<SubmitFixtures> for Game
     }
 }
 
-impl<F: FixturesStore, P: PublishedEventsStore> Message<StreamMessage<FixturesEnded, (), ()>>
-    for GameMonitor<F, P>
+impl<G: GameFeeds, F: FixturesStore, P: PublishedEventsStore>
+    Message<StreamMessage<FixturesEnded, (), ()>> for GameMonitor<G, F, P>
 {
     type Reply = ();
 
@@ -288,8 +289,8 @@ impl<F: FixturesStore, P: PublishedEventsStore> Message<StreamMessage<FixturesEn
     }
 }
 
-impl<F: FixturesStore, P: PublishedEventsStore>
-    Message<StreamMessage<Option<lichess::UserId>, (), ()>> for GameMonitor<F, P>
+impl<G: GameFeeds, F: FixturesStore, P: PublishedEventsStore>
+    Message<StreamMessage<Option<lichess::UserId>, (), ()>> for GameMonitor<G, F, P>
 {
     type Reply = ();
 
@@ -306,7 +307,9 @@ impl<F: FixturesStore, P: PublishedEventsStore>
     }
 }
 
-impl<F: FixturesStore, P: PublishedEventsStore> Message<lichess::GameState> for GameMonitor<F, P> {
+impl<G: GameFeeds, F: FixturesStore, P: PublishedEventsStore> Message<lichess::GameState>
+    for GameMonitor<G, F, P>
+{
     type Reply = ();
 
     async fn handle(&mut self, state: lichess::GameState, _: &mut Context<Self, Self::Reply>) {

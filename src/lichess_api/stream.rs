@@ -2,6 +2,7 @@ use std::fmt;
 use std::pin::Pin;
 use std::time::Duration;
 
+use futures::stream::{self, BoxStream};
 use futures::{Stream, StreamExt, TryStreamExt};
 use reqwest::StatusCode;
 use reqwest::header::CONTENT_TYPE;
@@ -10,6 +11,7 @@ use time::OffsetDateTime;
 use tokio_util::codec::{FramedRead, LinesCodec, LinesCodecError};
 use tokio_util::io::StreamReader;
 
+use crate::game_monitor::{FeedEvent, GameFeeds, LichessError};
 use crate::lichess::{Clock, Color, Game, GameId, GameState, Player, Speed, UserId, Variant};
 
 use super::Lichess;
@@ -17,14 +19,8 @@ use super::status::StatusName;
 
 const GAMES_BY_USERS_PATH: &str = "api/stream/games-by-users";
 
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub enum FeedEvent {
-    Heartbeat,
-    Game(GameState),
-}
-
 #[derive(Debug, thiserror::Error)]
-pub enum FeedError {
+enum FeedError {
     #[error("rate limited by lichess")]
     RateLimited,
     #[error("lichess sent nothing for {0:?}")]
@@ -57,8 +53,38 @@ impl From<GameStreamError> for FeedError {
     }
 }
 
+impl From<FeedError> for LichessError {
+    fn from(error: FeedError) -> Self {
+        match error {
+            FeedError::RateLimited => Self::RateLimited,
+            FeedError::Undecodable { .. } | FeedError::LineTooLong { .. } => {
+                Self::Undecodable(Box::new(error))
+            }
+            FeedError::Inactive(_) | FeedError::Unavailable(_) => {
+                Self::Unavailable(Box::new(error))
+            }
+        }
+    }
+}
+
+impl GameFeeds for Lichess {
+    type Feed = BoxStream<'static, Result<FeedEvent, LichessError>>;
+
+    async fn follow(
+        &self,
+        players: &[UserId],
+        inactivity_timeout: Duration,
+        max_line_bytes: usize,
+    ) -> Result<Self::Feed, LichessError> {
+        let feed = self
+            .stream_games_by_users(players, inactivity_timeout, max_line_bytes)
+            .await?;
+        Ok(feed.events().boxed())
+    }
+}
+
 impl Lichess {
-    pub async fn stream_games_by_users(
+    async fn stream_games_by_users(
         &self,
         user_ids: &[UserId],
         inactivity_timeout: Duration,
@@ -100,7 +126,7 @@ impl Lichess {
 
 type LinesStream = Pin<Box<dyn Stream<Item = Result<String, LinesCodecError>> + Send>>;
 
-pub struct GameFeed {
+struct GameFeed {
     lines: LinesStream,
     inactivity_timeout: Duration,
     max_line_bytes: usize,
@@ -132,7 +158,14 @@ impl GameFeed {
         }
     }
 
-    pub async fn next_event(&mut self) -> Option<Result<FeedEvent, FeedError>> {
+    fn events(self) -> impl Stream<Item = Result<FeedEvent, LichessError>> + Send {
+        stream::unfold(self, |mut feed| async move {
+            let event = feed.next_event().await?;
+            Some((event.map_err(LichessError::from), feed))
+        })
+    }
+
+    async fn next_event(&mut self) -> Option<Result<FeedEvent, FeedError>> {
         let line = match tokio::time::timeout(self.inactivity_timeout, self.lines.next()).await {
             Err(_) => return Some(Err(FeedError::Inactive(self.inactivity_timeout))),
             Ok(None) => return None,
