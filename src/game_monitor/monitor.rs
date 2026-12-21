@@ -2,8 +2,9 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::num::NonZeroUsize;
 use std::time::Duration;
 
+use futures::{Stream, StreamExt, stream};
 use kameo::Actor;
-use kameo::actor::{ActorRef, Recipient, WeakActorRef};
+use kameo::actor::{ActorRef, Recipient};
 use kameo::message::{Context, Message, StreamMessage};
 use time::OffsetDateTime;
 use tokio::sync::{broadcast, watch};
@@ -104,7 +105,9 @@ impl<F: FixturesStore, P: PublishedEventsStore> GameMonitor<F, P> {
     }
 
     fn activate(&mut self, fixtures: Fixtures, monitor: &ActorRef<Self>) {
-        complete_when_ended(&fixtures, monitor.downgrade());
+        if let Some(remaining) = fixtures.time_until_ended(OffsetDateTime::now_utc()) {
+            monitor.attach_stream(ended_after(remaining, fixtures.id), (), ());
+        }
         self.active.insert(fixtures.league.clone(), fixtures);
         self.publish_active_fixtures();
     }
@@ -217,27 +220,11 @@ impl<F: FixturesStore, P: PublishedEventsStore> GameMonitor<F, P> {
     }
 }
 
-fn complete_when_ended<F: FixturesStore, P: PublishedEventsStore>(
-    fixtures: &Fixtures,
-    monitor: WeakActorRef<GameMonitor<F, P>>,
-) {
-    let Some(ends) = fixtures.period.ends else {
-        return;
-    };
-    let id = fixtures.id;
-    let remaining = Duration::try_from(ends - OffsetDateTime::now_utc()).unwrap_or_default();
-    #[expect(
-        clippy::disallowed_methods,
-        reason = "known deviation, detached timer tasks: they tell their own actor through a weak reference: agents/architecture/known-deviations.md"
-    )]
-    tokio::spawn(async move {
-        tokio::time::sleep(remaining).await;
-        if let Some(monitor) = monitor.upgrade()
-            && monitor.tell(FixturesEnded(id)).await.is_err()
-        {
-            tracing::debug!(fixtures_id = %id, "game monitor stopped before the fixtures ended");
-        }
-    });
+fn ended_after(
+    remaining: Duration,
+    id: FixturesId,
+) -> impl Stream<Item = FixturesEnded> + Send + Unpin + 'static {
+    stream::once(Box::pin(tokio::time::sleep(remaining))).map(move |()| FixturesEnded(id))
 }
 
 impl<F: FixturesStore, P: PublishedEventsStore> Actor for GameMonitor<F, P> {
@@ -284,15 +271,19 @@ impl<F: FixturesStore, P: PublishedEventsStore> Message<SubmitFixtures> for Game
     }
 }
 
-impl<F: FixturesStore, P: PublishedEventsStore> Message<FixturesEnded> for GameMonitor<F, P> {
+impl<F: FixturesStore, P: PublishedEventsStore> Message<StreamMessage<FixturesEnded, (), ()>>
+    for GameMonitor<F, P>
+{
     type Reply = ();
 
     async fn handle(
         &mut self,
-        FixturesEnded(id): FixturesEnded,
+        ended: StreamMessage<FixturesEnded, (), ()>,
         ctx: &mut Context<Self, Self::Reply>,
     ) {
-        self.complete(id, ctx.actor_ref()).await;
+        if let StreamMessage::Next(FixturesEnded(id)) = ended {
+            self.complete(id, ctx.actor_ref()).await;
+        }
     }
 }
 

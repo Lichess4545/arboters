@@ -1,4 +1,5 @@
 use std::collections::BTreeSet;
+use std::time::Duration;
 
 use nutype::nutype;
 use time::OffsetDateTime;
@@ -126,6 +127,11 @@ impl Fixtures {
     #[must_use]
     pub fn played_since(&self) -> OffsetDateTime {
         self.period.starts.unwrap_or(self.stored_at)
+    }
+
+    pub(super) fn time_until_ended(&self, now: OffsetDateTime) -> Option<Duration> {
+        let ends = self.period.ends?;
+        Some(Duration::try_from(ends - now).unwrap_or_default())
     }
 
     pub(super) fn has_the_games_and_period_of(&self, new: &NewFixtures) -> bool {
