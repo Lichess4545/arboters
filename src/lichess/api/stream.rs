@@ -6,6 +6,7 @@ use futures::{Stream, StreamExt, TryStreamExt};
 use reqwest::StatusCode;
 use reqwest::header::CONTENT_TYPE;
 use serde::Deserialize;
+use time::OffsetDateTime;
 use tokio_util::codec::{FramedRead, LinesCodec, LinesCodecError};
 use tokio_util::io::StreamReader;
 
@@ -167,6 +168,12 @@ struct StreamedGame {
     status_name: StatusName,
     players: StreamedPlayers,
     winner: Option<Color>,
+    #[serde(
+        rename = "createdAt",
+        default,
+        with = "time::serde::timestamp::milliseconds::option"
+    )]
+    created_at: Option<OffsetDateTime>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -205,6 +212,7 @@ fn decode(line: &str) -> Result<GameState, serde_json::Error> {
             rated: game.rated,
             variant: game.variant,
             clock: game.clock,
+            created_at: game.created_at,
         },
     })
 }

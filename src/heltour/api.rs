@@ -162,6 +162,12 @@ struct RoundPairingsAnswer {
 #[derive(Deserialize)]
 struct PairingAnswer {
     players: PlayersAnswer,
+    #[serde(
+        rename = "scheduledAt",
+        default,
+        with = "time::serde::timestamp::milliseconds::option"
+    )]
+    scheduled: Option<OffsetDateTime>,
 }
 
 #[derive(Deserialize)]
@@ -185,6 +191,7 @@ impl PairingAnswer {
         Some(Pairing {
             white: self.players.white.user?.id,
             black: self.players.black.user?.id,
+            scheduled: self.scheduled,
         })
     }
 }
@@ -259,6 +266,22 @@ impl Heltour {
             });
         }
         Ok(current)
+    }
+
+    pub async fn scheduled_time(
+        &self,
+        league: &league::Tag,
+        players: [&lichess::UserId; 2],
+        timeout: Duration,
+    ) -> Result<Option<OffsetDateTime>, ReadError> {
+        let rounds = self
+            .current_rounds(league, OffsetDateTime::now_utc(), timeout)
+            .await?;
+        Ok(rounds
+            .iter()
+            .flat_map(|round| &round.pairings)
+            .find(|pairing| players.contains(&&pairing.white) && players.contains(&&pairing.black))
+            .and_then(|pairing| pairing.scheduled))
     }
 
     async fn active_rounds(
@@ -413,6 +436,7 @@ fn oriented(schedule: &PairingSchedule, reversed: bool) -> Pairing {
     Pairing {
         white: white.clone(),
         black: black.clone(),
+        scheduled: Some(schedule.at),
     }
 }
 

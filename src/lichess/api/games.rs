@@ -98,6 +98,12 @@ struct ExportedGame {
     status: StatusName,
     players: ExportedPlayers,
     winner: Option<Color>,
+    #[serde(
+        rename = "createdAt",
+        default,
+        with = "time::serde::timestamp::milliseconds::option"
+    )]
+    created_at: Option<OffsetDateTime>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -140,6 +146,7 @@ impl TryFrom<ExportedGame> for GameState {
                 rated: game.rated,
                 variant: game.variant,
                 clock: game.clock,
+                created_at: game.created_at,
             },
         })
     }

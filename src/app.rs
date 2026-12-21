@@ -26,7 +26,7 @@ use crate::game_monitor::{
 use crate::health::{Health, HealthCheck};
 use crate::heltour::{self, ActiveLeagues, Heltour};
 use crate::league_channels::{LeagueChannelCommands, PostgresLeagueChannels};
-use crate::league_games::Reporter;
+use crate::league_games::{GameReport, Reporter};
 use crate::lichess;
 use crate::responses::{PostgresResponses, Responder, ResponseCommands};
 use crate::scheduling::Scheduler;
@@ -88,7 +88,9 @@ pub async fn run(config: Config) -> anyhow::Result<()> {
         status.clone().recipient(),
     );
     let notifier = Notifier::new(subscriptions.clone(), messenger.clone(), lichess.clone());
-    let subscribing = Subscribing::start(subscription_commands, notifier, monitor.events()).await;
+    let reporter = reporter(&config, &heltour, &active_leagues);
+    let news = (monitor.events(), reporter.as_ref().map(Reporter::reports));
+    let subscribing = Subscribing::start(subscription_commands, notifier, news).await;
     let scheduling = Scheduling::start(
         scheduler,
         (&conversations, &subscribing),
@@ -101,10 +103,8 @@ pub async fn run(config: Config) -> anyhow::Result<()> {
     let account_pages = account_pages(&config, &pool, &accounts, &lichess_api, &active_leagues);
     let mut games = Games::start(
         &config,
-        heltour,
-        lichess_api,
-        (monitor, health.clone()),
-        active_leagues,
+        (heltour, lichess_api, active_leagues),
+        (monitor, health.clone(), reporter),
     )
     .await;
 
@@ -139,6 +139,22 @@ pub async fn run(config: Config) -> anyhow::Result<()> {
     let http_exit = http_server.stop().await;
 
     exit_with(down, http_exit)
+}
+
+fn reporter(
+    config: &Config,
+    heltour: &Heltour,
+    active_leagues: &watch::Sender<ActiveLeagues>,
+) -> Option<Reporter> {
+    if !config.league_games.report {
+        tracing::info!("reports to Heltour are off");
+        return None;
+    }
+    Some(Reporter::new(
+        heltour.clone(),
+        config.lichess.base_url.clone(),
+        active_leagues.subscribe(),
+    ))
 }
 
 fn lichess_api(config: &lichess::Config, http: &reqwest::Client) -> reqwest::Result<lichess::Api> {
@@ -263,25 +279,17 @@ struct Games {
 impl Games {
     async fn start(
         config: &Config,
-        heltour: Heltour,
-        lichess: lichess::Api,
-        (monitor, health): (
+        (heltour, lichess, active_leagues): (Heltour, lichess::Api, watch::Sender<ActiveLeagues>),
+        (monitor, health, reporter): (
             GameMonitor<PostgresFixturesStore, PostgresPublishedEventsStore>,
             watch::Receiver<Option<Health>>,
+            Option<Reporter>,
         ),
-        active_leagues: watch::Sender<ActiveLeagues>,
     ) -> Self {
-        let reporter = if config.league_games.report {
-            let reporter = Reporter::spawn((
-                Reporter::new(heltour.clone(), config.lichess.base_url.clone()),
-                monitor.events(),
-            ));
+        let reporter = reporter.map(|reporter| Reporter::spawn((reporter, monitor.events())));
+        if let Some(reporter) = &reporter {
             reporter.wait_for_startup().await;
-            Some(reporter)
-        } else {
-            tracing::info!("reports to Heltour are off");
-            None
-        };
+        }
         let active_fixtures = monitor.active_fixtures();
         let monitor = GameMonitor::spawn((monitor, health));
         monitor.wait_for_startup().await;
@@ -647,9 +655,12 @@ impl Subscribing {
     async fn start(
         commands: ActorRef<SubscriptionCommands<PostgresSubscriptions>>,
         notifier: Notifier<PostgresSubscriptions, ZulipMessenger>,
-        events: broadcast::Receiver<GameEvent>,
+        (events, reports): (
+            broadcast::Receiver<GameEvent>,
+            Option<broadcast::Receiver<GameReport>>,
+        ),
     ) -> Self {
-        let notifier = Notifier::spawn((notifier, events));
+        let notifier = Notifier::spawn((notifier, events, reports));
         notifier.wait_for_startup().await;
         Self { commands, notifier }
     }

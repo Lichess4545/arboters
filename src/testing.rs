@@ -59,6 +59,7 @@ pub fn alice_vs_bob(id: &str) -> Game {
         rated: true,
         variant: Variant::Standard,
         clock: None,
+        created_at: None,
     }
 }
 
@@ -72,6 +73,7 @@ pub fn alice_beat_bob() -> GameState {
             white: rated("alice", 1900),
             black: rated("bob", 1850),
             clock: Some(CLASSICAL_CLOCK),
+            created_at: Some(time::macros::datetime!(2026-11-02 18:30 UTC)),
             ..alice_vs_bob("g1")
         },
         status: GameStatus::Mate {
