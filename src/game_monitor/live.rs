@@ -1,3 +1,5 @@
+use std::time::Duration;
+
 use backon::{BackoffBuilder, ExponentialBackoff, ExponentialBuilder};
 use kameo::actor::{Recipient, WeakRecipient};
 use tokio::task::JoinHandle;
@@ -20,12 +22,19 @@ impl Connection {
         games: WeakRecipient<GameState>,
         connected: Recipient<StreamConnected>,
     ) -> Self {
+        let watching = Watching {
+            lichess,
+            user_ids,
+            config,
+            games,
+            connected,
+        };
         Self {
             #[expect(
                 clippy::disallowed_methods,
                 reason = "an actor that needs a task for a stream or a socket owns the task's `JoinHandle` and ends the task when it stops: agents/actors/long-running-work.md"
             )]
-            task: tokio::spawn(supervise(lichess, user_ids, config, games, connected)),
+            task: tokio::spawn(watching.supervise()),
         }
     }
 }
@@ -42,63 +51,95 @@ enum Relay {
     ObserverGone,
 }
 
-async fn supervise(
+struct Watching {
     lichess: lichess::Api,
     user_ids: Vec<lichess::UserId>,
     config: lichess::StreamConfig,
     games: WeakRecipient<GameState>,
     connected: Recipient<StreamConnected>,
-) {
-    let reconnect_delays = ExponentialBuilder::new()
-        .with_min_delay(config.initial_backoff)
-        .with_max_delay(config.max_backoff)
-        .without_max_times();
-    let mut upcoming_delays = reconnect_delays.build();
-    loop {
-        let failure = match lichess
-            .stream_games_by_users(&user_ids, config.inactivity_timeout, config.max_line_bytes)
-            .await
-        {
+}
+
+impl Watching {
+    async fn supervise(self) {
+        let reconnect_delays = self.reconnect_delays();
+        let mut upcoming_delays = reconnect_delays.build();
+        loop {
+            let failure = match self
+                .connect_and_relay(reconnect_delays, &mut upcoming_delays)
+                .await
+            {
+                Relay::ObserverGone => return,
+                Relay::Ended => None,
+                Relay::Failed(error) => Some(error),
+            };
+            let delay = self.delay_after(failure.as_ref(), upcoming_delays.next());
+            self.log_reconnect(failure.as_ref(), delay);
+            tokio::time::sleep(delay).await;
+        }
+    }
+
+    const fn reconnect_delays(&self) -> ExponentialBuilder {
+        ExponentialBuilder::new()
+            .with_min_delay(self.config.initial_backoff)
+            .with_max_delay(self.config.max_backoff)
+            .without_max_times()
+    }
+
+    async fn connect_and_relay(
+        &self,
+        reconnect_delays: ExponentialBuilder,
+        upcoming_delays: &mut ExponentialBackoff,
+    ) -> Relay {
+        let connected = self
+            .lichess
+            .stream_games_by_users(
+                &self.user_ids,
+                self.config.inactivity_timeout,
+                self.config.max_line_bytes,
+            )
+            .await;
+        match connected {
             Ok(feed) => {
-                tracing::info!(watched_users = user_ids.len(), "game feed connected");
-                let report = StreamConnected {
-                    players: user_ids.len(),
-                };
-                if connected.tell(report).await.is_err() {
-                    tracing::warn!(
-                        watched_users = user_ids.len(),
-                        "stream connection listener is not running"
-                    );
-                }
-                match relay(feed, &games, reconnect_delays, &mut upcoming_delays).await {
-                    Relay::ObserverGone => return,
-                    Relay::Ended => None,
-                    Relay::Failed(error) => Some(error),
-                }
+                self.report_connected().await;
+                relay(feed, &self.games, reconnect_delays, upcoming_delays).await
             }
-            Err(error) => Some(error),
+            Err(error) => Relay::Failed(error),
+        }
+    }
+
+    async fn report_connected(&self) {
+        let watched_users = self.user_ids.len();
+        tracing::info!(watched_users, "game feed connected");
+        let report = StreamConnected {
+            players: watched_users,
         };
-        let delay = upcoming_delays.next().unwrap_or(config.max_backoff);
-        let delay = match failure {
-            Some(FeedError::RateLimited) => delay.max(config.rate_limit_backoff),
+        if self.connected.tell(report).await.is_err() {
+            tracing::warn!(watched_users, "stream connection listener is not running");
+        }
+    }
+
+    fn delay_after(&self, failure: Option<&FeedError>, backoff: Option<Duration>) -> Duration {
+        let delay = backoff.unwrap_or(self.config.max_backoff);
+        match failure {
+            Some(FeedError::RateLimited) => delay.max(self.config.rate_limit_backoff),
             _ => delay,
-        };
-        match &failure {
+        }
+    }
+
+    fn log_reconnect(&self, failure: Option<&FeedError>, delay: Duration) {
+        let retry_in_seconds = delay.as_secs_f64();
+        let watched_users = self.user_ids.len();
+        match failure {
             Some(error @ (FeedError::Undecodable { .. } | FeedError::LineTooLong { .. })) => {
-                tracing::error!(error = %error, error.cause = cause_of(error), retry_in_seconds = delay.as_secs_f64(), watched_users = user_ids.len(), "could not read the game feed");
+                tracing::error!(error = %error, error.cause = cause_of(error), retry_in_seconds, watched_users, "could not read the game feed");
             }
             Some(error) => {
-                tracing::warn!(error = %error, error.cause = cause_of(error), retry_in_seconds = delay.as_secs_f64(), watched_users = user_ids.len(), "game feed failed");
+                tracing::warn!(error = %error, error.cause = cause_of(error), retry_in_seconds, watched_users, "game feed failed");
             }
             None => {
-                tracing::info!(
-                    retry_in_seconds = delay.as_secs_f64(),
-                    watched_users = user_ids.len(),
-                    "game feed ended"
-                );
+                tracing::info!(retry_in_seconds, watched_users, "game feed ended");
             }
         }
-        tokio::time::sleep(delay).await;
     }
 }
 
