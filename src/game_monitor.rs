@@ -6,8 +6,6 @@ mod monitor;
 pub mod recheck;
 mod stores;
 
-use std::collections::{BTreeMap, BTreeSet};
-
 use futures::Stream;
 use tokio::sync::{broadcast, oneshot};
 use tokio_stream::StreamExt;
@@ -57,15 +55,6 @@ pub struct SubmitFixtures {
     pub fixtures: NewFixtures,
     pub stored: oneshot::Sender<FixturesId>,
 }
-
-#[derive(Debug)]
-pub struct FindCurrentFixtures {
-    pub leagues: BTreeSet<League>,
-    pub found: oneshot::Sender<CurrentFixtures>,
-}
-
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub struct CurrentFixtures(pub BTreeMap<League, FixturesId>);
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct StreamConnected {

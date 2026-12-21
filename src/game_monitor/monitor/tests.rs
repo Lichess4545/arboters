@@ -139,18 +139,6 @@ impl Harness {
         self.submit(fixtures_among("team4545", &names)).await
     }
 
-    async fn current(&self, keys: &[&str]) -> CurrentFixtures {
-        let (found, current) = oneshot::channel();
-        self.monitor
-            .tell(FindCurrentFixtures {
-                leagues: keys.iter().map(|key| league("heltour", key)).collect(),
-                found,
-            })
-            .await
-            .unwrap();
-        current.await.unwrap()
-    }
-
     async fn hand_over(&self, state: lichess::GameState) {
         self.monitor.tell(state).await.unwrap();
     }
@@ -468,13 +456,10 @@ async fn ended_fixtures_are_no_longer_published_as_active(pool: PgPool) {
 }
 
 #[sqlx::test]
-async fn only_asked_leagues_with_active_fixtures_are_found(pool: PgPool) {
-    let harness = harness(pool, config()).await;
+async fn fixtures_that_have_already_ended_are_completed_at_once(pool: PgPool) {
+    let mut harness = harness(pool, config()).await;
     let team = harness
         .submit(fixtures_of("team4545", &[("alice", "bob")]))
-        .await;
-    harness
-        .submit(fixtures_of("lonewolf", &[("carol", "dave")]))
         .await;
     harness
         .submit(ending_in(
@@ -482,18 +467,15 @@ async fn only_asked_leagues_with_active_fixtures_are_found(pool: PgPool) {
             -time::Duration::minutes(1),
         ))
         .await;
-    tokio::time::timeout(Duration::from_secs(5), async {
-        while harness.current(&["chess960"]).await != CurrentFixtures::default() {
-            tokio::time::sleep(Duration::from_millis(5)).await;
-        }
-    })
-    .await
-    .expect("the ended chess960 fixtures complete");
 
-    assert_eq!(
-        harness.current(&["team4545", "chess960", "blitz"]).await,
-        CurrentFixtures(BTreeMap::from([(league("heltour", "team4545"), team)]))
-    );
+    let only_the_team = harness
+        .active_fixtures
+        .wait_for(|active| active.iter().map(|fixtures| fixtures.id).eq([team]));
+    tokio::time::timeout(Duration::from_secs(5), only_the_team)
+        .await
+        .expect("the ended chess960 fixtures complete")
+        .unwrap();
+    assert_eq!(harness.active_ids().await, [team]);
 }
 
 #[sqlx::test]

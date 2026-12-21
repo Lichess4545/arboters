@@ -17,8 +17,8 @@ use super::event::{GameChange, GameEvent, MatchedFixture};
 use super::fixtures::{Fixtures, FixturesId, NewFixtures};
 use super::live::Connection;
 use super::{
-    CurrentFixtures, FindCurrentFixtures, FixturesStore, League, PublishedEventsStore, Recorded,
-    StoreError, StreamConnected, SubmitFixtures,
+    FixturesStore, League, PublishedEventsStore, Recorded, StoreError, StreamConnected,
+    SubmitFixtures,
 };
 
 const GAME_EVENTS_CAPACITY: usize = 16_384;
@@ -133,16 +133,6 @@ impl<F: FixturesStore, P: PublishedEventsStore> GameMonitor<F, P> {
             .values()
             .find(|fixtures| fixtures.id == id)
             .map(|fixtures| fixtures.league.clone())
-    }
-
-    fn current_fixtures_of(&self, leagues: &BTreeSet<League>) -> CurrentFixtures {
-        CurrentFixtures(
-            self.active
-                .iter()
-                .filter(|(league, _)| leagues.contains(*league))
-                .map(|(league, fixtures)| (league.clone(), fixtures.id))
-                .collect(),
-        )
     }
 
     fn fixtures_played_in(&self, game: &lichess::Game) -> Vec<MatchedFixture> {
@@ -296,21 +286,6 @@ impl<F: FixturesStore, P: PublishedEventsStore> Message<SubmitFixtures> for Game
         if stored.send(id).is_err() {
             tracing::debug!(fixtures_id = %id, league_source = %league.source, league_key = %league.key, "no one waits for the stored fixtures");
         }
-    }
-}
-
-impl<F: FixturesStore, P: PublishedEventsStore> Message<FindCurrentFixtures> for GameMonitor<F, P> {
-    type Reply = ();
-
-    fn handle(
-        &mut self,
-        FindCurrentFixtures { leagues, found }: FindCurrentFixtures,
-        _: &mut Context<Self, Self::Reply>,
-    ) -> impl Future<Output = Self::Reply> + Send {
-        if found.send(self.current_fixtures_of(&leagues)).is_err() {
-            tracing::debug!("no one waits for the current fixtures");
-        }
-        std::future::ready(())
     }
 }
 
