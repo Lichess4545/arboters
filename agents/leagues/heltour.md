@@ -7,4 +7,4 @@ It contains: what heltour decides, what is our data, and when to add an endpoint
 - Heltour decides about its own records, such as whether a pairing still needs a game. Arboters reports a valid game's link and result, and heltour decides whether the pairing takes them.
 - What heltour does not know, such as which Zulip channels take a league's game links, or a league's account rules, is data in our database.
 
-All heltour requests live in `heltour/api.rs`: [external calls](../architecture/external-calls.md).
+All heltour requests live in the heltour adapter: [external calls](../architecture/external-calls.md).

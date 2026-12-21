@@ -11,4 +11,4 @@ It contains: `tracing`, OTLP export, the JSON log shape, errors, and actor spans
 - Log an error as `error = %error, error.cause = telemetry::cause_of(&error)`. `cause_of` writes the error's sources, joined by `: `, and leaves the field out when there are none. Never log an error with `?`: its `Debug` is not for people, and an `Option` shows as `Some(...)`.
 - Log a duration as a number of seconds, `retry_in_seconds = delay.as_secs_f64()`, never as `?delay`.
 - Log several values of one kind, such as a game's leagues, with `telemetry::listed`.
-- Every actor names itself with `fn name() -> &'static str { actor_name::<Self>() }` in its `impl Actor`, so kameo's `actor.handle_message` span shows `GameMonitor`, not its full generic type.
+- Every actor names itself with `fn name() -> &'static str { actor_name::<Self>() }` in its `impl Actor`, so kameo's `actor.handle_message` span shows the actor's name, not its full generic type.

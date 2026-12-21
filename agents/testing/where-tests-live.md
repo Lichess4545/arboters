@@ -7,6 +7,6 @@ It contains: where tests go and how they are declared.
 - Public API gets doc tests.
 - Every other test goes in `foo/tests.rs`, declared in `foo.rs` with `#[cfg(test)] mod tests;`.
 - Never write an inline `mod tests { ... }` block.
-- What the tests share (Lichess users, league tags, fixtures, the `Collector` actor) lives in `src/testing.rs`.
+- What the tests share lives in `src/testing.rs`.
 
 Enforced by `tests/architecture/main.rs`.
