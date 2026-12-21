@@ -11,7 +11,9 @@ pub(crate) mod spelling;
 mod user;
 
 pub use confirmation::{CommandReply, Confirm, Proposal, Proposer, Replied};
-pub use conversation::{ChannelName, ChatUserId, Conversation, TopicName, TopicNameError};
+pub use conversation::{
+    ChannelId, ChannelName, ChatUserId, Conversation, TopicName, TopicNameError,
+};
 pub use email::Email;
 pub use incoming::{CommandText, IncomingMessage, Revision, Role};
 pub use joined::{JoinAnnounced, Joined, WatchJoinAnnouncements, WatchJoins};

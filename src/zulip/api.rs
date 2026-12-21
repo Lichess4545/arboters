@@ -8,8 +8,8 @@ use serde::{Deserialize, Deserializer};
 use url::Url;
 
 use crate::chat::{
-    ChannelName, ChatUserId, Conversation, Email, Emoji, FullName, MessageId, MessageText,
-    OutgoingMessage, Role, TopicName,
+    ChannelId, ChannelName, ChatUserId, Conversation, Email, Emoji, FullName, MessageId,
+    MessageText, OutgoingMessage, Role, TopicName,
 };
 use crate::telemetry::cause_of;
 use crate::telemetry::metrics::measured;
@@ -87,9 +87,6 @@ pub struct QueueId(String);
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Deserialize)]
 pub struct EventId(i64);
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize)]
-pub struct ChannelId(u64);
 
 #[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
 pub struct Queue {
