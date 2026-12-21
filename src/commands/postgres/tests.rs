@@ -1,7 +1,7 @@
 use serde_json::json;
 
 use super::*;
-use crate::chat::Proposer;
+use crate::commands::Proposer;
 
 const REPLY: MessageId = MessageId(5000);
 const ALICE: ChatUserId = ChatUserId(23);

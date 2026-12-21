@@ -9,10 +9,10 @@ use kameo::message::{Context, Message};
 use tokio::task::JoinHandle;
 
 use crate::chat::{
-    ChatUser, ChatUserId, CommandReply, CommandText, Confirm, Conversation, FullName,
-    IncomingMessage, Joined, MessageId, MessageText, OutgoingMessage, Overhear, OverheardMessage,
-    Replied, Revision, Role, WatchJoins,
+    ChatUser, ChatUserId, CommandText, Conversation, FullName, IncomingMessage, Joined, MessageId,
+    MessageText, OutgoingMessage, Overhear, OverheardMessage, Revision, Role, WatchJoins,
 };
+use crate::commands::{CommandReply, Confirm, Replied};
 use crate::telemetry::{actor_name, cause_of};
 
 use super::api::{Api, ApiError, Bot, Delivery, Edit, Event, Flag, Person, Place, Reaction};

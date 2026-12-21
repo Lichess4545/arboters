@@ -14,7 +14,8 @@ use tokio::net::TcpListener;
 use tokio::sync::{Mutex, mpsc};
 
 use super::*;
-use crate::chat::{ChannelName, ChatUser, Email, FullName, Proposal, Proposer, Role, TopicName};
+use crate::chat::{ChannelName, ChatUser, Email, FullName, Role, TopicName};
+use crate::commands::{Proposal, Proposer};
 use crate::game_monitor::http_client;
 use crate::zulip::BotEmail;
 

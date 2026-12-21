@@ -10,20 +10,20 @@ use serde::Serialize;
 use serde::de::DeserializeOwned;
 
 use crate::chat::spelling::{Found, closest};
-use crate::chat::{
-    CommandReply, Confirm, IncomingMessage, OutgoingMessage, Proposal, Proposer, Replied, Role,
-};
+use crate::chat::{IncomingMessage, OutgoingMessage, Role};
 use crate::telemetry::{actor_name, cause_of};
 
 mod config;
 mod confirmations;
 mod postgres;
 mod proposing;
+mod reply;
 
 pub use config::Config;
 pub use confirmations::{Confirmations, ConfirmationsError};
 pub use postgres::PostgresConfirmations;
 pub use proposing::Confirmed;
+pub use reply::{CommandReply, Confirm, Proposal, Proposer, Replied};
 
 use proposing::ProposingDomain;
 

@@ -1,9 +1,7 @@
 use kameo::Reply;
 use serde::{Deserialize, Serialize};
 
-use super::conversation::ChatUserId;
-use super::message::MessageId;
-use super::outgoing::OutgoingMessage;
+use crate::chat::{ChatUserId, MessageId, OutgoingMessage};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Proposer(pub &'static str);
