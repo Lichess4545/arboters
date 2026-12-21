@@ -1,6 +1,5 @@
 use std::collections::{BTreeMap, BTreeSet};
 
-use crate::chat::ChatUserId;
 use crate::game_monitor::League;
 use crate::lichess;
 
@@ -67,38 +66,40 @@ impl Row {
         }
     }
 
-    fn new_link(&self, account: &lichess::UserId) -> NewLink {
+    fn link(&self, account: &lichess::UserId) -> Link {
         match self {
-            Self::Shared { .. } => NewLink::Shared(account.clone()),
-            Self::Separate { league, .. } => NewLink::Separate(league.clone(), account.clone()),
+            Self::Shared { .. } => Link::Shared(account.clone()),
+            Self::Separate { league, .. } => Link::Separate(league.clone(), account.clone()),
         }
     }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub enum NewLink {
+pub enum Link {
     Shared(lichess::UserId),
     Separate(NamedLeague, lichess::UserId),
 }
 
-impl NewLink {
+impl Link {
     #[must_use]
     pub const fn account(&self) -> &lichess::UserId {
         match self {
             Self::Shared(account) | Self::Separate(_, account) => account,
         }
     }
-}
 
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct OwnedAccount {
-    pub account: lichess::UserId,
-    pub owner: ChatUserId,
+    #[must_use]
+    pub const fn on_league_site(&self) -> Option<&lichess::UserId> {
+        match self {
+            Self::Shared(account) => Some(account),
+            Self::Separate(..) => None,
+        }
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum LinkOutcome {
-    Linked(NewLink),
+    Linked(Link),
     AlreadyLinked,
     NotOffered,
     OwnedByAnother,
@@ -109,7 +110,7 @@ pub enum LinkOutcome {
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum UnlinkOutcome {
-    Unlinked { freed: Option<lichess::UserId> },
+    Unlinked(Link),
     Forbidden,
     NotLinked,
 }
@@ -149,7 +150,7 @@ impl Links {
                 LinkOutcome::NotOffered
             }
             (Holding::Empty { .. }, Choice::Use(account) | Choice::SignedInAs(account)) => {
-                LinkOutcome::Linked(row.new_link(account))
+                LinkOutcome::Linked(row.link(account))
             }
         }
     }
@@ -163,19 +164,25 @@ impl Links {
     }
 
     #[must_use]
+    pub const fn on_league_site(&self) -> Option<&lichess::UserId> {
+        self.shared.as_ref()
+    }
+
+    #[must_use]
     pub fn unlink(&self, slot: &Slot, rules: &LeagueRules, open: &[NamedLeague]) -> UnlinkOutcome {
-        match self.row(slot, rules, open).as_ref().map(Row::holding) {
-            Some(Holding::Linked {
+        let Some(row) = self.row(slot, rules, open) else {
+            return UnlinkOutcome::NotLinked;
+        };
+        match row.holding() {
+            Holding::Linked {
                 account,
                 unlinking: Unlinking::Allowed,
-            }) => UnlinkOutcome::Unlinked {
-                freed: self.freed_by_unlinking(account),
-            },
-            Some(Holding::Linked {
+            } => UnlinkOutcome::Unlinked(row.link(account)),
+            Holding::Linked {
                 unlinking: Unlinking::Forbidden,
                 ..
-            }) => UnlinkOutcome::Forbidden,
-            Some(Holding::Empty { .. }) | None => UnlinkOutcome::NotLinked,
+            } => UnlinkOutcome::Forbidden,
+            Holding::Empty { .. } => UnlinkOutcome::NotLinked,
         }
     }
 
@@ -255,10 +262,5 @@ impl Links {
     #[must_use]
     pub fn accounts(&self) -> BTreeSet<lichess::UserId> {
         self.linked().cloned().collect()
-    }
-
-    fn freed_by_unlinking(&self, account: &lichess::UserId) -> Option<lichess::UserId> {
-        let links = self.linked().filter(|linked| *linked == account).count();
-        (links == 1).then(|| account.clone())
     }
 }

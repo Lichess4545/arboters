@@ -632,7 +632,7 @@ async fn account_cell_while(pool: &PgPool, league_site: LeagueSite) -> (String, 
 }
 
 #[sqlx::test]
-async fn each_linked_account_shows_its_league_site_status(pool: PgPool) {
+async fn the_shared_account_shows_its_league_site_status(pool: PgPool) {
     for (league_site, status) in [
         (
             LeagueSite::Linked,
@@ -658,6 +658,32 @@ async fn each_linked_account_shows_its_league_site_status(pool: PgPool) {
             "{league_site:?}: {body}"
         );
     }
+}
+
+#[sqlx::test]
+async fn a_separate_leagues_account_shows_no_league_site_status_even_when_it_is_the_shared_one(
+    pool: PgPool,
+) {
+    let site = site_while(&pool, LeagueSite::Linked).await;
+    blindfold_separate(&pool).await;
+    link(&pool, ALICE, &Slot::Shared, "alice", &site.open_leagues).await;
+    link(
+        &pool,
+        ALICE,
+        &Slot::Separate(blindfold().league),
+        "alice",
+        &site.open_leagues,
+    )
+    .await;
+    let token = site.open_page().await;
+
+    let body = site.get(&format!("/accounts/{token}")).await.body;
+
+    assert_eq!(
+        body.matches("Linked on the league site").count(),
+        1,
+        "{body}"
+    );
 }
 
 #[sqlx::test]

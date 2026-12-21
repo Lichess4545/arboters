@@ -30,9 +30,7 @@ pub use config::{Config, PublicUrl};
 pub use league::{LeagueAccount, LeagueName, NamedLeague, OpenLeagues};
 pub use linker::Linker;
 pub use linking::{AccountsPage, Linking};
-pub use links::{
-    Choice, Holding, LinkOutcome, Links, NewLink, OwnedAccount, Row, Slot, UnlinkOutcome,
-};
+pub use links::{Choice, Holding, Link, LinkOutcome, Links, Row, Slot, UnlinkOutcome};
 pub use login::Login;
 pub use page::Pages;
 pub use page_link::{PageLink, PageLinks, PageToken};
@@ -91,7 +89,9 @@ pub trait Accounts: Clone + Send + Sync + 'static {
         state: &lichess::State,
     ) -> impl Future<Output = Result<Option<Login>, AccountsError>> + Send;
 
-    fn owners(&self) -> impl Future<Output = Result<Vec<OwnedAccount>, AccountsError>> + Send;
+    fn shared_account_owners(
+        &self,
+    ) -> impl Future<Output = Result<Vec<ChatUserId>, AccountsError>> + Send;
 
     fn rules(&self) -> impl Future<Output = Result<LeagueRules, AccountsError>> + Send;
 
