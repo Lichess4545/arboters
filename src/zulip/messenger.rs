@@ -30,6 +30,10 @@ impl ZulipMessenger {
     pub async fn edit(&self, id: MessageId, message: &OutgoingMessage) -> Result<(), ApiError> {
         self.api.edit_message(id, message).await
     }
+
+    pub(super) const fn api(&self) -> &Api {
+        &self.api
+    }
 }
 
 impl Messenger for ZulipMessenger {
