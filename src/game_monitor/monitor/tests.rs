@@ -20,7 +20,6 @@ use crate::game_monitor::{
     Decision, GameChange, Period, PostgresFixturesStore, PostgresPublishedEventsStore,
     StreamConnected, Win, http_client, http_client_without_redirects,
 };
-use crate::health::{Recovery, Unavailable};
 use crate::lichess::{Game, GameId, GameStatus};
 use crate::testing::{Collector, alice_vs_bob, fixture, league, player, user_id, user_ids};
 
@@ -121,7 +120,7 @@ struct Harness {
     events: broadcast::Receiver<GameEvent>,
     active_fixtures: watch::Receiver<Vec<Fixtures>>,
     connections: mpsc::UnboundedReceiver<StreamConnected>,
-    health: watch::Sender<Option<Health>>,
+    token_owner: watch::Sender<Option<lichess::UserId>>,
 }
 
 impl Harness {
@@ -171,13 +170,8 @@ impl Harness {
             .unwrap()
     }
 
-    fn owned_by(&self, lichess: Option<Availability<TokenOwner>>) {
-        self.health.send_replace(Some(Health {
-            postgres: Availability::Available(()),
-            heltour: Availability::Available(()),
-            lichess,
-            zulip: Availability::Available(()),
-        }));
+    fn owned_by(&self, owner: Option<&str>) {
+        self.token_owner.send_replace(owner.map(user_id));
     }
 }
 
@@ -216,7 +210,7 @@ async fn harness_with_token(
         stream,
     };
     let (connection_sender, connections) = mpsc::unbounded_channel();
-    let (health_sender, health) = watch::channel(None);
+    let (token_owner_sender, token_owner) = watch::channel(None);
     let fixtures_store = PostgresFixturesStore::new(pool.clone());
     let monitor = GameMonitor::new(
         lichess::Api::new(
@@ -235,11 +229,11 @@ async fn harness_with_token(
     Harness {
         lichess,
         fixtures_store,
-        monitor: GameMonitor::spawn((monitor, health)),
+        monitor: GameMonitor::spawn((monitor, token_owner)),
         events,
         active_fixtures,
         connections,
-        health: health_sender,
+        token_owner: token_owner_sender,
     }
 }
 
@@ -517,16 +511,11 @@ async fn the_token_owner_decides_how_players_are_split(pool: PgPool) {
     harness.watch(&names).await;
     harness.await_requests(2).await;
 
-    harness.owned_by(Some(Availability::Available(TokenOwner(user_id(
-        "lichess4545",
-    )))));
+    harness.owned_by(Some("lichess4545"));
     harness.await_requests(4).await;
     assert_eq!(harness.lichess.connection_sizes(), [1, 401, 500, 900]);
 
-    harness.owned_by(Some(Availability::Unavailable(Unavailable {
-        recovery: Recovery::Recoverable,
-        error: "answered 503 Service Unavailable".to_owned(),
-    })));
+    harness.owned_by(None);
     tokio::time::sleep(Duration::from_millis(100)).await;
     assert_eq!(harness.lichess.request_count(), 4);
 }

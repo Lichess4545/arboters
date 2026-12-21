@@ -9,7 +9,6 @@ use time::OffsetDateTime;
 use tokio::sync::{broadcast, watch};
 use tokio_stream::wrappers::WatchStream;
 
-use crate::health::{Availability, Health, TokenOwner};
 use crate::lichess;
 use crate::telemetry::{actor_name, cause_of, listed};
 
@@ -142,12 +141,8 @@ impl<F: FixturesStore, P: PublishedEventsStore> GameMonitor<F, P> {
             .collect()
     }
 
-    fn note_token_owner(&mut self, health: Option<&Health>) {
-        if let Some(Health {
-            lichess: Some(Availability::Available(TokenOwner(owner))),
-            ..
-        }) = health
-        {
+    fn note_token_owner(&mut self, owner: Option<&lichess::UserId>) {
+        if let Some(owner) = owner {
             self.token_owner = Some(owner.clone());
         }
     }
@@ -246,7 +241,7 @@ fn complete_when_ended<F: FixturesStore, P: PublishedEventsStore>(
 }
 
 impl<F: FixturesStore, P: PublishedEventsStore> Actor for GameMonitor<F, P> {
-    type Args = (Self, watch::Receiver<Option<Health>>);
+    type Args = (Self, watch::Receiver<Option<lichess::UserId>>);
     type Error = StoreError;
 
     fn name() -> &'static str {
@@ -254,12 +249,12 @@ impl<F: FixturesStore, P: PublishedEventsStore> Actor for GameMonitor<F, P> {
     }
 
     async fn on_start(
-        (mut monitor, health): Self::Args,
+        (mut monitor, token_owner): Self::Args,
         monitor_ref: ActorRef<Self>,
     ) -> Result<Self, Self::Error> {
-        monitor.note_token_owner(health.borrow().as_ref());
+        monitor.note_token_owner(token_owner.borrow().as_ref());
         monitor.resume_stored_fixtures(&monitor_ref).await?;
-        monitor_ref.attach_stream(WatchStream::new(health), (), ());
+        monitor_ref.attach_stream(WatchStream::new(token_owner), (), ());
         Ok(monitor)
     }
 }
@@ -301,18 +296,18 @@ impl<F: FixturesStore, P: PublishedEventsStore> Message<FixturesEnded> for GameM
     }
 }
 
-impl<F: FixturesStore, P: PublishedEventsStore> Message<StreamMessage<Option<Health>, (), ()>>
-    for GameMonitor<F, P>
+impl<F: FixturesStore, P: PublishedEventsStore>
+    Message<StreamMessage<Option<lichess::UserId>, (), ()>> for GameMonitor<F, P>
 {
     type Reply = ();
 
     fn handle(
         &mut self,
-        health: StreamMessage<Option<Health>, (), ()>,
+        token_owner: StreamMessage<Option<lichess::UserId>, (), ()>,
         ctx: &mut Context<Self, Self::Reply>,
     ) -> impl Future<Output = Self::Reply> + Send {
-        if let StreamMessage::Next(health) = health {
-            self.note_token_owner(health.as_ref());
+        if let StreamMessage::Next(owner) = token_owner {
+            self.note_token_owner(owner.as_ref());
             self.watch_active_players(ctx.actor_ref());
         }
         std::future::ready(())

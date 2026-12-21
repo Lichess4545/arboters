@@ -72,6 +72,7 @@ struct CheckEverything;
 pub struct HealthCheck {
     config: Config,
     health: watch::Sender<Option<Health>>,
+    token_owner: watch::Sender<Option<lichess::UserId>>,
     pool: PgPool,
     heltour: Heltour,
     lichess: Option<lichess::Api>,
@@ -90,6 +91,7 @@ impl HealthCheck {
         Self {
             config,
             health: watch::Sender::new(None),
+            token_owner: watch::Sender::new(None),
             pool,
             heltour,
             lichess,
@@ -100,6 +102,11 @@ impl HealthCheck {
     #[must_use]
     pub fn health(&self) -> watch::Receiver<Option<Health>> {
         self.health.subscribe()
+    }
+
+    #[must_use]
+    pub fn token_owner(&self) -> watch::Receiver<Option<lichess::UserId>> {
+        self.token_owner.subscribe()
     }
 
     pub async fn stopped(health: &ActorRef<Self>) -> anyhow::Error {
@@ -175,8 +182,19 @@ impl HealthCheck {
     fn publish(&self, health: Health) {
         if self.health.borrow().as_ref() != Some(&health) {
             log_change(&health);
+            self.publish_token_owner(token_owner_of(&health));
             self.health.send_replace(Some(health));
         }
+    }
+
+    fn publish_token_owner(&self, owner: Option<&lichess::UserId>) {
+        self.token_owner.send_if_modified(|published| {
+            let changed = published.as_ref() != owner;
+            if changed {
+                *published = owner.cloned();
+            }
+            changed
+        });
     }
 }
 

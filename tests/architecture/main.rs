@@ -19,7 +19,7 @@ const DEPENDENCIES: &[(&str, &[Dependency])] = &[
     ("chat", &[]),
     ("lichess", &[]),
     ("commands", &[To("chat")]),
-    ("game_monitor", &[To("lichess"), To("health")]),
+    ("game_monitor", &[To("lichess")]),
     ("health", &[To("heltour"), To("lichess"), To("zulip")]),
     (
         "heltour",
