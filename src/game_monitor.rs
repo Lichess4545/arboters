@@ -2,6 +2,7 @@ mod event;
 mod fixtures;
 pub mod league;
 mod live;
+pub mod metrics;
 mod monitor;
 pub mod recheck;
 mod stores;

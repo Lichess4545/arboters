@@ -19,7 +19,9 @@ use super::league_choice;
 use super::players::{self, LeagueRounds, Match, Search};
 use super::replies::{self, Asked};
 use super::words::words_of;
-use super::{GameScheduled, InboxUnavailable, Pairing, PlayersOf, Round, Rounds, Scheduled};
+use super::{
+    GameScheduled, InboxUnavailable, Pairing, PlayersOf, Round, Rounds, Scheduled, metrics,
+};
 
 const COMMANDS: [&str; 2] = ["schedule", "reschedule"];
 const HELP_PAGES: [(&str, ()); 2] = [("schedule", ()), ("reschedule", ())];
@@ -317,7 +319,9 @@ impl<C: LeagueChannels, R: Rounds, P: PlayersOf, M: Messenger> Scheduler<C, R, P
             return directly(attempt, replies::round_without_dates(found));
         };
         let time = players::without_players(rest, players::plays_in(found.pairing));
-        match date_time::read(&time, window, now) {
+        let reading = date_time::read(&time, window, now);
+        metrics::time_read(attempt.asked, reading.as_ref());
+        match reading {
             None => directly(
                 attempt,
                 replies::unreadable_time(found, window, attempt.asked),
@@ -336,6 +340,7 @@ impl<C: LeagueChannels, R: Rounds, P: PlayersOf, M: Messenger> Scheduler<C, R, P
         let league = found.league.tag.monitored();
         match self.rounds.schedule(&league, found.pairing, at).await {
             Ok(Scheduled::As(pairing)) => {
+                metrics::scheduled(&league);
                 tracing::info!(league_source = %league.source, league_key = %league.key, white = %pairing.white, black = %pairing.black, scheduled_at = %at, "game scheduled");
                 let reply = replies::scheduled(&pairing, found.league, at, attempt.text);
                 self.announce(GameScheduled {
@@ -347,10 +352,12 @@ impl<C: LeagueChannels, R: Rounds, P: PlayersOf, M: Messenger> Scheduler<C, R, P
                 reply
             }
             Ok(Scheduled::Refused(refusal)) => {
+                metrics::schedule_refused(&league);
                 tracing::info!(league_source = %league.source, league_key = %league.key, ?refusal, "the league declined the schedule");
                 replies::refused(refusal, found.league, attempt.asked)
             }
             Err(error) => {
+                metrics::schedule_failed(&league);
                 tracing::warn!(error = %error, error.cause = cause_of(&error), league_source = %league.source, league_key = %league.key, "could not schedule the game");
                 replies::NOT_UPDATED.to_owned()
             }

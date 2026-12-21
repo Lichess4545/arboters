@@ -13,7 +13,7 @@ use crate::telemetry::{actor_name, cause_of};
 use super::Config;
 use super::cooldown::Cooldown;
 use super::model::Response;
-use super::{InboxUnavailable, Responses};
+use super::{InboxUnavailable, Responses, metrics};
 
 #[derive(Debug)]
 pub struct Responder<R, M> {
@@ -64,16 +64,20 @@ impl<R: Responses, M: Messenger> Responder<R, M> {
                 .cooldown
                 .fires(&message.channel, &message.topic, &chosen.phrase, now)
             {
+                metrics::cooling_down();
                 continue;
             }
             let reply = OutgoingMessage::new(chosen.markdown.as_str().to_owned());
             if let Err(error) = self.messenger.send(&topic, &reply).await {
+                metrics::failed();
                 tracing::warn!(
                     error = %error,
                     error.cause = cause_of(&error),
                     response_id = chosen.id.0,
                     "could not post a response"
                 );
+            } else {
+                metrics::posted();
             }
         }
     }

@@ -5,6 +5,7 @@ use crate::heltour::league;
 use crate::lichess;
 
 mod commands;
+pub mod metrics;
 mod model;
 mod notifier;
 mod postgres;

@@ -14,6 +14,7 @@ mod linker;
 mod linking;
 mod links;
 mod login;
+pub mod metrics;
 mod page;
 mod page_link;
 mod players;

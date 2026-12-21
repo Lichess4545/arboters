@@ -12,8 +12,11 @@ use tokio::time::{Instant, MissedTickBehavior};
 use tokio_metrics::{RuntimeMetricsReporter, RuntimeMetricsReporterBuilder};
 use tokio_stream::wrappers::IntervalStream;
 
-use crate::heltour;
 use crate::telemetry::{self, actor_name};
+use crate::{
+    accounts, commands, game_monitor, health, heltour, league_games, responses, scheduling,
+    subscriptions, zulip,
+};
 
 use super::{database, http};
 
@@ -38,7 +41,16 @@ fn describe_every_metric() {
     http::metrics::describe();
     database::metrics::describe();
     telemetry::metrics::describe();
+    accounts::metrics::describe();
+    commands::metrics::describe();
+    game_monitor::metrics::describe();
+    health::metrics::describe();
     heltour::metrics::describe();
+    league_games::metrics::describe();
+    responses::metrics::describe();
+    scheduling::metrics::describe();
+    subscriptions::metrics::describe();
+    zulip::metrics::describe();
 }
 
 fn record_build() {

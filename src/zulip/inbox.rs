@@ -17,7 +17,7 @@ use crate::telemetry::{actor_name, cause_of};
 
 use super::api::{Api, ApiError, Bot, Delivery, Edit, Event, Flag, Person, Place, Reaction};
 use super::messenger::ZulipMessenger;
-use super::{Config, InboxConfig};
+use super::{Config, InboxConfig, metrics};
 
 #[derive(Debug)]
 pub struct Inbox {
@@ -335,6 +335,7 @@ async fn read(api: Api, config: InboxConfig, destinations: Destinations) {
                 continue;
             }
         };
+        metrics::queue_registered();
         tracing::info!(zulip_queue_id = %queue.id, "zulip event queue registered");
         loop {
             match api.events(&queue).await {
@@ -342,6 +343,7 @@ async fn read(api: Api, config: InboxConfig, destinations: Destinations) {
                     retry.reset();
                     queue.acknowledge(&batch);
                     for event in batch.events {
+                        metrics::event_read(&event);
                         if dispatch(&api, &bot, event, &destinations).await.is_break() {
                             return;
                         }

@@ -146,6 +146,11 @@ const DIRECT_DESCRIPTIONS: &[DirectDescription] = &[
         reason: "Postgres, heltour, Lichess, or Zulip, the services it checks",
     },
     DirectDescription {
+        file: "src/health/metrics.rs",
+        name: "service",
+        reason: "Postgres, heltour, Lichess, or Zulip, the services whose health it records",
+    },
+    DirectDescription {
         file: "src/status.rs",
         name: "REPOSITORY",
         reason: "Cargo's package `repository`",

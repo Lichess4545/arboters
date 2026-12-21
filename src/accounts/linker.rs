@@ -8,7 +8,7 @@ use crate::telemetry::{actor_name, cause_of};
 
 use super::{
     Accounts, ChatAccounts, Choice, EmailMatch, InboxUnavailable, LinkOutcome, Linking,
-    OpenLeagues, PageLink, PageLinks, Players, Slot,
+    OpenLeagues, PageLink, PageLinks, Players, Slot, metrics,
 };
 
 fn unidentified_welcome(link: &PageLink) -> String {
@@ -69,11 +69,16 @@ impl<A: Accounts, P: Players, C: ChatAccounts, M: Messenger> Linker<A, P, C, M> 
 
     async fn welcome(&self, joined: Joined) {
         match self.identity_of(&joined).await {
-            Ok(Identity::Player(player)) => self.link(&joined.user, &player).await,
+            Ok(Identity::Player(player)) => {
+                metrics::player_joined();
+                self.link(&joined.user, &player).await;
+            }
             Ok(Identity::Unknown) => {
+                metrics::unknown_user_joined();
                 self.ask_to_link(&joined.user, unidentified_welcome).await;
             }
             Err(error) => {
+                metrics::joined_user_unchecked();
                 tracing::warn!(error = %error, error.cause = cause_of(&error), chat_user_id = joined.user.id.0, "could not find the player of a user who joined");
             }
         }

@@ -1,5 +1,6 @@
 mod config;
 mod game_links;
+pub mod metrics;
 
 use std::collections::{BTreeSet, HashSet};
 use std::convert::Infallible;
@@ -182,6 +183,7 @@ impl Reporter {
         let result = match judge(&event.change, &matched.fixture) {
             Ok(result) => result,
             Err(breach) => {
+                metrics::invalid(&matched.league);
                 tracing::info!(game_id = %game.id, league_source = %matched.league.source, league_key = %matched.league.key, ?breach, "game not reported to heltour");
                 return Outcome::Invalid(breach);
             }
@@ -195,14 +197,17 @@ impl Reporter {
         };
         match self.heltour.update_pairing(&update).await {
             Ok(()) => {
+                metrics::reported(&matched.league);
                 tracing::info!(game_id = %game.id, league_source = %matched.league.source, league_key = %matched.league.key, pairing_result = result.map(debug), "game reported to heltour");
                 Outcome::Reported(result)
             }
             Err(UpdatePairingError::Refused(refusal)) => {
+                metrics::declined(&matched.league);
                 tracing::info!(game_id = %game.id, league_source = %matched.league.source, league_key = %matched.league.key, ?refusal, "heltour declined the game");
                 Outcome::Declined(refusal)
             }
             Err(error) => {
+                metrics::report_failed(&matched.league);
                 tracing::warn!(error = %error, error.cause = cause_of(&error), game_id = %game.id, league_source = %matched.league.source, league_key = %matched.league.key, "could not report the game to heltour");
                 Outcome::Failed
             }

@@ -17,7 +17,7 @@ use crate::lichess::{self, GameState, GamesUserError, GamesUserQuery};
 use crate::telemetry::{actor_name, cause_of};
 
 use super::fixtures::{Fixture, Fixtures};
-use super::{League, RecheckStore};
+use super::{League, RecheckStore, metrics};
 
 pub use config::Config;
 use pace::Pace;
@@ -124,6 +124,7 @@ impl<S: RecheckStore> Rechecker<S> {
             .await;
         match answer {
             Ok(games) => {
+                metrics::rechecked();
                 self.pace.space_out();
                 tracing::debug!(white = %due.fixture.white, black = %due.fixture.black, games = games.len(), "finished games rechecked");
                 let resume_from = resume_point(asked_at, &games);
@@ -131,10 +132,12 @@ impl<S: RecheckStore> Rechecker<S> {
                 self.remember(due, resume_from).await;
             }
             Err(GamesUserError::RateLimited) => {
+                metrics::recheck_rate_limited();
                 self.pace.back_off();
                 tracing::warn!(retry_in_seconds = self.config.rate_limit_backoff.as_secs_f64(), white = %due.fixture.white, black = %due.fixture.black, "rate limited by lichess while rechecking finished games");
             }
             Err(error) => {
+                metrics::recheck_failed();
                 self.pace.space_out();
                 log_failure(due, &error);
             }

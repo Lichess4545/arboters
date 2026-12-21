@@ -1,5 +1,6 @@
 mod checks;
 mod config;
+pub mod metrics;
 
 use std::convert::Infallible;
 use std::time::Duration;
@@ -12,7 +13,7 @@ use kameo::error::ActorStopReason;
 use kameo::message::{Context, Message};
 use sqlx::PgPool;
 use tokio::sync::watch;
-use tokio::time::MissedTickBehavior;
+use tokio::time::{Instant, MissedTickBehavior};
 
 use crate::heltour::Heltour;
 use crate::lichess;
@@ -153,9 +154,10 @@ impl HealthCheck {
 
     async fn check<T, F: Future<Output = Result<T, Failure>>>(
         &self,
-        service: &str,
+        service: &'static str,
         mut check: impl FnMut() -> F,
     ) -> Result<Availability<T>, String> {
+        let started = Instant::now();
         let timeout = self.config.timeout;
         let backoff = ExponentialBuilder::new()
             .with_min_delay(self.config.initial_backoff)
@@ -169,7 +171,9 @@ impl HealthCheck {
                 tracing::warn!(%service, error = %failure.error, retry_in_seconds = delay.as_secs_f64(), "health check failed");
             })
             .await;
-        availability(service, checked)
+        let availability = availability(service, checked)?;
+        metrics::checked(service, &availability, started.elapsed());
+        Ok(availability)
     }
 
     fn publish(&self, health: Health) {

@@ -6,6 +6,7 @@ use crate::game_monitor::League;
 
 mod date_time;
 mod league_choice;
+pub mod metrics;
 mod players;
 mod players_of;
 mod replies;
