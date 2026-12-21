@@ -11,12 +11,14 @@ use wiremock::matchers::{method, path};
 use wiremock::{Mock, MockServer, ResponseTemplate};
 
 use super::*;
-use crate::accounts::{Holding, NamedLeague, PostgresAccounts, Row, Rule, Sharing, Unlinking};
+use crate::accounts::{
+    Holding, LinkingStep, NamedLeague, PostgresAccounts, Row, Rule, Sharing, Unlinking,
+};
 use crate::chat::ChatUserId;
 use crate::game_monitor::{http_client, http_client_without_redirects};
 use crate::testing::{
-    LeagueSite, accounts_config, chat_user, link, named_league, page_owner, public_url, rows,
-    set_rule, shared_account, user_id,
+    Collected, LeagueSite, accounts_config, chat_user, link, named_league, page_owner, public_url,
+    rows, set_rule, shared_account, user_id,
 };
 
 const ALICE: ChatUserId = ChatUserId(23);
@@ -86,6 +88,7 @@ struct Site {
     lifetime: Duration,
     open_leagues: Vec<NamedLeague>,
     chat_accounts: LeagueSite,
+    progress: Collected<LinkingProgress>,
 }
 
 impl Site {
@@ -96,6 +99,7 @@ impl Site {
             lifetime: LIFETIME,
             open_leagues: vec![team4545(), lonewolf(), blindfold()],
             chat_accounts: LeagueSite::Empty,
+            progress: Collected::start(),
         }
     }
 
@@ -116,6 +120,7 @@ impl Site {
                 let open_leagues = self.open_leagues.clone();
                 move || open_leagues.clone()
             }),
+            self.progress.recipient(),
         )
         .router()
     }
@@ -380,10 +385,19 @@ async fn signing_in_for_the_shared_account_links_the_account_lichess_names_and_r
     );
     assert_eq!(shared_account(&pool, ALICE).await, Some(user_id("alice")));
     assert_eq!(site.requests_to("DELETE", "/api/token").await.len(), 1);
+    assert_eq!(
+        site.progress.all().await,
+        vec![LinkingProgress {
+            chat_user: ALICE,
+            step: LinkingStep::LinkedSharedAccount,
+        }]
+    );
 }
 
 #[sqlx::test]
-async fn signing_in_for_a_separate_league_links_that_league(pool: PgPool) {
+async fn signing_in_for_a_separate_league_links_that_league_and_reports_no_shared_link(
+    pool: PgPool,
+) {
     let site = Site::new(&pool).await;
     blindfold_separate(&pool).await;
     let sign_in = site.start_sign_in(BLINDFOLD).await;
@@ -392,6 +406,7 @@ async fn signing_in_for_a_separate_league_links_that_league(pool: PgPool) {
 
     assert!(linked_in_blindfold(&pool).await);
     assert_eq!(shared_account(&pool, ALICE).await, None);
+    assert_eq!(site.progress.all().await, Vec::new());
 }
 
 #[sqlx::test]

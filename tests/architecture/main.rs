@@ -85,6 +85,7 @@ const DEPENDENCIES: &[(&str, &[Dependency])] = &[
             To("lichess"),
         ],
     ),
+    ("signups", &[To("accounts"), To("chat")]),
     ("status", &[To("chat"), To("game_monitor"), To("health")]),
     ("zulip", &[To("chat"), To("responses")]),
     ("telemetry", &[]),
@@ -98,6 +99,7 @@ const POSTGRES_ADAPTERS: &[&str] = &[
     "src/game_monitor/stores/rechecks",
     "src/league_channels/postgres",
     "src/responses/postgres",
+    "src/signups/postgres",
     "src/subscriptions/postgres",
 ];
 

@@ -15,7 +15,7 @@ use tokio_stream::wrappers::IntervalStream;
 use crate::telemetry::{self, actor_name};
 use crate::{
     accounts, commands, game_monitor, health, heltour, league_games, responses, scheduling,
-    subscriptions, zulip,
+    signups, subscriptions, zulip,
 };
 
 use super::{database, http};
@@ -49,6 +49,7 @@ fn describe_every_metric() {
     league_games::metrics::describe();
     responses::metrics::describe();
     scheduling::metrics::describe();
+    signups::metrics::describe();
     subscriptions::metrics::describe();
     zulip::metrics::describe();
 }

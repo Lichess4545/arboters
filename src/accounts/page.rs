@@ -8,16 +8,18 @@ use axum::http::{HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Redirect, Response};
 use axum::routing::{get, post};
 use axum::{Form, Router};
+use kameo::actor::Recipient;
 use serde::Deserialize;
 
-use crate::chat::ChatUser;
+use crate::chat::{ChatUser, ChatUserId};
 use crate::game_monitor::{League, league};
 use crate::lichess::{self, Account, AuthorizationCode, CodeVerifier, OAuthClient};
 use crate::telemetry::cause_of;
 
 use super::{
-    Accounts, AccountsError, ChatAccounts, Choice, Config, LinkOutcome, Linking, Login,
-    OpenLeagues, PageLink, PageLinks, PageToken, Slot, UnlinkOutcome,
+    Accounts, AccountsError, ChatAccounts, Choice, Config, LinkOutcome, Linking, LinkingProgress,
+    LinkingStep, Login, NamedLeague, NewLink, OpenLeagues, PageLink, PageLinks, PageToken, Slot,
+    UnlinkOutcome,
 };
 
 const PAGE_ROUTE: &str = "/accounts/{token}";
@@ -36,6 +38,7 @@ pub struct Pages<A, C> {
     client: OAuthClient,
     login_lifetime: Duration,
     open_leagues: OpenLeagues,
+    progress: Recipient<LinkingProgress>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -93,6 +96,7 @@ impl<A: Accounts, C: ChatAccounts> Pages<A, C> {
         lichess: lichess::Api,
         config: &Config,
         open_leagues: OpenLeagues,
+        progress: Recipient<LinkingProgress>,
     ) -> Self {
         Self {
             links: PageLinks::new(
@@ -109,6 +113,7 @@ impl<A: Accounts, C: ChatAccounts> Pages<A, C> {
             },
             login_lifetime: config.link_lifetime,
             open_leagues,
+            progress,
         }
     }
 
@@ -182,8 +187,7 @@ impl<A: Accounts, C: ChatAccounts> Pages<A, C> {
         let slot = form.slot.into();
         let open = self.open_leagues.now();
         match self
-            .linking
-            .link(owner.id, &slot, &Choice::Use(form.account), &open)
+            .link_slot(owner.id, &slot, &Choice::Use(form.account), &open)
             .await?
         {
             LinkOutcome::Linked(_) | LinkOutcome::AlreadyLinked => Ok(self.back_to(token)),
@@ -266,8 +270,7 @@ impl<A: Accounts, C: ChatAccounts> Pages<A, C> {
         };
         let open = self.open_leagues.now();
         let outcome = self
-            .linking
-            .link(
+            .link_slot(
                 login.chat_user.id,
                 &login.slot,
                 &Choice::SignedInAs(account.id),
@@ -275,6 +278,30 @@ impl<A: Accounts, C: ChatAccounts> Pages<A, C> {
             )
             .await?;
         Ok(Outcome::Link(outcome))
+    }
+
+    async fn link_slot(
+        &self,
+        chat_user: ChatUserId,
+        slot: &Slot,
+        choice: &Choice,
+        open: &[NamedLeague],
+    ) -> Result<LinkOutcome, AccountsError> {
+        let outcome = self.linking.link(chat_user, slot, choice, open).await?;
+        if let LinkOutcome::Linked(NewLink::Shared(_)) = outcome {
+            self.report_shared_link(chat_user).await;
+        }
+        Ok(outcome)
+    }
+
+    async fn report_shared_link(&self, chat_user: ChatUserId) {
+        let progress = LinkingProgress {
+            chat_user,
+            step: LinkingStep::LinkedSharedAccount,
+        };
+        if let Err(error) = self.progress.tell(progress).await {
+            tracing::warn!(error = %error, error.cause = cause_of(&error), chat_user_id = chat_user.0, "could not report a linked shared account");
+        }
     }
 
     async fn account_signed_in(

@@ -16,9 +16,12 @@ use tokio::sync::{Mutex, mpsc};
 use super::*;
 use crate::chat::{ChannelName, ChatUser, Email, FullName, Proposal, Proposer, Role, TopicName};
 use crate::game_monitor::http_client;
+use crate::testing::Collector;
 use crate::zulip::BotEmail;
 
 const BOT: u64 = 99;
+const NOTIFICATION_BOT_ID: u64 = 2;
+const SIGNUPS: u64 = 7;
 const MEMBER: u64 = 10;
 const MODERATOR: u64 = 11;
 const ANSWER: &str = "Subscription `1`: tell you when a-game-starts in classical.";
@@ -90,6 +93,7 @@ async fn register(State(state): State<FakeState>, body: String) -> Json<Value> {
     Json(success(json!({
         "queue_id": format!("queue-{number}"),
         "last_event_id": -1,
+        "realm_signup_announcements_stream_id": SIGNUPS,
     })))
 }
 
@@ -346,6 +350,16 @@ impl FakeZulip {
         overhearing
     }
 
+    async fn watch_join_announcements(&self) -> mpsc::UnboundedReceiver<JoinAnnounced> {
+        let (announced, announcements) = mpsc::unbounded_channel();
+        let watcher = Collector::spawn(Collector(announced));
+        self.inbox
+            .ask(WatchJoinAnnouncements(watcher.recipient()))
+            .await
+            .unwrap();
+        announcements
+    }
+
     async fn watch_joins(&self) -> mpsc::UnboundedReceiver<Joined> {
         let (joined, joins) = mpsc::unbounded_channel();
         let watcher = JoinWatcher::spawn(JoinWatcher { joined });
@@ -391,6 +405,7 @@ fn group_message(id: i64, sender: u64, recipients: &[u64], content: &str) -> Val
         "message": {
             "id": 1000 + id,
             "sender_id": sender,
+            "sender_email": format!("user{sender}@chess.zulipchat.example.com"),
             "sender_full_name": full_name(sender),
             "content": content,
             "type": "private",
@@ -408,6 +423,7 @@ fn channel_message(id: i64, sender: u64, content: &str, flags: &[&str]) -> Value
         "message": {
             "id": 1000 + id,
             "sender_id": sender,
+            "sender_email": format!("user{sender}@chess.zulipchat.example.com"),
             "sender_full_name": full_name(sender),
             "content": content,
             "type": "stream",
@@ -416,6 +432,13 @@ fn channel_message(id: i64, sender: u64, content: &str, flags: &[&str]) -> Value
             "subject": "games",
         },
     })
+}
+
+fn notice(id: i64, channel: u64, content: &str) -> Value {
+    let mut notice = channel_message(id, NOTIFICATION_BOT_ID, content, &[]);
+    notice["message"]["sender_email"] = json!("notification-bot@zulip.com");
+    notice["message"]["stream_id"] = json!(channel);
+    notice
 }
 
 fn edit(id: i64, message_id: u64, sender: u64, content: &str, flags: &[&str]) -> Value {
@@ -525,14 +548,14 @@ async fn the_queue_is_registered_for_messages_edits_users_and_reactions_in_raw_m
 }
 
 #[tokio::test]
-async fn registering_the_queue_does_not_fetch_every_user() {
+async fn registering_the_queue_fetches_the_organization_but_not_every_user() {
     let (mut zulip, _) = FakeZulip::start().await;
 
     let registration = within_a_while(zulip.registrations.recv()).await;
 
     assert_eq!(
         registration["fetch_event_types"],
-        r#"["message","update_message"]"#
+        r#"["message","update_message","realm"]"#
     );
 }
 
@@ -909,6 +932,40 @@ async fn a_user_who_joins_without_a_real_email_is_handed_out_without_one() {
                 name: FullName::try_new("New Member").unwrap(),
             },
             email: None,
+        }
+    );
+}
+
+#[tokio::test]
+async fn a_notice_in_the_sign_up_channel_that_starts_with_a_silent_mention_announces_that_user_joining()
+ {
+    let (zulip, _) = FakeZulip::start().await;
+    let mut announcements = zulip.watch_join_announcements().await;
+
+    zulip.deliver(json!([
+        channel_message(
+            1,
+            MEMBER,
+            "@_**New | Member|23** joined this organization.",
+            &[]
+        ),
+        notice(
+            2,
+            1,
+            "@_**New | Member|23** has marked this topic as resolved."
+        ),
+        notice(
+            3,
+            SIGNUPS,
+            "@_**New | Member|23** hat sich der Organisation angeschlossen."
+        ),
+    ]));
+
+    assert_eq!(
+        within_a_while(announcements.recv()).await,
+        JoinAnnounced {
+            user: ChatUserId(23),
+            announcement: MessageId(1003),
         }
     );
 }

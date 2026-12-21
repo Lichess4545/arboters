@@ -3,12 +3,12 @@ use std::time::Duration;
 use nutype::nutype;
 use reqwest::{Method, RequestBuilder, StatusCode};
 use secrecy::{ExposeSecret, SecretString};
-use serde::Deserialize;
 use serde::de::{DeserializeOwned, IgnoredAny};
+use serde::{Deserialize, Deserializer};
 use url::Url;
 
 use crate::chat::{
-    ChannelName, ChatUserId, Conversation, Email, FullName, MessageId, MessageText,
+    ChannelName, ChatUserId, Conversation, Email, Emoji, FullName, MessageId, MessageText,
     OutgoingMessage, Role, TopicName,
 };
 use crate::telemetry::cause_of;
@@ -20,7 +20,33 @@ const ZULIP: &str = "Zulip";
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(30);
 const LONG_POLL_TIMEOUT: Duration = Duration::from_secs(90);
 const EVENT_TYPES: &str = r#"["message","update_message","realm_user","reaction"]"#;
-const FETCHED_EVENT_TYPES: &str = r#"["message","update_message"]"#;
+const FETCHED_EVENT_TYPES: &str = r#"["message","update_message","realm"]"#;
+
+struct UnicodeEmoji {
+    name: &'static str,
+    code: &'static str,
+}
+
+// https://github.com/zulip/zulip/blob/main/tools/setup/emoji/emoji_names.py
+const CHECK: UnicodeEmoji = UnicodeEmoji {
+    name: "check",
+    code: "2705",
+};
+const ROBOT: UnicodeEmoji = UnicodeEmoji {
+    name: "robot",
+    code: "1f916",
+};
+const TIME_TICKING: UnicodeEmoji = UnicodeEmoji {
+    name: "time_ticking",
+    code: "23f3",
+};
+const RAISING_HAND: UnicodeEmoji = UnicodeEmoji {
+    name: "raising_hand",
+    code: "1f64b",
+};
+
+// https://zulip.com/api/add-reaction
+const UNICODE_EMOJI: &str = "unicode_emoji";
 
 #[derive(Clone, Debug)]
 pub struct Api {
@@ -62,11 +88,20 @@ pub struct QueueId(String);
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Deserialize)]
 pub struct EventId(i64);
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize)]
+pub struct ChannelId(u64);
+
 #[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
 pub struct Queue {
     #[serde(rename = "queue_id")]
     pub id: QueueId,
     pub last_event_id: EventId,
+    #[serde(
+        rename = "realm_signup_announcements_stream_id",
+        alias = "realm_signup_notifications_stream_id",
+        deserialize_with = "channel_unless_disabled"
+    )]
+    pub signup_announcements: Option<ChannelId>,
 }
 
 #[derive(Debug)]
@@ -107,14 +142,14 @@ pub struct Reaction {
     op: ReactionOp,
     #[serde(rename = "reaction_type")]
     kind: ReactionType,
-    emoji_code: Emoji,
+    emoji_code: EmojiCode,
 }
 
 impl Reaction {
     pub const fn confirms(&self) -> bool {
         matches!(
             (&self.op, &self.kind, &self.emoji_code),
-            (ReactionOp::Add, ReactionType::Unicode, Emoji::ThumbsUp)
+            (ReactionOp::Add, ReactionType::Unicode, EmojiCode::ThumbsUp)
         )
     }
 }
@@ -136,7 +171,7 @@ enum ReactionType {
 }
 
 #[derive(Debug, Deserialize)]
-enum Emoji {
+enum EmojiCode {
     #[serde(rename = "1f44d")]
     ThumbsUp,
     #[serde(other)]
@@ -172,6 +207,7 @@ pub enum Flag {
 pub struct Message {
     pub id: MessageId,
     pub sender_id: ChatUserId,
+    pub sender_email: String,
     pub sender_full_name: FullName,
     pub content: String,
     #[serde(flatten)]
@@ -183,6 +219,7 @@ pub struct Message {
 pub enum Place {
     Stream {
         display_recipient: ChannelName,
+        stream_id: ChannelId,
         subject: TopicName,
     },
     Private {
@@ -202,10 +239,12 @@ enum Outcome {
     Error,
 }
 
-#[derive(Deserialize)]
+#[derive(Clone, Copy, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "SCREAMING_SNAKE_CASE")]
 enum ErrorCode {
     BadEventQueueId,
+    ReactionAlreadyExists,
+    ReactionDoesNotExist,
     #[serde(other)]
     Other,
 }
@@ -276,6 +315,15 @@ struct LinkedMessage {
 #[derive(Deserialize)]
 struct SentMessage {
     id: MessageId,
+}
+
+const fn unicode_emoji(emoji: Emoji) -> UnicodeEmoji {
+    match emoji {
+        Emoji::Check => CHECK,
+        Emoji::Robot => ROBOT,
+        Emoji::Hourglass => TIME_TICKING,
+        Emoji::RaisingHand => RAISING_HAND,
+    }
 }
 
 const fn role_from(value: u16) -> Role {
@@ -408,6 +456,47 @@ impl Api {
         answer::<IgnoredAny>("edit_message", request).await?;
         Ok(())
     }
+
+    pub async fn add_reaction(&self, id: MessageId, emoji: Emoji) -> Result<(), ApiError> {
+        self.change_reaction(
+            "add_reaction",
+            Method::POST,
+            id,
+            emoji,
+            ErrorCode::ReactionAlreadyExists,
+        )
+        .await
+    }
+
+    pub async fn remove_reaction(&self, id: MessageId, emoji: Emoji) -> Result<(), ApiError> {
+        self.change_reaction(
+            "remove_reaction",
+            Method::DELETE,
+            id,
+            emoji,
+            ErrorCode::ReactionDoesNotExist,
+        )
+        .await
+    }
+
+    async fn change_reaction(
+        &self,
+        endpoint: &'static str,
+        method: Method,
+        id: MessageId,
+        emoji: Emoji,
+        unchanged: ErrorCode,
+    ) -> Result<(), ApiError> {
+        let emoji = unicode_emoji(emoji);
+        let request = self
+            .request(method, &format!("messages/{}/reactions", id.0))
+            .form(&[
+                ("emoji_name", emoji.name),
+                ("emoji_code", emoji.code),
+                ("reaction_type", UNICODE_EMOJI),
+            ]);
+        read_change(measured(ZULIP, endpoint, request.send()).await?, unchanged).await
+    }
 }
 
 impl Queue {
@@ -416,6 +505,13 @@ impl Queue {
             self.last_event_id = self.last_event_id.max(last_event_id);
         }
     }
+}
+
+fn channel_unless_disabled<'de, D: Deserializer<'de>>(
+    channel: D,
+) -> Result<Option<ChannelId>, D::Error> {
+    let id = i64::deserialize(channel)?;
+    Ok(u64::try_from(id).ok().map(ChannelId))
 }
 
 fn read_event(
@@ -451,13 +547,31 @@ async fn read<T: DeserializeOwned>(response: reqwest::Response) -> Result<T, Api
     let body = response.bytes().await?;
     let unreadable = |cause| ApiError::Unreadable { status, cause };
     let envelope: Envelope = serde_json::from_slice(&body).map_err(unreadable)?;
-    match (envelope.result, envelope.code) {
-        (Outcome::Success, _) => serde_json::from_slice(&body).map_err(unreadable),
-        (Outcome::Error, Some(ErrorCode::BadEventQueueId)) => Err(ApiError::BadEventQueue),
-        (Outcome::Error, _) => Err(ApiError::Rejected {
+    match envelope.result {
+        Outcome::Success => serde_json::from_slice(&body).map_err(unreadable),
+        Outcome::Error => Err(rejection(status, envelope)),
+    }
+}
+
+async fn read_change(response: reqwest::Response, unchanged: ErrorCode) -> Result<(), ApiError> {
+    let status = response.status();
+    let body = response.bytes().await?;
+    let envelope: Envelope =
+        serde_json::from_slice(&body).map_err(|cause| ApiError::Unreadable { status, cause })?;
+    match envelope.result {
+        Outcome::Success => Ok(()),
+        Outcome::Error if envelope.code == Some(unchanged) => Ok(()),
+        Outcome::Error => Err(rejection(status, envelope)),
+    }
+}
+
+fn rejection(status: StatusCode, envelope: Envelope) -> ApiError {
+    match envelope.code {
+        Some(ErrorCode::BadEventQueueId) => ApiError::BadEventQueue,
+        _ => ApiError::Rejected {
             status,
             reason: envelope.msg,
-        }),
+        },
     }
 }
 
