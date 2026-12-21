@@ -435,7 +435,7 @@ async fn a_sign_in_is_finished_once(pool: PgPool) {
 async fn coming_back_with_a_state_no_sign_in_started_asks_lichess_nothing(pool: PgPool) {
     let site = Site::new(&pool).await;
     site.start_sign_in(SHARED).await;
-    let unknown = lichess::State::new("unknown");
+    let unknown = sign_in::State::new("unknown");
     let cookie = format!("{}={}", login_cookie_name(&unknown), unknown.as_ref());
 
     let answer = site.come_back(unknown.as_ref(), Some(&cookie)).await;

@@ -10,7 +10,7 @@ use crate::lichess;
 use super::{
     Accounts, AccountsError, Choice, LeagueAccount, LeagueName, LeagueRules, LinkOutcome, Links,
     Login, NamedLeague, NewLink, OwnedAccount, PageToken, Rule, Rules, Sharing, Slot,
-    UnlinkOutcome, Unlinking,
+    UnlinkOutcome, Unlinking, sign_in,
 };
 
 #[derive(Clone, Debug)]
@@ -377,7 +377,7 @@ impl Accounts for PostgresAccounts {
 
     async fn start_login(
         &self,
-        state: &lichess::State,
+        state: &sign_in::State,
         login: &Login,
         lifetime: Duration,
     ) -> Result<(), AccountsError> {
@@ -406,7 +406,7 @@ impl Accounts for PostgresAccounts {
         Ok(())
     }
 
-    async fn take_login(&self, state: &lichess::State) -> Result<Option<Login>, AccountsError> {
+    async fn take_login(&self, state: &sign_in::State) -> Result<Option<Login>, AccountsError> {
         let taken = sqlx::query!(
             r#"
             DELETE FROM lichess_logins WHERE state = $1
@@ -423,7 +423,7 @@ impl Accounts for PostgresAccounts {
         Ok(Some(Login {
             chat_user: stored_owner(taken.chat_user_id, taken.chat_user_name)?,
             slot: stored_slot(taken.league_source, taken.league_key)?,
-            verifier: lichess::CodeVerifier::new(taken.code_verifier),
+            verifier: sign_in::CodeVerifier::new(taken.code_verifier),
         }))
     }
 

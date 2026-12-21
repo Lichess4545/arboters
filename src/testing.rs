@@ -18,7 +18,7 @@ use crate::game_monitor::{self, Fixture, League};
 use crate::heltour::{self, Heltour, league};
 use crate::http_client;
 use crate::lichess::{
-    self, Clock, Color, Game, GameId, GameState, GameStatus, Player, Speed, UserId, Variant,
+    Clock, Color, Game, GameId, GameState, GameStatus, Player, Speed, UserId, Variant,
 };
 
 pub const CLASSICAL_CLOCK: Clock = Clock {
@@ -251,7 +251,7 @@ pub fn public_url() -> PublicUrl {
 pub fn accounts_config(lifetime: Duration) -> accounts::Config {
     accounts::Config {
         public_url: public_url(),
-        lichess_client_id: lichess::ClientId::try_new("arboters.example.com").unwrap(),
+        lichess_client_id: accounts::sign_in::ClientId::try_new("arboters.example.com").unwrap(),
         link_lifetime: lifetime,
         host: Ipv4Addr::LOCALHOST.into(),
         port: 0,

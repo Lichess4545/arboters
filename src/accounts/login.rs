@@ -1,5 +1,5 @@
+use super::sign_in;
 use crate::chat::ChatUser;
-use crate::lichess;
 
 use super::Slot;
 
@@ -7,5 +7,5 @@ use super::Slot;
 pub struct Login {
     pub chat_user: ChatUser,
     pub slot: Slot,
-    pub verifier: lichess::CodeVerifier,
+    pub verifier: sign_in::CodeVerifier,
 }

@@ -1,5 +1,6 @@
 use crate::accounts::SignIn;
-use crate::lichess::{Authorization, AuthorizationCode, CodeVerifier, OAuthClient, UserId};
+use crate::accounts::sign_in::{Authorization, AuthorizationCode, CodeVerifier, OAuthClient};
+use crate::lichess::UserId;
 use crate::telemetry::cause_of;
 
 use super::{Lichess, TokenError};

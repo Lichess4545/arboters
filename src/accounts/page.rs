@@ -13,12 +13,13 @@ use url::Url;
 
 use crate::chat::ChatUser;
 use crate::game_monitor::{League, league};
-use crate::lichess::{self, AuthorizationCode, OAuthClient};
+use crate::lichess;
 use crate::telemetry::cause_of;
 
 use super::{
     Accounts, AccountsError, ChatAccounts, Choice, Config, LinkOutcome, Linking, Login,
     OpenLeagues, PageLink, PageLinks, PageToken, SignIn, Slot, UnlinkOutcome,
+    sign_in::{self, AuthorizationCode, OAuthClient},
 };
 
 const PAGE_ROUTE: &str = "/accounts/{token}";
@@ -68,7 +69,7 @@ struct UseForm {
 
 #[derive(Debug, Deserialize)]
 struct SignedIn {
-    state: lichess::State,
+    state: sign_in::State,
     code: Option<AuthorizationCode>,
 }
 
@@ -204,7 +205,7 @@ impl<A: Accounts, C: ChatAccounts, S: SignIn> Pages<A, C, S> {
         Redirect::to(self.links.url(token).as_str()).into_response()
     }
 
-    fn login_cookie(&self, state: &lichess::State) -> String {
+    fn login_cookie(&self, state: &sign_in::State) -> String {
         format!(
             "{}={}; Path={}; Max-Age={}; HttpOnly; Secure; SameSite=Lax",
             login_cookie_name(state),
@@ -332,7 +333,7 @@ async fn signed_in<A: Accounts, C: ChatAccounts, S: SignIn>(
         .unwrap_or_else(|error| failed(&error))
 }
 
-fn started_in(browser: &HeaderMap, state: &lichess::State) -> bool {
+fn started_in(browser: &HeaderMap, state: &sign_in::State) -> bool {
     browser
         .get_all(COOKIE)
         .iter()
@@ -342,7 +343,7 @@ fn started_in(browser: &HeaderMap, state: &lichess::State) -> bool {
         .any(|(name, value)| name == login_cookie_name(state) && value == state.as_ref())
 }
 
-fn login_cookie_name(state: &lichess::State) -> String {
+fn login_cookie_name(state: &sign_in::State) -> String {
     format!("{LOGIN_COOKIE}_{}", state.as_ref())
 }
 

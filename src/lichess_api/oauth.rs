@@ -9,7 +9,9 @@ use oauth2::{
 };
 use secrecy::{ExposeSecret, SecretString};
 
-use crate::lichess::{Authorization, AuthorizationCode, CodeVerifier, OAuthClient, State};
+use crate::accounts::sign_in::{
+    Authorization, AuthorizationCode, CodeVerifier, OAuthClient, State,
+};
 
 use super::Lichess;
 

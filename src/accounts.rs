@@ -4,7 +4,6 @@ use kameo::error::SendError;
 
 use crate::chat::{ChatUser, ChatUserId, WatchJoins};
 use crate::game_monitor::League;
-use crate::lichess;
 
 mod chat_accounts;
 mod commands;
@@ -21,7 +20,7 @@ mod players_of;
 mod postgres;
 mod rule_commands;
 mod rules;
-mod sign_in;
+pub mod sign_in;
 
 pub use chat_accounts::{ChatAccounts, Holder, LeagueSiteStatus, LeagueSiteUser};
 pub use commands::{LinkCommand, LinkCommands};
@@ -80,14 +79,14 @@ pub trait Accounts: Clone + Send + Sync + 'static {
 
     fn start_login(
         &self,
-        state: &lichess::State,
+        state: &sign_in::State,
         login: &Login,
         lifetime: Duration,
     ) -> impl Future<Output = Result<(), AccountsError>> + Send;
 
     fn take_login(
         &self,
-        state: &lichess::State,
+        state: &sign_in::State,
     ) -> impl Future<Output = Result<Option<Login>, AccountsError>> + Send;
 
     fn owners(&self) -> impl Future<Output = Result<Vec<OwnedAccount>, AccountsError>> + Send;

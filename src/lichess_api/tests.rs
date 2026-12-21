@@ -9,10 +9,11 @@ use wiremock::{Mock, MockBuilder, MockServer, ResponseTemplate};
 
 use super::*;
 use crate::accounts::SignIn;
+use crate::accounts::sign_in::{AuthorizationCode, ClientId, CodeVerifier, OAuthClient};
 use crate::game_monitor::{FeedEvent, GameFeeds, LichessError, PlayedGames};
 use crate::http_client;
 use crate::league_games::Games;
-use crate::lichess::{AuthorizationCode, ClientId, CodeVerifier, GameId, GameState, OAuthClient};
+use crate::lichess::{GameId, GameState};
 use crate::testing::{alice_beat_bob, user_id, user_ids};
 
 const GAME_LINE: &str = r#"{"id":"g1","rated":true,"variant":"standard","speed":"classical","status":20,"statusName":"started","players":{"white":{"userId":"alice"},"black":{"userId":"bob"}}}"#;
