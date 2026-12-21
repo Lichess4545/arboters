@@ -5,9 +5,7 @@ use sqlx::PgPool;
 use time::macros::datetime;
 
 use super::*;
-use crate::chat::{
-    ChannelName, ChatUserId, Conversation, DeliveryError, OutgoingMessage, TopicName,
-};
+use crate::chat::{ChatUserId, Conversation, DeliveryError, OutgoingMessage};
 use crate::game_monitor::{Difference, FixturesId, GameChange, MatchedFixture};
 use crate::heltour::{PairingResult, league};
 use crate::league_games::{Notice, Outcome};
@@ -15,7 +13,8 @@ use crate::lichess;
 use crate::scheduling;
 use crate::subscriptions::{Event, NewSubscription, PostgresSubscriptions, SubscriptionSource};
 use crate::testing::{
-    alice_vs_bob, fixture, messenger_at, posted_forms, tag, user_id, zulip_accepting_messages,
+    alice_vs_bob, direct, fixture, messenger_at, posted_forms, tag, topic, user_id,
+    zulip_accepting_messages,
 };
 
 #[derive(Clone, Debug, Default)]
@@ -62,16 +61,11 @@ fn paired_in(league: &str, white: &str, black: &str) -> Vec<MatchedFixture> {
 }
 
 fn direct_message(user_id: u64) -> Conversation {
-    Conversation::Direct {
-        user_id: ChatUserId(user_id),
-    }
+    direct(ChatUserId(user_id))
 }
 
 fn games_topic() -> Conversation {
-    Conversation::Topic {
-        channel: ChannelName::try_new("chess").unwrap(),
-        topic: TopicName::try_new("games").unwrap(),
-    }
+    topic("chess", "games")
 }
 
 fn starts(league: &str, source: SubscriptionSource, target: Conversation) -> NewSubscription {

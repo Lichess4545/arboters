@@ -14,10 +14,10 @@ use tokio::net::TcpListener;
 use tokio::sync::{Mutex, mpsc};
 
 use super::*;
-use crate::chat::{ChannelName, ChatUser, Email, FullName, Role, TopicName};
+use crate::chat::{ChatUser, Email, FullName, Role};
 use crate::commands::{Proposal, Proposer};
 use crate::http_client;
-use crate::testing::{Form, collector, form, next};
+use crate::testing::{self, Form, collector, direct, form, next, topic};
 use crate::zulip::BotEmail;
 
 const BOT: u64 = 99;
@@ -426,16 +426,11 @@ fn heard_from(
 }
 
 fn dm_to(user_id: u64) -> Conversation {
-    Conversation::Direct {
-        user_id: ChatUserId(user_id),
-    }
+    direct(ChatUserId(user_id))
 }
 
 fn games_topic() -> Conversation {
-    Conversation::Topic {
-        channel: ChannelName::try_new("chess").unwrap(),
-        topic: TopicName::try_new("games").unwrap(),
-    }
+    topic("chess", "games")
 }
 
 #[tokio::test]
@@ -782,12 +777,7 @@ async fn an_ordinary_channel_message_is_overheard_and_never_handed_out_as_a_comm
 
     assert_eq!(
         next(&mut overheard).await,
-        OverheardMessage {
-            sender: ChatUserId(MEMBER),
-            channel: ChannelName::try_new("chess").unwrap(),
-            topic: TopicName::try_new("games").unwrap(),
-            text: MessageText::new("gg everyone".to_owned()),
-        }
+        testing::overheard("chess", "games", "gg everyone")
     );
     assert_eq!(next(&mut heard).await.text.as_str(), "help");
     assert_eq!(next(&mut heard).await.text.as_str(), "gg");

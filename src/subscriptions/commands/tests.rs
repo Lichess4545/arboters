@@ -1,37 +1,24 @@
 use sqlx::PgPool;
 
 use super::*;
-use crate::chat::{ChannelName, CommandText, FullName, TopicName};
 use crate::commands::UNRECOGNIZED;
-use crate::heltour::league;
-use crate::lichess::{self, Clock, Variant};
+use crate::lichess;
 use crate::subscriptions::PostgresSubscriptions;
-use crate::testing::{StartedCommands, commands};
+use crate::testing::{
+    MEMBER, MODERATOR, StartedCommands, active_leagues, clock, commands, direct, edited,
+    heltour_league, reply, said,
+};
 
-const MEMBER: ChatUserId = ChatUserId(10);
-const MODERATOR: ChatUserId = ChatUserId(11);
 const OTHER_MEMBER: ChatUserId = ChatUserId(12);
 
 const ACTIVE_LEAGUES: &str = "The active leagues are `classical`, `rapid`, `blitz960`.";
 
 fn started(pool: PgPool) -> StartedCommands {
-    let league = |tag, name, minutes| League {
-        tag: league::Tag::try_new(tag).unwrap(),
-        name: league::Name::try_new(name).unwrap(),
-        time_control: Some(Clock {
-            initial_seconds: minutes * 60,
-            increment_seconds: minutes,
-        }),
-        variant: Variant::Standard,
-        rated: true,
-    };
-    let (_, active_leagues) = watch::channel(ActiveLeagues {
-        leagues: vec![
-            league("classical", "Classical League", 45),
-            league("rapid", "Rapid Battle", 15),
-            league("blitz960", "Blitz 960", 15),
-        ],
-    });
+    let active_leagues = active_leagues(vec![
+        heltour_league("classical", "Classical League", Some(clock(45, 45))),
+        heltour_league("rapid", "Rapid Battle", Some(clock(15, 15))),
+        heltour_league("blitz960", "Blitz 960", Some(clock(15, 15))),
+    ]);
     let (_, listener) = SubscriptionCommands::new(
         PostgresSubscriptions::new(pool.clone()),
         lichess::Config::default().base_url,
@@ -41,47 +28,16 @@ fn started(pool: PgPool) -> StartedCommands {
     commands(vec![listener], pool)
 }
 
-async fn reply(commands: &StartedCommands, message: IncomingMessage) -> String {
-    commands.ask(message).await.unwrap().markdown().to_owned()
-}
-
 fn topic(topic: &str) -> Conversation {
-    Conversation::Topic {
-        channel: ChannelName::try_new("chess").unwrap(),
-        topic: TopicName::try_new(topic).unwrap(),
-    }
-}
-
-fn message(sender: ChatUserId, reply_to: Conversation, text: &str) -> IncomingMessage {
-    IncomingMessage {
-        id: MessageId(1),
-        revision: Revision::Original,
-        sender,
-        sender_name: FullName::try_new(format!("User {}", sender.0)).unwrap(),
-        role: if sender == MODERATOR {
-            Role::Moderator
-        } else {
-            Role::Member
-        },
-        reply_to,
-        text: CommandText::new(text),
-    }
+    crate::testing::topic("chess", topic)
 }
 
 fn dm(sender: ChatUserId, text: &str) -> IncomingMessage {
-    message(sender, Conversation::Direct { user_id: sender }, text)
+    said(sender, direct(sender), text)
 }
 
 fn in_games(sender: ChatUserId, text: &str) -> IncomingMessage {
-    message(sender, topic("games"), text)
-}
-
-fn edited(original: &IncomingMessage, text: &str) -> IncomingMessage {
-    IncomingMessage {
-        revision: Revision::Edited,
-        text: CommandText::new(text),
-        ..original.clone()
-    }
+    said(sender, topic("games"), text)
 }
 
 #[sqlx::test]
@@ -391,7 +347,7 @@ async fn subscription_list_in_a_topic_shows_everyones_subscriptions_that_post_th
     .await;
     reply(
         &commands,
-        message(
+        said(
             MEMBER,
             topic("other games"),
             "tell here when a game ends in rapid",
@@ -539,7 +495,7 @@ async fn a_subscription_that_posts_in_a_topic_cannot_be_removed_by_others_elsewh
     assert_eq!(
         reply(
             &commands,
-            message(MEMBER, topic("other games"), "subscription remove 1")
+            said(MEMBER, topic("other games"), "subscription remove 1")
         )
         .await,
         "No subscription `1` is yours or posts in this topic. Use `subscription list` to see the ones here."
@@ -562,7 +518,7 @@ async fn a_requester_can_remove_a_topic_subscription_from_anywhere(pool: PgPool)
     assert_eq!(
         reply(
             &commands,
-            message(MEMBER, topic("other games"), "subscription remove 1")
+            said(MEMBER, topic("other games"), "subscription remove 1")
         )
         .await,
         "Removed subscription `1`."

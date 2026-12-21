@@ -9,19 +9,17 @@ use wiremock::{Mock, MockServer, ResponseTemplate};
 
 use super::*;
 use crate::accounts::{PostgresAccounts, Rule, Sharing, Slot};
-use crate::chat::{
-    ChannelName, CommandText, DeliveryError, FullName, MessageId, MessageText, Revision, Role,
-};
+use crate::chat::{ChannelName, DeliveryError, Role};
 use crate::commands::UNRECOGNIZED;
-use crate::heltour::{Heltour, league};
+use crate::heltour::Heltour;
 use crate::league_channels::{NewRegistration, Place, PostgresLeagueChannels};
-use crate::lichess::{Clock, Variant};
 use crate::testing::{
-    Form, StartedCommands, collector, commands, fields, heltour_at, link, named_league,
-    posted_forms, set_rule, tag, user_id,
+    Form, MEMBER, StartedCommands, active_leagues, clock, collector, commands, direct, fields,
+    heltour_at, heltour_league, link, named_league, overheard, posted_forms, reply, said, set_rule,
+    tag, topic, user_id,
 };
 
-const PLAYER: ChatUserId = ChatUserId(10);
+const PLAYER: ChatUserId = MEMBER;
 const SCHEDULED: &str = r#"{"updated": 1, "reversed": false, "white": "alice", "black": "bob", "game_link_changed": false, "result_changed": false}"#;
 
 #[derive(Clone, Debug, Default)]
@@ -44,16 +42,7 @@ impl Messenger for RecordingMessenger {
 }
 
 fn league(tag_name: &str, name: &str, minutes: u32) -> League {
-    League {
-        tag: tag(tag_name),
-        name: league::Name::try_new(name).unwrap(),
-        time_control: Some(Clock {
-            initial_seconds: minutes * 60,
-            increment_seconds: minutes,
-        }),
-        variant: Variant::Standard,
-        rated: true,
-    }
+    heltour_league(tag_name, name, Some(clock(minutes, minutes)))
 }
 
 fn milliseconds(at: OffsetDateTime) -> i64 {
@@ -125,12 +114,10 @@ impl Chat {
                 .mount(&heltour)
                 .await;
         }
-        let (_, active_leagues) = watch::channel(ActiveLeagues {
-            leagues: vec![
-                league("lonewolf", "Lone Wolf", 30),
-                league("team4545", "Team 4545 League", 45),
-            ],
-        });
+        let active_leagues = active_leagues(vec![
+            league("lonewolf", "Lone Wolf", 30),
+            league("team4545", "Team 4545 League", 45),
+        ]);
         let channels = PostgresLeagueChannels::new(pool.clone());
         let messenger = RecordingMessenger::default();
         let (inbox, mut overhearing) = collector::<Overhear>();
@@ -193,35 +180,20 @@ impl Chat {
     }
 
     async fn reply_as(&self, role: Role, reply_to: Conversation, text: &str) -> String {
-        self.commands
-            .ask(IncomingMessage {
-                id: MessageId(1),
-                revision: Revision::Original,
-                sender: PLAYER,
-                sender_name: FullName::try_new("Player").unwrap(),
-                role,
-                reply_to,
-                text: CommandText::new(text),
-            })
-            .await
-            .unwrap()
-            .markdown()
-            .to_owned()
+        let message = IncomingMessage {
+            role,
+            ..said(PLAYER, reply_to, text)
+        };
+        reply(&self.commands, message).await
     }
 
     async fn direct(&self, text: &str) -> String {
-        self.reply(Conversation::Direct { user_id: PLAYER }, text)
-            .await
+        self.reply(direct(PLAYER), text).await
     }
 
     async fn overhear(&self, channel: &str, topic: &str, text: &str) {
         self.scheduler
-            .ask(OverheardMessage {
-                sender: PLAYER,
-                channel: ChannelName::try_new(channel).unwrap(),
-                topic: TopicName::try_new(topic).unwrap(),
-                text: MessageText::new(text.to_owned()),
-            })
+            .ask(overheard(channel, topic, text))
             .await
             .unwrap();
     }
@@ -236,13 +208,6 @@ impl Chat {
 
     async fn schedules_sent(&self) -> Vec<Form> {
         posted_forms(&self.heltour).await
-    }
-}
-
-fn topic(channel: &str, topic: &str) -> Conversation {
-    Conversation::Topic {
-        channel: ChannelName::try_new(channel).unwrap(),
-        topic: TopicName::try_new(topic).unwrap(),
     }
 }
 
@@ -559,11 +524,7 @@ async fn the_help_page_shows_moderators_how_to_register_channels(pool: PgPool) {
     let chat = Chat::start(pool, &[]).await;
 
     let page = chat
-        .reply_as(
-            Role::Moderator,
-            Conversation::Direct { user_id: PLAYER },
-            "help schedule",
-        )
+        .reply_as(Role::Moderator, direct(PLAYER), "help schedule")
         .await;
 
     assert!(

@@ -11,9 +11,9 @@ use wiremock::{Mock, MockBuilder, MockServer, ResponseTemplate};
 
 use super::*;
 use crate::game_monitor::FixturesId;
-use crate::heltour::{League, league};
-use crate::lichess::{Clock, Variant};
-use crate::testing::{OUR_USER_AGENT, heltour_at, next, tag, user_id};
+use crate::heltour::League;
+use crate::lichess::Variant;
+use crate::testing::{CLASSICAL_CLOCK, OUR_USER_AGENT, heltour_at, heltour_league, next, user_id};
 
 const PATIENCE: Duration = Duration::from_secs(5);
 const ROUND_STARTS: i64 = 4_102_444_800_000;
@@ -204,25 +204,14 @@ fn at(epoch_millis: i64) -> OffsetDateTime {
 }
 
 fn classical() -> League {
-    League {
-        tag: tag("classical"),
-        name: league::Name::try_new("Classical League").unwrap(),
-        time_control: Some(Clock {
-            initial_seconds: 2700,
-            increment_seconds: 45,
-        }),
-        variant: Variant::Standard,
-        rated: true,
-    }
+    heltour_league("classical", "Classical League", Some(CLASSICAL_CLOCK))
 }
 
 fn rapid() -> League {
     League {
-        tag: tag("rapid"),
-        name: league::Name::try_new("Rapid Battle").unwrap(),
-        time_control: None,
         variant: Variant::Chess960,
         rated: false,
+        ..heltour_league("rapid", "Rapid Battle", None)
     }
 }
 

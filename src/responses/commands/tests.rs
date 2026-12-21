@@ -6,17 +6,14 @@ use wiremock::matchers::{method, path};
 use wiremock::{Mock, MockServer, ResponseTemplate};
 
 use super::*;
-use crate::chat::{
-    ChannelName, ChatUserId, CommandText, Conversation, FullName, Revision, Role, TopicName,
-};
+use crate::chat::{ChatUserId, Conversation, Revision, Role};
 use crate::commands::UNRECOGNIZED;
 use crate::http_client;
 use crate::responses::PostgresResponses;
-use crate::testing::{StartedCommands, commands, zulip_at};
+use crate::testing::{
+    MEMBER, MODERATOR, StartedCommands, commands, direct, reply, said, topic, zulip_at,
+};
 use crate::zulip::ZulipMessageReader;
-
-const MEMBER: ChatUserId = ChatUserId(10);
-const MODERATOR: ChatUserId = ChatUserId(11);
 const SITE: &str = "https://chess.zulipchat.example.com";
 const GOOD_GAME: MessageId = MessageId(1234);
 const WELL_PLAYED: MessageId = MessageId(1235);
@@ -53,17 +50,6 @@ async fn zulip_showing(messages: &[(MessageId, &str)]) -> MockServer {
 
 fn link_to(id: MessageId) -> String {
     format!("{SITE}/#narrow/channel/7-chess/topic/games/near/{}", id.0)
-}
-
-fn dm_to(user_id: ChatUserId) -> Conversation {
-    Conversation::Direct { user_id }
-}
-
-fn games_topic() -> Conversation {
-    Conversation::Topic {
-        channel: ChannelName::try_new("chess").unwrap(),
-        topic: TopicName::try_new("games").unwrap(),
-    }
 }
 
 impl Bot {
@@ -110,24 +96,17 @@ impl Bot {
         reply_to: Conversation,
         text: &str,
     ) -> String {
-        self.commands
-            .ask(IncomingMessage {
-                id,
-                revision,
-                sender,
-                sender_name: FullName::try_new("Member").unwrap(),
-                role,
-                reply_to,
-                text: CommandText::new(text),
-            })
-            .await
-            .unwrap()
-            .markdown()
-            .to_owned()
+        let message = IncomingMessage {
+            id,
+            revision,
+            role,
+            ..said(sender, reply_to, text)
+        };
+        reply(&self.commands, message).await
     }
 
     async fn moderator_says(&self, text: &str) -> String {
-        self.hear(MODERATOR, Role::Moderator, dm_to(MODERATOR), text)
+        self.hear(MODERATOR, Role::Moderator, direct(MODERATOR), text)
             .await
     }
 
@@ -138,7 +117,7 @@ impl Bot {
             Revision::Edited,
             MODERATOR,
             Role::Moderator,
-            dm_to(MODERATOR),
+            direct(MODERATOR),
             text,
         )
         .await
@@ -223,7 +202,7 @@ async fn a_moderator_adds_a_response_from_a_link_zulip_formatted_while_pasting(p
     bot.hear(
         MODERATOR,
         Role::Administrator,
-        games_topic(),
+        topic("chess", "games"),
         &format!(r#"response add "gg" #**chess>games@{}**"#, GOOD_GAME.0),
     )
     .await;
@@ -323,7 +302,7 @@ async fn a_member_is_refused_every_response_command(pool: PgPool) {
         "response help".to_owned(),
     ] {
         let answer = bot
-            .hear(MEMBER, Role::Member, dm_to(MEMBER), &command)
+            .hear(MEMBER, Role::Member, direct(MEMBER), &command)
             .await;
 
         assert_eq!(answer, REFUSAL);
@@ -336,7 +315,7 @@ async fn help_shows_the_response_commands_to_moderators_only(pool: PgPool) {
     let bot = Bot::start(pool).await;
 
     let member = bot
-        .hear(MEMBER, Role::Member, dm_to(MEMBER), "help response")
+        .hear(MEMBER, Role::Member, direct(MEMBER), "help response")
         .await;
     let contents = bot.moderator_says("help").await;
     let page = bot.moderator_says("help responses").await;
@@ -388,7 +367,7 @@ async fn other_commands_are_unrecognized(pool: PgPool) {
         .hear(
             MODERATOR,
             Role::Moderator,
-            dm_to(MODERATOR),
+            direct(MODERATOR),
             "subscription list",
         )
         .await;

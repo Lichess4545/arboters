@@ -6,10 +6,10 @@ use wiremock::matchers::{method, path};
 use wiremock::{Mock, MockServer, ResponseTemplate};
 
 use super::*;
-use crate::chat::{ChannelName, ChatUserId, MessageText, TopicName};
+use crate::chat::{ChannelName, ChatUserId};
 use crate::league_channels::{NewRegistration, Place, PostgresLeagueChannels};
 use crate::lichess_api::Lichess;
-use crate::testing::{alice_beat_bob, collector, lichess_at, tag};
+use crate::testing::{alice_beat_bob, collector, lichess_at, overheard, tag};
 
 const GAMES: &str = "lonewolf games";
 
@@ -67,12 +67,7 @@ impl Harness {
 
     async fn post(&self, channel: &str, text: &str) {
         self.game_links
-            .ask(OverheardMessage {
-                sender: ChatUserId(10),
-                channel: ChannelName::try_new(channel).unwrap(),
-                topic: TopicName::try_new("round 3").unwrap(),
-                text: MessageText::new(text.to_owned()),
-            })
+            .ask(overheard(channel, "round 3", text))
             .await
             .unwrap();
     }

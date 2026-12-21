@@ -1,6 +1,6 @@
 use super::*;
 use crate::heltour::team;
-use crate::testing::{tag, user_id};
+use crate::testing::{direct, tag, user_id};
 
 fn player(name: &str) -> SubscriptionSource {
     SubscriptionSource::Player(user_id(name))
@@ -11,16 +11,11 @@ fn team(name: &str) -> SubscriptionSource {
 }
 
 fn direct_message(user_id: u64) -> Conversation {
-    Conversation::Direct {
-        user_id: ChatUserId(user_id),
-    }
+    direct(ChatUserId(user_id))
 }
 
 fn topic(topic: &str) -> Conversation {
-    Conversation::Topic {
-        channel: ChannelName::try_new("chess").unwrap(),
-        topic: TopicName::try_new(topic).unwrap(),
-    }
+    crate::testing::topic("chess", topic)
 }
 
 fn subscription(

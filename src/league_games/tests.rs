@@ -6,10 +6,10 @@ use wiremock::{Mock, MockServer, ResponseTemplate};
 
 use super::*;
 use crate::game_monitor::{FixturesId, MatchedFixture};
-use crate::heltour;
 use crate::lichess::{self, Clock, Game, GameId, Variant};
 use crate::testing::{
-    CLASSICAL_CLOCK, Form, alice_vs_bob, fixture, heltour_at, league, posted_forms, tag,
+    CLASSICAL_CLOCK, Form, active_leagues, alice_vs_bob, fixture, heltour_at, heltour_league,
+    league, posted_forms, tag,
 };
 
 const UPDATED: &str = r#"{"updated": 1, "reversed": false, "white": "alice", "black": "bob", "game_link_changed": true, "result_changed": false}"#;
@@ -242,20 +242,14 @@ impl Reporting {
             .respond_with(ResponseTemplate::new(200).set_body_json(json!({"pairings": [pairing]})))
             .mount(&heltour)
             .await;
-        let classical = heltour::League {
-            tag: tag("classical"),
-            name: league::Name::try_new("Classical League").unwrap(),
-            time_control: Some(CLASSICAL_CLOCK),
-            variant: Variant::Standard,
-            rated: true,
-        };
         let reporter = Reporter::new(
             heltour_at(&heltour),
             lichess::Config::default().base_url,
-            watch::channel(ActiveLeagues {
-                leagues: vec![classical],
-            })
-            .1,
+            active_leagues(vec![heltour_league(
+                "classical",
+                "Classical League",
+                Some(CLASSICAL_CLOCK),
+            )]),
         );
         let reports = reporter.reports();
         Self {

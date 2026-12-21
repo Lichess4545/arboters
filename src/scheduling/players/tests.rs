@@ -1,16 +1,8 @@
 use super::*;
-use crate::heltour::league;
-use crate::lichess::Variant;
-use crate::testing::{tag, user_id};
+use crate::testing::{heltour_league, user_id};
 
 fn league(tag_name: &str) -> League {
-    League {
-        tag: tag(tag_name),
-        name: league::Name::try_new(tag_name).unwrap(),
-        time_control: None,
-        variant: Variant::Standard,
-        rated: true,
-    }
+    heltour_league(tag_name, tag_name, None)
 }
 
 fn pairing(white: &str, black: &str) -> Pairing {

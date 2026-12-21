@@ -7,17 +7,15 @@ use sqlx::PgPool;
 use wiremock::MockServer;
 
 use super::*;
-use crate::chat::{ChannelName, ChatUserId, MessageId, MessageText, TopicName};
+use crate::chat::{MessageId, MessageText};
 use crate::responses::PostgresResponses;
 use crate::responses::model::NewResponse;
 use crate::responses::phrase::{Matching, Phrase};
 use crate::testing::{
-    Form, collector, fields, messenger_at, posted_forms, zulip_accepting_messages,
+    Form, MODERATOR, collector, fields, messenger_at, overheard, posted_forms,
+    zulip_accepting_messages,
 };
 use crate::zulip::ZulipMessenger;
-
-const MEMBER: ChatUserId = ChatUserId(10);
-const MODERATOR: ChatUserId = ChatUserId(11);
 
 struct Chat {
     responder: ActorRef<Responder<PostgresResponses, ZulipMessenger>>,
@@ -81,12 +79,7 @@ impl Chat {
 
     async fn say(&self, channel: &str, topic: &str, text: &str) {
         self.responder
-            .ask(OverheardMessage {
-                sender: MEMBER,
-                channel: ChannelName::try_new(channel).unwrap(),
-                topic: TopicName::try_new(topic).unwrap(),
-                text: MessageText::new(text.to_owned()),
-            })
+            .ask(overheard(channel, topic, text))
             .await
             .unwrap();
     }

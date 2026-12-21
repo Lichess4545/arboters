@@ -1,69 +1,27 @@
 use sqlx::PgPool;
 
 use super::*;
-use crate::chat::{ChannelName, CommandText, FullName, Revision, Role, TopicName};
 use crate::commands::UNRECOGNIZED;
-use crate::heltour::{League, league};
 use crate::league_channels::PostgresLeagueChannels;
-use crate::lichess::Variant;
-use crate::testing::{StartedCommands, commands, tag};
-
-const MEMBER: ChatUserId = ChatUserId(10);
-const MODERATOR: ChatUserId = ChatUserId(11);
-
-fn league(tag_name: &str, name: &str) -> League {
-    League {
-        tag: tag(tag_name),
-        name: league::Name::try_new(name).unwrap(),
-        time_control: None,
-        variant: Variant::Standard,
-        rated: true,
-    }
-}
+use crate::testing::{
+    MEMBER, MODERATOR, StartedCommands, active_leagues, commands, direct, edited, heltour_league,
+    reply, said, topic,
+};
 
 fn started(pool: PgPool) -> StartedCommands {
-    let (_, active_leagues) = watch::channel(ActiveLeagues {
-        leagues: vec![
-            league("lonewolf", "Lone Wolf"),
-            league("team4545", "Team 4545 League"),
-            league("team4546", "Team 4546 League"),
-        ],
-    });
+    let active_leagues = active_leagues(vec![
+        heltour_league("lonewolf", "Lone Wolf", None),
+        heltour_league("team4545", "Team 4545 League", None),
+        heltour_league("team4546", "Team 4546 League", None),
+    ]);
     let (_, listener) =
         LeagueChannelCommands::new(PostgresLeagueChannels::new(pool.clone()), active_leagues)
             .listen();
     commands(vec![listener], pool)
 }
 
-fn scheduling_topic() -> Conversation {
-    Conversation::Topic {
-        channel: ChannelName::try_new("lonewolf").unwrap(),
-        topic: TopicName::try_new("round 3").unwrap(),
-    }
-}
-
-fn message(sender: ChatUserId, reply_to: Conversation, text: &str) -> IncomingMessage {
-    IncomingMessage {
-        id: MessageId(1),
-        revision: Revision::Original,
-        sender,
-        sender_name: FullName::try_new(format!("User {}", sender.0)).unwrap(),
-        role: if sender == MODERATOR {
-            Role::Moderator
-        } else {
-            Role::Member
-        },
-        reply_to,
-        text: CommandText::new(text),
-    }
-}
-
 fn said_here(sender: ChatUserId, text: &str) -> IncomingMessage {
-    message(sender, scheduling_topic(), text)
-}
-
-async fn reply(commands: &StartedCommands, message: IncomingMessage) -> String {
-    commands.ask(message).await.unwrap().markdown().to_owned()
+    said(sender, topic("lonewolf", "round 3"), text)
 }
 
 #[sqlx::test]
@@ -133,14 +91,15 @@ async fn an_edited_registration_replaces_the_one_it_made(pool: PgPool) {
     );
     reply(&commands, original.clone()).await;
 
-    let edited = IncomingMessage {
-        revision: Revision::Edited,
-        text: CommandText::new("register this channel for scheduling in lonewolf"),
-        ..original
-    };
-
     assert_eq!(
-        reply(&commands, edited).await,
+        reply(
+            &commands,
+            edited(
+                &original,
+                "register this channel for scheduling in lonewolf"
+            )
+        )
+        .await,
         "Registration `2`: #**lonewolf** for scheduling in lonewolf. It replaces registration `1`."
     );
     assert_eq!(
@@ -175,9 +134,9 @@ async fn a_direct_message_has_no_channel_to_register(pool: PgPool) {
     assert_eq!(
         reply(
             &commands,
-            message(
+            said(
                 MODERATOR,
-                Conversation::Direct { user_id: MODERATOR },
+                direct(MODERATOR),
                 "register this channel for scheduling in lonewolf"
             )
         )

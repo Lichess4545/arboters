@@ -8,7 +8,7 @@ use kameo::message::{Context, Message};
 use secrecy::SecretString;
 use serde_json::json;
 use sqlx::PgPool;
-use tokio::sync::mpsc;
+use tokio::sync::{mpsc, watch};
 use url::Url;
 use wiremock::matchers::{method, path};
 use wiremock::{Mock, MockServer, ResponseTemplate};
@@ -17,10 +17,13 @@ use crate::accounts::{
     self, Accounts, ChatAccounts, Choice, Holder, Holding, LeagueName, LeagueSiteUser, LinkOutcome,
     NamedLeague, PageToken, PostgresAccounts, PublicUrl, Row, Rule, Slot,
 };
-use crate::chat::{ChatUser, ChatUserId, FullName};
+use crate::chat::{
+    ChannelName, ChatUser, ChatUserId, CommandText, Conversation, FullName, IncomingMessage,
+    MessageId, MessageText, OverheardMessage, Revision, Role, TopicName,
+};
 use crate::commands::{Commands, Listener, PostgresConfirmations};
 use crate::game_monitor::{self, Fixture, League};
-use crate::heltour::{self, Heltour, league};
+use crate::heltour::{self, ActiveLeagues, Heltour, league};
 use crate::http_client;
 use crate::lichess::{
     Clock, Color, Game, GameId, GameState, GameStatus, Player, Speed, UserId, Variant,
@@ -329,6 +332,78 @@ pub fn lichess_at(site: &Url, token: Option<SecretString>) -> Lichess {
         site,
         token,
     )
+}
+
+pub const MEMBER: ChatUserId = ChatUserId(10);
+pub const MODERATOR: ChatUserId = ChatUserId(11);
+
+pub fn direct(user_id: ChatUserId) -> Conversation {
+    Conversation::Direct { user_id }
+}
+
+pub fn topic(channel: &str, topic: &str) -> Conversation {
+    Conversation::Topic {
+        channel: ChannelName::try_new(channel).unwrap(),
+        topic: TopicName::try_new(topic).unwrap(),
+    }
+}
+
+pub fn said(sender: ChatUserId, reply_to: Conversation, text: &str) -> IncomingMessage {
+    IncomingMessage {
+        id: MessageId(1),
+        revision: Revision::Original,
+        sender,
+        sender_name: FullName::try_new(format!("User {}", sender.0)).unwrap(),
+        role: if sender == MODERATOR {
+            Role::Moderator
+        } else {
+            Role::Member
+        },
+        reply_to,
+        text: CommandText::new(text),
+    }
+}
+
+pub fn edited(original: &IncomingMessage, text: &str) -> IncomingMessage {
+    IncomingMessage {
+        revision: Revision::Edited,
+        text: CommandText::new(text),
+        ..original.clone()
+    }
+}
+
+pub async fn reply(commands: &StartedCommands, message: IncomingMessage) -> String {
+    commands.ask(message).await.unwrap().markdown().to_owned()
+}
+
+pub fn overheard(channel: &str, topic: &str, text: &str) -> OverheardMessage {
+    OverheardMessage {
+        sender: MEMBER,
+        channel: ChannelName::try_new(channel).unwrap(),
+        topic: TopicName::try_new(topic).unwrap(),
+        text: MessageText::new(text.to_owned()),
+    }
+}
+
+pub fn heltour_league(tag_name: &str, name: &str, time_control: Option<Clock>) -> heltour::League {
+    heltour::League {
+        tag: tag(tag_name),
+        name: league::Name::try_new(name).unwrap(),
+        time_control,
+        variant: Variant::Standard,
+        rated: true,
+    }
+}
+
+pub fn clock(minutes: u32, increment_seconds: u32) -> Clock {
+    Clock {
+        initial_seconds: minutes * 60,
+        increment_seconds,
+    }
+}
+
+pub fn active_leagues(leagues: Vec<heltour::League>) -> watch::Receiver<ActiveLeagues> {
+    watch::channel(ActiveLeagues { leagues }).1
 }
 
 pub fn public_url() -> PublicUrl {
