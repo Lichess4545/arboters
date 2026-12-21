@@ -27,6 +27,7 @@ const ONLY_ACTIVE: [(&str, &str); 1] = [("active", "true")];
 const PLAYER_BY_EMAIL_PATH: &str = "v2/players/by-email/";
 const PLAYER_BY_EMAIL_TIMEOUT: Duration = Duration::from_secs(30);
 const PLAYERS_PATH: &str = "v2/players/";
+const PLAYERS_BY_CHAT_USER_PATH: &str = "v2/players/by-chat-user/";
 const TOKEN_TEST_PATH: &str = "v2/token/test/";
 const UPDATE_PAIRING_PATH: &str = "update_pairing/";
 
@@ -118,6 +119,11 @@ struct ChatAccountAnswer {
 struct HeldChatAccountAnswer {
     #[serde(rename = "chatUserId")]
     chat_user_id: LeagueSiteUser,
+}
+
+#[derive(Deserialize)]
+struct ChatUserPlayersAnswer {
+    players: Vec<PlayerAnswer>,
 }
 
 #[derive(Serialize)]
@@ -375,6 +381,21 @@ impl Heltour {
         }
         let answer: ChatAccountAnswer = response.error_for_status()?.json().await?;
         Ok(answer.chat_user_id)
+    }
+
+    pub async fn players_of_chat_user(
+        &self,
+        chat_user: ChatUserId,
+    ) -> Result<Vec<lichess::UserId>, ChatAccountError> {
+        let request = self
+            .request(
+                Method::GET,
+                &format!("{PLAYERS_BY_CHAT_USER_PATH}{}/", chat_user.0),
+            )
+            .timeout(CHAT_ACCOUNT_TIMEOUT);
+        let response = measured(HELTOUR, "players_of_chat_user", request.send()).await?;
+        let answer: ChatUserPlayersAnswer = response.error_for_status()?.json().await?;
+        Ok(answer.players.into_iter().map(|player| player.id).collect())
     }
 
     pub async fn link_chat_user(

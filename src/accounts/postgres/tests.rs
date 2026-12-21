@@ -61,10 +61,12 @@ fn empty(usable: &[&str]) -> Holding {
     }
 }
 
-fn freed(account: &str) -> UnlinkOutcome {
-    UnlinkOutcome::Unlinked {
-        freed: Some(user_id(account)),
-    }
+fn unlinked_shared(account: &str) -> UnlinkOutcome {
+    UnlinkOutcome::Unlinked(Link::Shared(user_id(account)))
+}
+
+fn unlinked_blindfold(account: &str) -> UnlinkOutcome {
+    UnlinkOutcome::Unlinked(Link::Separate(blindfold(), user_id(account)))
 }
 
 async fn unlink(pool: &PgPool, slot: &Slot) -> UnlinkOutcome {
@@ -110,7 +112,7 @@ async fn the_shared_account_is_used_by_every_shared_league_including_those_that_
 
     assert_eq!(
         linked_now,
-        LinkOutcome::Linked(NewLink::Shared(user_id("alice")))
+        LinkOutcome::Linked(Link::Shared(user_id("alice")))
     );
     assert_eq!(
         rows(&pool, ALICE, &[team4545(), lonewolf()]).await,
@@ -147,7 +149,7 @@ async fn a_separate_league_takes_any_account_of_its_own(pool: PgPool) {
 
     assert_eq!(
         blindfold_linked,
-        LinkOutcome::Linked(NewLink::Separate(blindfold(), user_id("alice_blind")))
+        LinkOutcome::Linked(Link::Separate(blindfold(), user_id("alice_blind")))
     );
     assert_eq!(
         rows(&pool, ALICE, &open()).await,
@@ -222,7 +224,7 @@ async fn an_empty_slot_offers_each_account_its_user_has_and_takes_only_those(poo
         (bobs, alts),
         (
             LinkOutcome::NotOffered,
-            LinkOutcome::Linked(NewLink::Separate(blindfold(), user_id("alice_alt")))
+            LinkOutcome::Linked(Link::Separate(blindfold(), user_id("alice_alt")))
         )
     );
 }
@@ -242,7 +244,7 @@ async fn the_shared_account_unlinks_only_when_every_open_shared_league_allows_it
         (forbidden_by_blindfold, allowed, again),
         (
             UnlinkOutcome::Forbidden,
-            freed("alice"),
+            unlinked_shared("alice"),
             UnlinkOutcome::NotLinked
         )
     );
@@ -261,7 +263,7 @@ async fn a_separate_league_unlinks_by_its_own_rule_and_leaves_the_shared_account
 
     assert_eq!(
         (forbidden, allowed),
-        (UnlinkOutcome::Forbidden, freed("alice_blind"))
+        (UnlinkOutcome::Forbidden, unlinked_blindfold("alice_blind"))
     );
     assert_eq!(
         rows(&pool, ALICE, &open()).await.last(),
@@ -293,7 +295,7 @@ async fn a_separate_league_no_longer_open_keeps_its_row_by_the_name_it_was_linke
             holding: linked("alice_blind", Unlinking::Allowed),
         })
     );
-    assert_eq!(unlinked, freed("alice_blind"));
+    assert_eq!(unlinked, unlinked_blindfold("alice_blind"));
 }
 
 #[sqlx::test]
@@ -363,20 +365,16 @@ async fn an_account_is_freed_once_its_user_has_unlinked_it_everywhere(pool: PgPo
     link(&pool, ALICE, &Slot::Shared, "alice", &open()).await;
     use_account(&pool, &blind(), "alice").await;
 
-    let shared = unlink(&pool, &Slot::Shared).await;
+    unlink(&pool, &Slot::Shared).await;
     let still_used = link(&pool, BOB, &Slot::Shared, "alice", &open()).await;
-    let separate = unlink(&pool, &blind()).await;
+    unlink(&pool, &blind()).await;
     let bobs = link(&pool, BOB, &Slot::Shared, "alice", &open()).await;
 
-    assert_eq!(
-        (shared, separate),
-        (UnlinkOutcome::Unlinked { freed: None }, freed("alice"))
-    );
     assert_eq!(
         (still_used, bobs),
         (
             LinkOutcome::OwnedByAnother,
-            LinkOutcome::Linked(NewLink::Shared(user_id("alice")))
+            LinkOutcome::Linked(Link::Shared(user_id("alice")))
         )
     );
 }

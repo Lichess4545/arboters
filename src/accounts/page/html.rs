@@ -1,4 +1,4 @@
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeSet;
 
 use maud::{DOCTYPE, Markup, PreEscaped, html};
 
@@ -129,7 +129,7 @@ pub fn accounts(
                     }
                 }
                 tbody {
-                    @for row in rows { (league_row(token, row, &accounts_page.league_site, lichess)) }
+                    @for row in rows { (league_row(token, row, accounts_page.league_site, lichess)) }
                 }
             }
         },
@@ -149,7 +149,7 @@ const fn unlinkable(row: &Row) -> bool {
 fn league_row(
     token: &PageToken,
     row: &Row,
-    league_site: &BTreeMap<lichess::UserId, LeagueSiteStatus>,
+    league_site: Option<LeagueSiteStatus>,
     lichess: &lichess::Api,
 ) -> Markup {
     let slot = row.slot();
@@ -171,8 +171,8 @@ fn league_row(
                 Holding::Linked { account, unlinking } => {
                     td {
                         a href=(lichess.profile(account)) { (account) }
-                        @if let Some(status) = league_site.get(account) {
-                            (league_site_status(account, *status))
+                        @if let (Row::Shared { .. }, Some(status)) = (row, league_site) {
+                            (league_site_status(account, status))
                         }
                     }
                     td { div class="actions" { (linked_action(token, row, &slot, *unlinking)) } }

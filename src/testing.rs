@@ -236,6 +236,13 @@ impl ChatAccounts for LeagueSite {
     ) -> impl Future<Output = Result<(), Unreachable>> + Send {
         std::future::ready(self.answer().map(drop))
     }
+
+    fn linked_to(
+        &self,
+        _: ChatUserId,
+    ) -> impl Future<Output = Result<Vec<UserId>, Unreachable>> + Send {
+        std::future::ready(self.answer().map(|_| Vec::new()))
+    }
 }
 
 pub async fn rows(pool: &PgPool, chat_user: ChatUserId, open: &[NamedLeague]) -> Vec<Row> {

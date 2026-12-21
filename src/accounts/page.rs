@@ -17,9 +17,9 @@ use crate::lichess::{self, Account, AuthorizationCode, CodeVerifier, OAuthClient
 use crate::telemetry::cause_of;
 
 use super::{
-    Accounts, AccountsError, ChatAccounts, Choice, Config, LinkOutcome, Linking, LinkingProgress,
-    LinkingStep, Login, NamedLeague, NewLink, OpenLeagues, PageLink, PageLinks, PageToken, Slot,
-    UnlinkOutcome,
+    Accounts, AccountsError, ChatAccounts, Choice, Config, Link, LinkOutcome, Linking,
+    LinkingProgress, LinkingStep, Login, NamedLeague, OpenLeagues, PageLink, PageLinks, PageToken,
+    Slot, UnlinkOutcome,
 };
 
 const PAGE_ROUTE: &str = "/accounts/{token}";
@@ -288,7 +288,7 @@ impl<A: Accounts, C: ChatAccounts> Pages<A, C> {
         open: &[NamedLeague],
     ) -> Result<LinkOutcome, AccountsError> {
         let outcome = self.linking.link(chat_user, slot, choice, open).await?;
-        if let LinkOutcome::Linked(NewLink::Shared(_)) = outcome {
+        if let LinkOutcome::Linked(Link::Shared(_)) = outcome {
             self.report_shared_link(chat_user).await;
         }
         Ok(outcome)

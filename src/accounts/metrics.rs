@@ -5,6 +5,7 @@ use super::{AccountsError, LeagueSiteStatus, LinkOutcome, UnlinkOutcome};
 const LINKS: &str = "arboters_account_links_total";
 const UNLINKS: &str = "arboters_account_unlinks_total";
 const LEAGUE_SITE_CHECKS: &str = "arboters_league_site_checks_total";
+const LEAGUE_SITE_REPAIRS: &str = "arboters_league_site_repairs_total";
 const JOINS: &str = "arboters_joined_users_total";
 
 pub fn describe() {
@@ -22,6 +23,11 @@ pub fn describe() {
         LEAGUE_SITE_CHECKS,
         Unit::Count,
         "Checks of whom the league site links a linked Lichess account to, by what it found"
+    );
+    describe_counter!(
+        LEAGUE_SITE_REPAIRS,
+        Unit::Count,
+        "Separate leagues' Lichess accounts released on the league site, where arboters had linked them"
     );
     describe_counter!(
         JOINS,
@@ -62,6 +68,10 @@ pub(super) fn league_site_checked(status: LeagueSiteStatus) {
         LeagueSiteStatus::Unchecked => "unchecked",
     };
     counter!(LEAGUE_SITE_CHECKS, "status" => status).increment(1);
+}
+
+pub(super) fn league_site_repaired() {
+    counter!(LEAGUE_SITE_REPAIRS).increment(1);
 }
 
 pub(super) fn player_joined() {

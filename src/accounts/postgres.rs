@@ -8,9 +8,8 @@ use crate::game_monitor::{League, league};
 use crate::lichess;
 
 use super::{
-    Accounts, AccountsError, Choice, LeagueAccount, LeagueName, LeagueRules, LinkOutcome, Links,
-    Login, NamedLeague, NewLink, OwnedAccount, PageToken, Rule, Rules, Sharing, Slot,
-    UnlinkOutcome, Unlinking,
+    Accounts, AccountsError, Choice, LeagueAccount, LeagueName, LeagueRules, Link, LinkOutcome,
+    Links, Login, NamedLeague, PageToken, Rule, Rules, Sharing, Slot, UnlinkOutcome, Unlinking,
 };
 
 #[derive(Clone, Debug)]
@@ -241,15 +240,15 @@ async fn free_unlinked(transaction: &mut PgConnection, chat_user: i64) -> Result
 async fn insert(
     transaction: &mut PgConnection,
     chat_user: i64,
-    new: &NewLink,
+    new: &Link,
 ) -> Result<(), sqlx::Error> {
     match new {
-        NewLink::Shared(account) => sqlx::query!(
+        Link::Shared(account) => sqlx::query!(
             "INSERT INTO shared_accounts (chat_user_id, lichess_user_id) VALUES ($1, $2)",
             chat_user,
             account.as_str(),
         ),
-        NewLink::Separate(league, account) => sqlx::query!(
+        Link::Separate(league, account) => sqlx::query!(
             r#"
             INSERT INTO league_accounts
                 (chat_user_id, league_source, league_key, league_name, lichess_user_id)
@@ -427,21 +426,14 @@ impl Accounts for PostgresAccounts {
         }))
     }
 
-    async fn owners(&self) -> Result<Vec<OwnedAccount>, AccountsError> {
-        let owners = sqlx::query!(
-            "SELECT lichess_user_id, chat_user_id FROM lichess_account_owners ORDER BY lichess_user_id"
-        )
-        .fetch_all(&self.pool)
-        .await?;
+    async fn shared_account_owners(&self) -> Result<Vec<ChatUserId>, AccountsError> {
+        let owners =
+            sqlx::query_scalar!("SELECT chat_user_id FROM shared_accounts ORDER BY chat_user_id")
+                .fetch_all(&self.pool)
+                .await?;
         Ok(owners
             .into_iter()
-            .map(|owner| {
-                Ok(OwnedAccount {
-                    account: lichess::UserId::try_new(owner.lichess_user_id)
-                        .map_err(undecodable)?,
-                    owner: stored_chat_user(owner.chat_user_id)?,
-                })
-            })
+            .map(stored_chat_user)
             .collect::<Result<_, sqlx::Error>>()?)
     }
 

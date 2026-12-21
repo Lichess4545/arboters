@@ -64,6 +64,13 @@ impl ChatAccounts for Heltour {
     ) -> Result<(), ChatAccountError> {
         self.unlink_chat_user(account, chat_user).await
     }
+
+    async fn linked_to(
+        &self,
+        chat_user: ChatUserId,
+    ) -> Result<Vec<lichess::UserId>, ChatAccountError> {
+        self.players_of_chat_user(chat_user).await
+    }
 }
 
 #[cfg(test)]
