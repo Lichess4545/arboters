@@ -5,8 +5,9 @@ use secrecy::ExposeSecret;
 use serde::Deserialize;
 
 use crate::lichess::UserId;
+use crate::telemetry::metrics::measured;
 
-use super::Api;
+use super::{Api, LICHESS};
 
 const TOKEN_TEST_PATH: &str = "api/token/test";
 
@@ -22,16 +23,17 @@ impl Api {
         let Some(token) = &self.token else {
             return Ok(Vec::new());
         };
-        let tested: HashMap<String, Option<TokenInfo>> = self
+        let request = self
             .http
             .post(self.site.join(TOKEN_TEST_PATH).expect("constant path"))
             .header(CONTENT_TYPE, "text/plain")
-            .body(token.expose_secret().to_owned())
-            .send()
-            .await?
-            .error_for_status()?
-            .json()
-            .await?;
+            .body(token.expose_secret().to_owned());
+        let tested: HashMap<String, Option<TokenInfo>> =
+            measured(LICHESS, "token_test", request.send())
+                .await?
+                .error_for_status()?
+                .json()
+                .await?;
         Ok(tested.into_values().collect())
     }
 }

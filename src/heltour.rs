@@ -5,6 +5,7 @@ mod api;
 mod chat_accounts;
 mod config;
 pub mod league;
+pub mod metrics;
 mod pairing;
 mod players;
 mod rounds;

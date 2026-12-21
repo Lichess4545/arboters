@@ -12,7 +12,8 @@ use tokio::time::{Instant, MissedTickBehavior};
 use tokio_metrics::{RuntimeMetricsReporter, RuntimeMetricsReporterBuilder};
 use tokio_stream::wrappers::IntervalStream;
 
-use crate::telemetry::actor_name;
+use crate::heltour;
+use crate::telemetry::{self, actor_name};
 
 use super::{database, http};
 
@@ -36,6 +37,8 @@ pub fn install() -> Result<PrometheusHandle, BuildError> {
 fn describe_every_metric() {
     http::metrics::describe();
     database::metrics::describe();
+    telemetry::metrics::describe();
+    heltour::metrics::describe();
 }
 
 fn record_build() {

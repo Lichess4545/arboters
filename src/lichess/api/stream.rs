@@ -14,8 +14,9 @@ use crate::lichess::game::StatusName;
 use crate::lichess::{
     Clock, Color, Game, GameId, GameState, GameStatus, Player, Speed, UserId, Variant,
 };
+use crate::telemetry::metrics::measured;
 
-use super::Api;
+use super::{Api, LICHESS};
 
 const GAMES_BY_USERS_PATH: &str = "api/stream/games-by-users";
 
@@ -68,7 +69,11 @@ impl Api {
     ) -> Result<GameFeed, FeedError> {
         let response = tokio::time::timeout(
             inactivity_timeout,
-            self.stream_games_by_users_request(user_ids).send(),
+            measured(
+                LICHESS,
+                "stream_games_by_users",
+                self.stream_games_by_users_request(user_ids).send(),
+            ),
         )
         .await
         .map_err(|_| FeedError::Inactive(inactivity_timeout))?

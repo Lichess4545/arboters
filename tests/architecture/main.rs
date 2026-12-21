@@ -155,6 +155,11 @@ const DIRECT_DESCRIPTIONS: &[DirectDescription] = &[
         name: "service",
         reason: "Postgres, heltour, Lichess, or Zulip, the services it reports on",
     },
+    DirectDescription {
+        file: "src/telemetry/metrics.rs",
+        name: "service",
+        reason: "heltour, Lichess, or Zulip, the services whose requests it measures",
+    },
 ];
 
 const KNOWN_DEVIATIONS: &str = "agents/architecture/known-deviations.md";

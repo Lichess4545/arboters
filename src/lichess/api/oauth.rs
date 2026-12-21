@@ -12,8 +12,9 @@ use secrecy::{ExposeSecret, SecretString};
 use crate::lichess::{
     AccessToken, Authorization, AuthorizationCode, CodeVerifier, OAuthClient, State,
 };
+use crate::telemetry::metrics::measured;
 
-use super::Api;
+use super::{Api, LICHESS};
 
 const OAUTH_PATH: &str = "oauth";
 const TOKEN_PATH: &str = "api/token";
@@ -63,11 +64,12 @@ impl Api {
 
     #[expect(clippy::expect_used)]
     pub async fn delete_token(&self, token: &AccessToken) -> reqwest::Result<()> {
-        self.http
+        let request = self
+            .http
             .delete(self.site.join(TOKEN_PATH).expect("constant path"))
             .timeout(OAUTH_TIMEOUT)
-            .bearer_auth(token.secret.expose_secret())
-            .send()
+            .bearer_auth(token.secret.expose_secret());
+        measured(LICHESS, "delete_token", request.send())
             .await?
             .error_for_status()?;
         Ok(())
@@ -104,7 +106,9 @@ async fn send(
 ) -> Result<HttpResponse, HttpClientError<reqwest::Error>> {
     let mut request = reqwest::Request::try_from(request).map_err(Box::new)?;
     *request.timeout_mut() = Some(OAUTH_TIMEOUT);
-    let response = http.execute(request).await.map_err(Box::new)?;
+    let response = measured(LICHESS, "token", http.execute(request))
+        .await
+        .map_err(Box::new)?;
     let mut answer = oauth2::http::Response::builder().status(response.status());
     for (name, value) in response.headers() {
         answer = answer.header(name, value);
