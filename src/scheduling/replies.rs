@@ -2,6 +2,7 @@ use time::OffsetDateTime;
 
 use crate::chat::{Role, global_time};
 use crate::heltour::League;
+use crate::lichess;
 
 use super::date_time::Window;
 use super::players::Match;
@@ -121,6 +122,29 @@ pub fn missing_pairing(leagues: &[&League], asked: Asked) -> String {
     )
 }
 
+pub fn several_leagues(leagues: &[&League], asked: Asked, rest: &[String]) -> String {
+    format!(
+        "I can't tell whether this is for {}. Try {}.",
+        names(leagues),
+        tries(asked, rest, leagues)
+    )
+}
+
+pub fn no_account(league: &League, asked: Asked) -> String {
+    format!(
+        "I don't know which Lichess account you play **{}** with, so I can't find your pairing. Send me `link` in a direct message to link your account, or name both players, like `{}<white> v <black> wed 18:00`.",
+        league.name,
+        asked.command()
+    )
+}
+
+pub fn no_own_pairing(player: &lichess::UserId, league: &League) -> String {
+    format!(
+        "{player}, the Lichess account you play **{}** with, has no pairing in the current round.",
+        league.name
+    )
+}
+
 pub fn several_pairings(found: &[Match<'_>], asked: Asked, rest: &[String]) -> String {
     let leagues: Vec<&League> = found.iter().fold(Vec::new(), |mut leagues, found| {
         if !leagues.contains(&found.league) {
@@ -178,9 +202,10 @@ pub fn help(league: &str, role: Role) -> String {
         "**Scheduling**\n\
          Tell the league when your game will be played.\n\
          - `schedule <white> v <black> <date> <time> in <league>` schedules your game, like `schedule alice v bob wed 18:00 in {league}` or `schedule alice v bob nov 18 18:00 in {league}`.\n\
-         - `<white> v <black> <date> <time>`, written in a channel or topic registered for a league's scheduling, schedules it without mentioning me, like `alice v bob wed 18:00`.\n\
+         - `schedule <date> <time> in <league>` schedules your own game, played with the Lichess account you linked with `link`, like `schedule wed 18:00 in {league}`.\n\
+         - `<white> v <black> <date> <time>`, or `<date> <time>` for your own game, written in a channel or topic registered for a league's scheduling, schedules it without mentioning me, like `alice v bob wed 18:00` or `wed 18:00`.\n\
          \n\
-         Write both players' Lichess usernames, and the time in UTC. `reschedule` works like `schedule`. In a registered channel or topic, or one whose name names the league, you can leave out `in <league>`.\n\
+         Write the players' Lichess usernames, and the time in UTC. Scheduling a game again moves it to the new time, and `reschedule` works like `schedule`. In a registered channel or topic, or one whose name names the league, you can leave out `in <league>`.\n\
          {registering}"
     )
 }

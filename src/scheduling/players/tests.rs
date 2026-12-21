@@ -43,7 +43,7 @@ fn found(search: &Search<'_>) -> Vec<(String, String, String)> {
     match search {
         Search::One(found) => vec![described(found)],
         Search::Several(found) => found.iter().map(described).collect(),
-        Search::Unpaired | Search::Nobody => Vec::new(),
+        Search::Unpaired | Search::OnePlayer | Search::NoPlayer => Vec::new(),
     }
 }
 
@@ -72,7 +72,7 @@ fn the_pairing_of_two_named_players_is_found_in_any_case_and_either_order() {
 }
 
 #[test]
-fn named_players_who_are_not_paired_are_unpaired_and_fewer_than_two_are_nobody() {
+fn named_players_who_are_not_paired_are_unpaired_and_fewer_than_two_are_counted() {
     let lonewolf = league("lonewolf");
     let leagues = [LeagueRounds {
         league: &lonewolf,
@@ -88,11 +88,11 @@ fn named_players_who_are_not_paired_are_unpaired_and_fewer_than_two_are_nobody()
     );
     assert_eq!(
         search(&words("alice v erin wed 18:00"), &leagues),
-        Search::Nobody
+        Search::OnePlayer
     );
     assert_eq!(
         search(&words("good game everyone"), &leagues),
-        Search::Nobody
+        Search::NoPlayer
     );
 }
 
@@ -142,4 +142,24 @@ fn the_words_left_without_the_players_are_the_time() {
         without_players(&words, plays_in(&alice_v_bob)),
         ["v", "wed", "18:00"]
     );
+}
+
+#[test]
+fn a_players_pairings_are_the_ones_they_play_with_either_color() {
+    let lonewolf = league("lonewolf");
+    let leagues = [LeagueRounds {
+        league: &lonewolf,
+        rounds: vec![round(vec![
+            pairing("alice", "bob"),
+            pairing("carol", "dave"),
+        ])],
+    }];
+
+    for (player, pairings) in [("bob", 1), ("carol", 1), ("erin", 0)] {
+        assert_eq!(
+            pairings_of(&user_id(player), &leagues).len(),
+            pairings,
+            "{player}"
+        );
+    }
 }

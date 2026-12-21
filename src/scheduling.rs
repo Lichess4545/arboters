@@ -7,11 +7,13 @@ use crate::game_monitor::League;
 mod date_time;
 mod league_choice;
 mod players;
+mod players_of;
 mod replies;
 mod rounds;
 mod scheduler;
 mod words;
 
+pub use players_of::PlayersOf;
 pub use rounds::{Pairing, Refusal, Round, Rounds, Scheduled};
 pub use scheduler::Scheduler;
 

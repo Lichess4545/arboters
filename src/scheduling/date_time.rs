@@ -1,16 +1,20 @@
 use time::{Date, Month, OffsetDateTime, Time, Weekday};
 
-const IGNORED: [&str; 20] = [
+const IGNORED: [&str; 24] = [
     "-",
     "\u{2013}",
     "at",
     "on",
+    "for",
     "gmt",
     "gmt.",
     "gmt:",
     "utc",
     "utc.",
     "utc:",
+    "schedule",
+    "schedule:",
+    "scheduled",
     "rescheduled",
     "reschedule",
     "reschedule:",
