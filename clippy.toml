@@ -3,3 +3,22 @@ allow-expect-in-tests = true
 allow-panic-in-tests = true
 allow-indexing-slicing-in-tests = true
 allow-print-in-tests = true
+
+disallowed-methods = [
+    { path = "tokio::spawn", reason = "long-running work is an actor: agents/actors/long-running-work.md" },
+    { path = "tokio::task::spawn", reason = "long-running work is an actor: agents/actors/long-running-work.md" },
+    { path = "std::thread::spawn", reason = "long-running work is an actor: agents/actors/long-running-work.md" },
+    { path = "reqwest::get", reason = "requests go through game_monitor::http_client(): agents/architecture/external-calls.md" },
+    { path = "reqwest::Client::new", reason = "requests go through game_monitor::http_client(): agents/architecture/external-calls.md" },
+    { path = "reqwest::Client::builder", reason = "requests go through game_monitor::http_client(): agents/architecture/external-calls.md" },
+    { path = "reqwest::ClientBuilder::new", reason = "requests go through game_monitor::http_client(): agents/architecture/external-calls.md" },
+    { path = "std::env::var", reason = "configuration comes through the config loader: agents/operations/configuration.md" },
+    { path = "std::env::var_os", reason = "configuration comes through the config loader: agents/operations/configuration.md" },
+    { path = "std::env::vars", reason = "configuration comes through the config loader: agents/operations/configuration.md" },
+    { path = "std::env::vars_os", reason = "configuration comes through the config loader: agents/operations/configuration.md" },
+]
+
+disallowed-macros = [
+    { path = "std::thread_local", reason = "no statics holding state: agents/architecture/dependency-injection.md" },
+    { path = "tokio::task_local", reason = "no statics holding state: agents/architecture/dependency-injection.md" },
+]

@@ -21,6 +21,10 @@ impl Connection {
         connected: Recipient<StreamConnected>,
     ) -> Self {
         Self {
+            #[expect(
+                clippy::disallowed_methods,
+                reason = "an actor that needs a task for a stream or a socket owns the task's `JoinHandle` and ends the task when it stops: agents/actors/long-running-work.md"
+            )]
             task: tokio::spawn(supervise(lichess, user_ids, config, games, connected)),
         }
     }

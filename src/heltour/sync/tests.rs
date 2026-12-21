@@ -172,6 +172,10 @@ impl Syncing {
     fn start(heltour: FakeHeltour, refresh_interval: Duration) -> Self {
         let (sender, submitted) = mpsc::unbounded_channel();
         let (published, active_leagues) = watch::channel(ActiveLeagues::default());
+        #[expect(
+            clippy::disallowed_methods,
+            reason = "the test runs it in a task as `app` does, a known deviation: agents/architecture/known-deviations.md"
+        )]
         let sync = tokio::spawn(keep_in_sync(
             heltour.client(),
             Recorder::spawn(Recorder(sender)).recipient(),

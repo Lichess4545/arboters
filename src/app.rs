@@ -285,12 +285,20 @@ impl Games {
         let active_fixtures = monitor.active_fixtures();
         let monitor = GameMonitor::spawn((monitor, health));
         monitor.wait_for_startup().await;
+        #[expect(
+            clippy::disallowed_methods,
+            reason = "known deviation, long-running work in tasks, not actors: `app` watches their handles, so a stop still ends the process: agents/architecture/known-deviations.md"
+        )]
         let sync = tokio::spawn(heltour::sync::keep_in_sync(
             heltour,
             monitor.clone().recipient(),
             active_leagues,
             config.heltour_sync.refresh_interval,
         ));
+        #[expect(
+            clippy::disallowed_methods,
+            reason = "known deviation, long-running work in tasks, not actors: `app` watches their handles, so a stop still ends the process: agents/architecture/known-deviations.md"
+        )]
         let recheck = tokio::spawn(game_monitor::recheck::keep_rechecking(
             lichess,
             active_fixtures,
@@ -409,6 +417,10 @@ struct HttpServer {
 impl HttpServer {
     fn start(servers: [(TcpListener, Router); 2]) -> Self {
         let stopped = CancellationToken::new();
+        #[expect(
+            clippy::disallowed_methods,
+            reason = "known deviation, long-running work in tasks, not actors: `app` watches their handles, so a stop still ends the process: agents/architecture/known-deviations.md"
+        )]
         let serving = tokio::spawn(http::serve(servers, stopped.clone()));
         Self {
             stopped,
@@ -601,6 +613,10 @@ impl Linking {
             conversations.inbox.clone().recipient(),
         ));
         let filling = linking.clone();
+        #[expect(
+            clippy::disallowed_methods,
+            reason = "known deviation, detached timer tasks: `app` also starts `Linking::fill_league_site` with a `tokio::spawn` whose handle it drops: agents/architecture/known-deviations.md"
+        )]
         tokio::spawn(async move { filling.fill_league_site().await });
         Self { commands, linker }
     }

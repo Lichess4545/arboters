@@ -217,6 +217,10 @@ async fn harness_with_token(
         "/api/stream/games-by-users",
         post(move |body: String| std::future::ready(answering.answer(&body))),
     );
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "a fake server runs until the test's runtime ends: agents/testing/external-services.md"
+    )]
     tokio::spawn(async move { axum::serve(listener, router).await.unwrap() });
     let config = lichess::Config {
         base_url: Url::parse(&format!("http://{address}")).unwrap(),

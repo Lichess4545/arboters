@@ -44,6 +44,10 @@ pub fn http_client_without_redirects() -> reqwest::Result<reqwest::Client> {
         .build()
 }
 
+#[expect(
+    clippy::disallowed_methods,
+    reason = "the one place HTTP clients are built: agents/architecture/external-calls.md"
+)]
 fn http_client_builder() -> reqwest::ClientBuilder {
     reqwest::Client::builder().user_agent(USER_AGENT)
 }
