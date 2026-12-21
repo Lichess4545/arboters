@@ -3,9 +3,9 @@ It contains: screaming architecture, public surfaces, and which way dependencies
 
 # Modules
 
-- Name top-level modules for domains (`subscriptions`, `game_monitor`, `status`), never for frameworks or layers.
+- Name top-level modules for domains, for what the system does, never for frameworks or layers such as `models` or `services`.
 - A module's public surface is small and re-exported from `foo.rs` with `pub use`. Other modules import from there, not from its private files.
-- Dependencies point inward: adapters depend on the domains whose ports they implement, and domains never depend on adapters. `heltour/rounds.rs` imports `scheduling::Rounds`; `scheduling` never imports `Heltour`.
+- Dependencies point inward: adapters depend on the domains whose ports they implement, and domains never depend on adapters. For example, the heltour adapter imports the `scheduling` port it implements, and `scheduling` never imports heltour.
 - No cycles between modules. If two modules need each other, the concept they share belongs in one of them, or in a port the inner one defines.
 - A module that depends on nothing else in the crate holds vocabulary: types, ports, and pure functions, never I/O. An adapter is never such a module, because it depends on the ports it implements.
 - `chat` depends on nothing else in the crate. Keep it that way.

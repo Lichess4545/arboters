@@ -9,14 +9,14 @@ Use these names; add a row here before you log a new concept.
 | --- | --- |
 | `error` | The error's own message, `%error` |
 | `error.cause` | Its source chain, `telemetry::cause_of(&error)` |
-| `chat_user_id` | A chat user's id, `ChatUserId.0` |
+| `chat_user_id` | A chat user's id |
 | `lichess_user` | One Lichess account, when it is not a game's player |
 | `white`, `black` | The Lichess accounts playing a game, a fixture, or a pairing |
-| `league_source`, `league_key` | One league, as the game monitor's `League` names it; a heltour tag is the key of source `heltour` |
+| `league_source`, `league_key` | One league, by its source and key; a heltour tag is the key of source `heltour` |
 | `leagues` | Several leagues, `source/key` each, from `telemetry::listed` |
 | `league_site_user` | The chat user id the league site links a Lichess account to |
 | `game_id` | A Lichess game's id |
-| `game_event` | `GameStarted` or `GameFinished` |
+| `game_event` | Whether a game started or finished |
 | `subscription_event` | What a subscription asked to be told about |
 | `fixtures_id`, `fixtures_ids` | One stored set of fixtures, or several |
 | `games` | How many games or fixtures |
