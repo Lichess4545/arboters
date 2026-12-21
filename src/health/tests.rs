@@ -7,10 +7,14 @@ use url::Url;
 use wiremock::matchers::{body_string, method, path};
 use wiremock::{Mock, MockBuilder, MockServer, ResponseTemplate};
 
+use sqlx::PgPool;
+
 use super::*;
+use crate::heltour::Heltour;
 use crate::http_client;
+use crate::lichess_api::Lichess;
 use crate::testing::heltour_at;
-use crate::zulip::BotEmail;
+use crate::zulip::{self, BotEmail};
 
 const PATIENCE: Duration = Duration::from_secs(5);
 const KNOWN_LICHESS_TOKEN: &str = "lip_known";
@@ -109,7 +113,7 @@ fn everything_available() -> Health {
 }
 
 struct Checking {
-    health_check: ActorRef<HealthCheck>,
+    health_check: ActorRef<HealthCheck<PgPool, Heltour, Lichess, zulip::Api>>,
     health: watch::Receiver<Option<Health>>,
     token_owner: watch::Receiver<Option<lichess::UserId>>,
 }

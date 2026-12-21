@@ -1,11 +1,11 @@
 mod account;
 mod game_export;
 mod games;
+mod health_check;
 mod oauth;
 mod sign_in;
 mod status;
 mod stream;
-mod token;
 
 use reqwest::RequestBuilder;
 use secrecy::{ExposeSecret, SecretString};
@@ -14,7 +14,6 @@ use url::Url;
 pub use game_export::GameExportError;
 use oauth::{AccessToken, TokenError};
 pub use sign_in::SignInError;
-pub use token::TokenInfo;
 
 #[derive(Clone, Debug)]
 pub struct Lichess {

@@ -253,8 +253,10 @@ fn account_pages(
     .router()
 }
 
+type Checks = HealthCheck<PgPool, Heltour, Lichess, zulip::Api>;
+
 struct Checking {
-    health_check: ActorRef<HealthCheck>,
+    health_check: ActorRef<Checks>,
     health: watch::Receiver<Option<Health>>,
     token_owner: watch::Receiver<Option<lichess::UserId>>,
 }

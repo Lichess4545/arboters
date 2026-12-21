@@ -11,6 +11,7 @@ use super::*;
 use crate::accounts::SignIn;
 use crate::accounts::sign_in::{AuthorizationCode, ClientId, CodeVerifier, OAuthClient};
 use crate::game_monitor::{FeedEvent, GameFeeds, LichessError, PlayedGames};
+use crate::health::Check;
 use crate::http_client;
 use crate::league_games::Games;
 use crate::lichess::{GameId, GameState};
@@ -221,7 +222,7 @@ async fn a_429_games_answer_is_reported_as_rate_limited() {
 }
 
 #[tokio::test]
-async fn the_token_is_tested_by_posting_it_and_lichess_answer_for_it_is_kept() {
+async fn the_token_is_tested_by_posting_it_and_lichess_names_its_owner() {
     let request = Mock::given(method("POST"))
         .and(path("/api/token/test"))
         .and(header(CONTENT_TYPE, "text/plain"))
@@ -232,12 +233,7 @@ async fn the_token_is_tested_by_posting_it_and_lichess_answer_for_it_is_kept() {
         .expect(1);
     let (_server, lichess) = lichess_answering(request, Some("lip_secret")).await;
 
-    assert_eq!(
-        lichess.token_test().await.unwrap(),
-        [Some(TokenInfo {
-            user_id: user_id("arbiter")
-        })]
-    );
+    assert_eq!(lichess.check().await.unwrap(), user_id("arbiter"));
 }
 
 #[tokio::test]
@@ -247,7 +243,7 @@ async fn without_a_token_nothing_is_tested() {
         .expect(0);
     let (_server, lichess) = lichess_answering(request, None).await;
 
-    assert_eq!(lichess.token_test().await.unwrap(), []);
+    assert!(lichess.check().await.is_err());
 }
 
 fn oauth_client() -> OAuthClient {

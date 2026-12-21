@@ -1,5 +1,5 @@
-mod checks;
 mod config;
+mod postgres;
 
 use std::convert::Infallible;
 use std::time::Duration;
@@ -10,23 +10,74 @@ use kameo::Actor;
 use kameo::actor::ActorRef;
 use kameo::error::ActorStopReason;
 use kameo::message::{Context, Message, StreamMessage};
-use sqlx::PgPool;
+use reqwest::StatusCode;
 use tokio::sync::watch;
 use tokio::time::{Instant, MissedTickBehavior};
 use tokio_stream::wrappers::IntervalStream;
 
-use crate::heltour::Heltour;
 use crate::lichess;
-use crate::lichess_api::Lichess;
 use crate::telemetry::actor_name;
-use crate::zulip;
-use checks::{Failure, Outcome};
 pub use config::Config;
 
 const POSTGRES: &str = "Postgres";
 const HELTOUR: &str = "Heltour";
 const LICHESS: &str = "Lichess";
 const ZULIP: &str = "Zulip";
+
+pub trait Check<Found = ()>: Send + Sync + 'static {
+    fn check(&self) -> impl Future<Output = Result<Found, Failure>> + Send;
+}
+
+#[derive(Debug, thiserror::Error)]
+pub enum Failure {
+    #[error("{}", .0.error)]
+    Unavailable(Unavailable),
+    #[error("{0}")]
+    Fatal(String),
+}
+
+impl Failure {
+    pub fn recoverable(error: impl Into<anyhow::Error>) -> Self {
+        Self::unavailable(Recovery::Recoverable, error)
+    }
+
+    pub fn needs_a_person(error: impl Into<anyhow::Error>) -> Self {
+        Self::unavailable(Recovery::NeedsAPerson, error)
+    }
+
+    pub fn refused(status: StatusCode, error: impl Into<anyhow::Error>) -> Self {
+        match status {
+            StatusCode::REQUEST_TIMEOUT | StatusCode::TOO_MANY_REQUESTS => Self::recoverable(error),
+            status if status.is_client_error() => Self::needs_a_person(error),
+            _ => Self::recoverable(error),
+        }
+    }
+
+    fn fatal(error: impl Into<anyhow::Error>) -> Self {
+        Self::Fatal(described(error))
+    }
+
+    fn unavailable(recovery: Recovery, error: impl Into<anyhow::Error>) -> Self {
+        Self::Unavailable(Unavailable {
+            recovery,
+            error: described(error),
+        })
+    }
+
+    const fn is_recoverable(&self) -> bool {
+        matches!(
+            self,
+            Self::Unavailable(Unavailable {
+                recovery: Recovery::Recoverable,
+                ..
+            })
+        )
+    }
+}
+
+fn described(error: impl Into<anyhow::Error>) -> String {
+    format!("{:#}", error.into())
+}
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Health {
@@ -69,30 +120,24 @@ pub enum Recovery {
 }
 
 #[derive(Debug)]
-pub struct HealthCheck {
+pub struct HealthCheck<P, H, L, Z> {
     config: Config,
     health: watch::Sender<Option<Health>>,
     token_owner: watch::Sender<Option<lichess::UserId>>,
-    pool: PgPool,
-    heltour: Heltour,
-    lichess: Option<Lichess>,
-    zulip: zulip::Api,
+    postgres: P,
+    heltour: H,
+    lichess: Option<L>,
+    zulip: Z,
 }
 
-impl HealthCheck {
+impl<P: Check, H: Check, L: Check<lichess::UserId>, Z: Check> HealthCheck<P, H, L, Z> {
     #[must_use]
-    pub fn new(
-        config: Config,
-        pool: PgPool,
-        heltour: Heltour,
-        lichess: Option<Lichess>,
-        zulip: zulip::Api,
-    ) -> Self {
+    pub fn new(config: Config, postgres: P, heltour: H, lichess: Option<L>, zulip: Z) -> Self {
         Self {
             config,
             health: watch::Sender::new(None),
             token_owner: watch::Sender::new(None),
-            pool,
+            postgres,
             heltour,
             lichess,
             zulip,
@@ -119,15 +164,16 @@ impl HealthCheck {
     }
 
     async fn check_everything(&self) -> Result<(), String> {
-        let (postgres, heltour, lichess, zulip) =
-            tokio::join!(
-                self.check(POSTGRES, || checks::read_our_tables(&self.pool)),
-                self.check(HELTOUR, || checks::test_heltour_token(&self.heltour)),
-                OptionFuture::from(self.lichess.as_ref().map(|lichess| {
-                    self.check(LICHESS, || checks::lichess_token_owner(lichess))
-                })),
-                self.check(ZULIP, || checks::find_zulip_bot(&self.zulip)),
-            );
+        let (postgres, heltour, lichess, zulip) = tokio::join!(
+            self.check(POSTGRES, &self.postgres),
+            self.check(HELTOUR, &self.heltour),
+            OptionFuture::from(
+                self.lichess
+                    .as_ref()
+                    .map(|lichess| self.check(LICHESS, lichess))
+            ),
+            self.check(ZULIP, &self.zulip),
+        );
         let (postgres, heltour, lichess, zulip) =
             (postgres?, heltour?, lichess.transpose()?, zulip?);
         let token_owner = lichess.clone().and_then(Result::ok);
@@ -141,25 +187,32 @@ impl HealthCheck {
         Ok(())
     }
 
-    async fn check<T, F: Future<Output = Result<T, Failure>>>(
+    async fn check<T>(
         &self,
         service: &str,
-        mut check: impl FnMut() -> F,
+        checked: &impl Check<T>,
     ) -> Result<Result<T, Unavailable>, String> {
         let timeout = self.config.timeout;
         let backoff = ExponentialBuilder::new()
             .with_min_delay(self.config.initial_backoff)
             .without_max_delay()
             .with_max_times(self.config.retries);
-        let checked = (|| within(timeout, check()))
+        let outcome = (|| within(timeout, checked.check()))
             .retry(backoff)
             .sleep(tokio::time::sleep)
-            .when(|failure| failure.outcome == Outcome::Retry)
+            .when(Failure::is_recoverable)
             .notify(|failure, delay| {
-                tracing::warn!(%service, error = %failure.error, retry_in_seconds = delay.as_secs_f64(), "health check failed");
+                tracing::warn!(%service, error = %failure, retry_in_seconds = delay.as_secs_f64(), "health check failed");
             })
             .await;
-        availability(service, checked)
+        match outcome {
+            Ok(found) => Ok(Ok(found)),
+            Err(Failure::Unavailable(unavailable)) => Ok(Err(unavailable)),
+            Err(Failure::Fatal(error)) => {
+                tracing::error!(%service, %error, "health check failed; exiting");
+                Err(format!("{service} failed its health check: {error}"))
+            }
+        }
     }
 
     fn publish(&self, health: Health, token_owner: Option<lichess::UserId>) {
@@ -224,38 +277,13 @@ async fn within<T>(
     tokio::time::timeout(timeout, check)
         .await
         .unwrap_or_else(|_| {
-            Err(Failure::retry(anyhow::anyhow!(
+            Err(Failure::recoverable(anyhow::anyhow!(
                 "no answer within {timeout:?}"
             )))
         })
 }
 
-fn availability<T>(
-    service: &str,
-    checked: Result<T, Failure>,
-) -> Result<Result<T, Unavailable>, String> {
-    let unavailable = |recovery, error| Err(Unavailable { recovery, error });
-    match checked {
-        Ok(value) => Ok(Ok(value)),
-        Err(Failure {
-            outcome: Outcome::Retry,
-            error,
-        }) => Ok(unavailable(Recovery::Recoverable, error)),
-        Err(Failure {
-            outcome: Outcome::Report,
-            error,
-        }) => Ok(unavailable(Recovery::NeedsAPerson, error)),
-        Err(Failure {
-            outcome: Outcome::Exit,
-            error,
-        }) => {
-            tracing::error!(%service, %error, "health check failed; exiting");
-            Err(format!("{service} failed its health check: {error}"))
-        }
-    }
-}
-
-impl Actor for HealthCheck {
+impl<P: Check, H: Check, L: Check<lichess::UserId>, Z: Check> Actor for HealthCheck<P, H, L, Z> {
     type Args = Self;
     type Error = Infallible;
 
@@ -274,7 +302,9 @@ impl Actor for HealthCheck {
     }
 }
 
-impl Message<StreamMessage<Instant, (), ()>> for HealthCheck {
+impl<P: Check, H: Check, L: Check<lichess::UserId>, Z: Check>
+    Message<StreamMessage<Instant, (), ()>> for HealthCheck<P, H, L, Z>
+{
     type Reply = Result<(), String>;
 
     async fn handle(

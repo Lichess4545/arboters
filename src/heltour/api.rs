@@ -248,7 +248,7 @@ impl Heltour {
             )
     }
 
-    pub async fn test_token(&self) -> reqwest::Result<()> {
+    pub(super) async fn test_token(&self) -> reqwest::Result<()> {
         send(self.request(Method::GET, TOKEN_TEST_PATH))
             .await
             .map(drop)
