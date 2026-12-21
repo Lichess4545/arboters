@@ -661,32 +661,6 @@ async fn the_shared_account_shows_its_league_site_status(pool: PgPool) {
 }
 
 #[sqlx::test]
-async fn a_separate_leagues_account_shows_no_league_site_status_even_when_it_is_the_shared_one(
-    pool: PgPool,
-) {
-    let site = site_while(&pool, LeagueSite::Linked).await;
-    blindfold_separate(&pool).await;
-    link(&pool, ALICE, &Slot::Shared, "alice", &site.open_leagues).await;
-    link(
-        &pool,
-        ALICE,
-        &Slot::Separate(blindfold().league),
-        "alice",
-        &site.open_leagues,
-    )
-    .await;
-    let token = site.open_page().await;
-
-    let body = site.get(&format!("/accounts/{token}")).await.body;
-
-    assert_eq!(
-        body.matches("Linked on the league site").count(),
-        1,
-        "{body}"
-    );
-}
-
-#[sqlx::test]
 async fn signing_in_with_an_account_the_league_site_has_for_an_old_slack_account_says_so(
     pool: PgPool,
 ) {

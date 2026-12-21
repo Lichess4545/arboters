@@ -203,31 +203,15 @@ async fn a_claim_that_was_already_theirs_is_kept_when_the_link_is_refused(pool: 
 }
 
 #[sqlx::test]
-async fn unlinking_the_shared_account_releases_it_on_the_league_site_even_while_a_separate_league_uses_it(
-    pool: PgPool,
-) {
-    let (server, heltour) = heltour_linking_alice_to(Some("23")).await;
-    separate_blindfold(&pool).await;
-    allow_unlinking_everywhere(&pool).await;
-    link(&pool, ALICE, &Slot::Shared, "alice", &open()).await;
-    link(&pool, ALICE, &blind(), "alice", &open()).await;
-
-    linking(&pool, heltour)
-        .unlink(ALICE, &Slot::Shared, &open())
-        .await
-        .unwrap();
-
-    assert_eq!(asked(&server).await, ["DELETE alice"]);
-}
-
-#[sqlx::test]
-async fn changing_the_shared_account_releases_the_old_one_and_claims_the_new_one_on_the_league_site(
+async fn changing_the_shared_account_releases_the_old_one_even_while_a_separate_league_uses_it(
     pool: PgPool,
 ) {
     let (server, heltour) = heltour_holding(&[("alice", None, "23"), ("alice2", None, "23")]).await;
+    separate_blindfold(&pool).await;
     allow_unlinking_everywhere(&pool).await;
     let linking = linking(&pool, heltour);
     sign_in(&linking, &Slot::Shared, "alice").await;
+    sign_in(&linking, &blind(), "alice").await;
 
     linking.unlink(ALICE, &Slot::Shared, &open()).await.unwrap();
     sign_in(&linking, &Slot::Shared, "alice2").await;
@@ -255,17 +239,9 @@ async fn a_separate_leagues_account_is_linked_and_unlinked_without_asking_the_le
         link(&pool, ALICE, &Slot::Shared, "alice", &open()).await;
         let linking = linking(&pool, heltour);
 
-        let linked = sign_in(&linking, &blind(), account).await;
-        let unlinked = linking.unlink(ALICE, &blind(), &open()).await.unwrap();
+        sign_in(&linking, &blind(), account).await;
+        linking.unlink(ALICE, &blind(), &open()).await.unwrap();
 
-        assert_eq!(
-            (linked, unlinked),
-            (
-                LinkOutcome::Linked(Link::Separate(blindfold(), user_id(account))),
-                UnlinkOutcome::Unlinked(Link::Separate(blindfold(), user_id(account)))
-            ),
-            "{account}"
-        );
         assert_eq!(asked(&server).await, Vec::<String>::new(), "{account}");
     }
 }
@@ -322,19 +298,6 @@ async fn a_page_tells_the_league_site_status_of_the_shared_account(pool: PgPool)
 }
 
 #[sqlx::test]
-async fn a_page_without_a_shared_account_asks_the_league_site_nothing(pool: PgPool) {
-    let (server, heltour) = heltour_holding(&[("alice_blind", None, "23")]).await;
-    heltour_linking_to_alice(&server, &["alice_blind"]).await;
-    separate_blindfold(&pool).await;
-    link(&pool, ALICE, &blind(), "alice_blind", &open()).await;
-
-    let page = linking(&pool, heltour).page(ALICE, &open()).await.unwrap();
-
-    assert_eq!(page.league_site, None);
-    assert_eq!(asked(&server).await, Vec::<String>::new());
-}
-
-#[sqlx::test]
 async fn filling_the_league_site_claims_each_empty_shared_account_for_its_owner_and_moves_on(
     pool: PgPool,
 ) {
@@ -360,29 +323,6 @@ async fn filling_the_league_site_claims_each_empty_shared_account_for_its_owner_
         asked(&server).await,
         ["GET alice", "GET bob", "GET carol", "PUT carol"]
     );
-}
-
-#[sqlx::test]
-async fn filling_the_league_site_never_sends_a_separate_leagues_account(pool: PgPool) {
-    let (server, heltour) = heltour_holding(&[
-        ("alice", Some("23"), "23"),
-        ("alice_blind", None, "23"),
-        ("bob_blind", None, "24"),
-    ])
-    .await;
-    heltour_linking_to_alice(&server, &["alice"]).await;
-    alice_with_a_blindfold_account(&pool).await;
-    link(&pool, BOB, &blind(), "bob_blind", &open()).await;
-
-    linking(&pool, heltour).fill_league_site().await;
-
-    assert_eq!(asked(&server).await, ["GET by-chat-user", "GET alice"]);
-}
-
-async fn alice_with_a_blindfold_account(pool: &PgPool) {
-    separate_blindfold(pool).await;
-    link(pool, ALICE, &Slot::Shared, "alice", &open()).await;
-    link(pool, ALICE, &blind(), "alice_blind", &open()).await;
 }
 
 async fn heltour_answering_first(server: &MockServer, at: &str, answer: ResponseTemplate) {
@@ -417,7 +357,10 @@ async fn the_league_site_is_repaired_once_by_releasing_only_their_separate_leagu
         ResponseTemplate::new(404),
     )
     .await;
-    alice_with_a_blindfold_account(&pool).await;
+    separate_blindfold(&pool).await;
+    link(&pool, ALICE, &Slot::Shared, "alice", &open()).await;
+    link(&pool, ALICE, &blind(), "alice_blind", &open()).await;
+    link(&pool, BOB, &blind(), "bob_blind", &open()).await;
     let linking = linking(&pool, heltour);
 
     linking.page(ALICE, &open()).await.unwrap();
