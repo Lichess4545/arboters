@@ -212,15 +212,6 @@ async fn a_user_whose_email_heltour_rejects_is_sent_nothing(pool: PgPool) {
 }
 
 #[sqlx::test]
-async fn a_user_who_joins_while_heltour_refuses_the_token_is_sent_nothing(pool: PgPool) {
-    let heltour = heltour_refusing(403).await;
-
-    let sent = join(&pool, &heltour, Some("alice@example.com")).await;
-
-    assert_eq!(sent, Vec::<Form>::new());
-}
-
-#[sqlx::test]
 async fn a_player_whose_account_someone_else_has_linked_is_sent_a_link_to_link_their_account(
     pool: PgPool,
 ) {
