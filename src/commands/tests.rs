@@ -165,14 +165,7 @@ async fn proposed(
     text: &str,
 ) -> CommandReply {
     let reply = commands.ask(message(text)).await.unwrap();
-    commands
-        .ask(Replied {
-            reply: REPLY,
-            confirmer: reply.confirmer,
-            proposals: reply.proposals.clone(),
-        })
-        .await
-        .unwrap();
+    commands.ask(reply.clone().shown_at(REPLY)).await.unwrap();
     reply
 }
 

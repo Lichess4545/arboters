@@ -334,11 +334,7 @@ impl<C: Confirmations> Message<IncomingMessage> for Commands<C> {
                 .into_iter()
                 .filter_map(Handling::proposal)
                 .collect();
-            return CommandReply {
-                message: answer,
-                confirmer: message.sender,
-                proposals,
-            };
+            return CommandReply::new(answer, message.sender, proposals);
         }
         let entries: Vec<Entry> = handlings
             .iter()
@@ -353,11 +349,7 @@ impl<C: Confirmations> Message<IncomingMessage> for Commands<C> {
             tracing::info!(chat_user_id = message.sender.0, "help contents sent");
             contents(&entries)
         };
-        CommandReply {
-            message: OutgoingMessage::new(markdown),
-            confirmer: message.sender,
-            proposals: Vec::new(),
-        }
+        CommandReply::new(OutgoingMessage::new(markdown), message.sender, Vec::new())
     }
 }
 
