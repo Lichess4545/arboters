@@ -229,7 +229,7 @@ impl Rule {
     const fn statement(self) -> &'static str {
         match self {
             Self::Dependencies => {
-                "a module imports only the modules its row in agents/layout.md depends on"
+                "a module imports only the modules its row in `DEPENDENCIES` allows"
             }
             Self::AdapterIsolation => {
                 "an adapter names no port of a domain other than the ones it implements"

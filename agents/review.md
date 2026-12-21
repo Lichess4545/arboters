@@ -39,14 +39,14 @@ Enforced now:
 - `cargo fmt --check`, and clippy's levels in `Cargo.toml` and `clippy.toml`, including `mod_module_files`: [lints](style/lints.md), [files](style/files.md).
 - Clippy's disallowed lists in `clippy.toml`, each sanctioned use carrying an `#[expect]` that names its guide or [known deviation](architecture/known-deviations.md): [lints](style/lints.md).
   - No detached `tokio::spawn` or `std::thread::spawn`: [long-running work](actors/long-running-work.md).
-  - No HTTP client built outside `game_monitor::http_client()`: [external calls](architecture/external-calls.md).
+  - No HTTP client built outside the one shared builder: [external calls](architecture/external-calls.md).
   - No `std::env::var` outside the config loader and OpenTelemetry's check: [configuration](operations/configuration.md).
   - No `thread_local!` or `task_local!`: [dependency injection](architecture/dependency-injection.md).
 - `ci/nixpkgs-pin.nu`: [pins](operations/pins.md).
 - `cargo sqlx prepare --check`: [database](operations/database.md).
 - `ci/pull-request.nu`: the title, the closing line, and diary notes: [pull requests](contributing/pull-requests.md), [diary notes](contributing/diary-notes.md).
 
-Enforced by tools once merged, by the architecture test:
+Enforced by the architecture test:
 
 - Dependencies point inward: [modules](architecture/modules.md).
 - An adapter never names another port: [ports and adapters](architecture/ports-and-adapters.md).

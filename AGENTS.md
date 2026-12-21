@@ -6,7 +6,7 @@ Arboters is a league bot for Zulip, written in Rust, built for Lichess4545 as th
 
 Each guide starts with when to read it. Read only the ones your change needs.
 
-- [layout](agents/layout.md): You need to find which module owns something, or who sends what to whom.
+- [layout](agents/layout.md): You need to find which module owns something.
 - [review](agents/review.md): You review a pull request against these guides.
 
 ### architecture
@@ -71,7 +71,7 @@ Each guide starts with when to read it. Read only the ones your change needs.
 ### contributing
 
 - [gates](agents/contributing/gates.md): You commit, or hand work back.
-- [guides](agents/contributing/guides.md): A guide is missing, vague, or wrong, or contradicts another guide or the code you are told to follow.
+- [guides](agents/contributing/guides.md): You are about to change a file in `agents/` or `AGENTS.md`, or write a new guide.
 - [commits](agents/contributing/commits.md): You write a commit message or split work into commits.
 - [pull-requests](agents/contributing/pull-requests.md): You write a pull request title or body.
 - [diary-notes](agents/contributing/diary-notes.md): You are about to write "needs X deployed", "until then", or any other status note.
