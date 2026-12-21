@@ -2,30 +2,6 @@
 
 Arboters is a league bot for Zulip, written in Rust, built for Lichess4545 as the successor to Chesster. It watches the Lichess games of each league's pairings, tells the people who subscribed, reports valid games to the league, and lets players link their Lichess accounts and schedule their games. Leagues come from heltour today; other sources will follow.
 
-## Rules for every change
-
-- Top-level modules are named for domains, and dependencies point inward. [modules](agents/architecture/modules.md)
-- Domains define ports as traits; an adapter implements them and never calls another port. [ports and adapters](agents/architecture/ports-and-adapters.md)
-- Work across ports is ordered in one domain type, and callers depend on it. [orchestration](agents/architecture/orchestration.md)
-- Only `app` picks concrete adapters; everything else receives its ports and clients through its constructor. [dependency injection](agents/architecture/dependency-injection.md)
-- External data is decoded at the adapter; the domain never models impossible data. [boundaries](agents/architecture/boundaries.md)
-- Each rule is decided in one place; pages and replies only render. [one place per rule](agents/architecture/one-place-per-rule.md)
-- Build only what is needed. [scope](agents/architecture/scope.md)
-- Each actor owns one whole responsibility and talks through `Recipient<M>`. [responsibility](agents/actors/responsibility.md)
-- Nothing about a particular league is built in, and heltour is not the only source of leagues. [no built-in league](agents/leagues/no-built-in-league.md), [sources](agents/leagues/sources.md)
-- Test against the real database and real adapters; never write an in-memory data-access layer. [real dependencies](agents/testing/real-dependencies.md)
-- No comments, plain names, and no stringly typed values. [comments](agents/style/comments.md), [names](agents/style/names.md), [types](agents/style/types.md)
-- Check how Zulip, Lichess, heltour, or a library behaves before relying on it. [evidence](agents/contributing/evidence.md)
-
-## Before handing work back
-
-Run everything inside `devenv shell`. These must be clean:
-
-- `cargo fmt --check`
-- `cargo clippy --all-targets -- -D warnings`
-- `cargo nextest run`
-- `cargo test --doc`
-
 ## Guides
 
 Each guide starts with when to read it. Read only the ones your change needs.
@@ -94,6 +70,8 @@ Each guide starts with when to read it. Read only the ones your change needs.
 
 ### contributing
 
+- [gates](agents/contributing/gates.md): You commit, or hand work back.
+- [guides](agents/contributing/guides.md): A guide is missing, vague, or wrong, or contradicts another guide or the code you are told to follow.
 - [commits](agents/contributing/commits.md): You write a commit message or split work into commits.
 - [pull-requests](agents/contributing/pull-requests.md): You write a pull request title or body.
 - [diary-notes](agents/contributing/diary-notes.md): You are about to write "needs X deployed", "until then", or any other status note.
