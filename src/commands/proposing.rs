@@ -67,8 +67,8 @@ fn stored<P: Serialize>(
     prompt: OutgoingMessage,
     terms: &P,
 ) -> Handling<Proposal> {
-    match serde_json::to_value(terms) {
-        Ok(terms) => Handling::Proposed(prompt, Proposal::new(proposer.clone(), terms)),
+    match Proposal::new(proposer.clone(), terms) {
+        Ok(proposal) => Handling::Proposed(prompt, proposal),
         Err(error) => {
             tracing::error!(error = %error, error.cause = cause_of(&error), proposer = %proposer, "could not store a proposal");
             Handling::Answered(prompt)
@@ -77,7 +77,8 @@ fn stored<P: Serialize>(
 }
 
 fn read<P: DeserializeOwned>(proposal: &Proposal) -> Option<P> {
-    P::deserialize(proposal.terms())
+    proposal
+        .terms()
         .inspect_err(|error| {
             tracing::error!(error = %error, error.cause = cause_of(error), proposer = %proposal.proposer(), "could not read a stored proposal");
         })

@@ -1,5 +1,3 @@
-use serde_json::json;
-
 use super::*;
 use crate::commands::Proposer;
 
@@ -9,7 +7,7 @@ const BOB: ChatUserId = ChatUserId(24);
 const LIFETIME: Duration = Duration::from_hours(1);
 
 fn proposals(proposed: &str) -> Vec<Proposal> {
-    vec![Proposal::new(Proposer::new("scheduling"), json!(proposed))]
+    vec![Proposal::new(Proposer::new("scheduling"), &proposed).unwrap()]
 }
 
 fn replied(proposed: &str) -> Replied {

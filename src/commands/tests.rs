@@ -1,6 +1,5 @@
 use kameo::actor::Spawn;
 use serde::{Deserialize, Serialize};
-use serde_json::json;
 use sqlx::PgPool;
 use tokio::sync::mpsc;
 
@@ -350,7 +349,7 @@ async fn a_proposal_no_listener_proposes_any_more_confirms_nothing(pool: PgPool)
         .ask(Replied {
             reply: REPLY,
             confirmer: SENDER,
-            proposals: vec![Proposal::new(Proposer::new("retired"), json!("alice-bob"))],
+            proposals: vec![Proposal::new(Proposer::new("retired"), &"alice-bob").unwrap()],
         })
         .await
         .unwrap();
