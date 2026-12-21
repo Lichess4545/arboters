@@ -1,39 +1,37 @@
 use kameo::Reply;
+use nutype::nutype;
+use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 
 use crate::chat::{ChatUserId, MessageId, OutgoingMessage};
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct Proposer(pub &'static str);
+#[nutype(derive(Debug, Clone, PartialEq, Eq, Display, Serialize, Deserialize))]
+pub struct Proposer(String);
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Proposal {
-    proposer: String,
+    proposer: Proposer,
     terms: serde_json::Value,
 }
 
 impl Proposal {
-    #[must_use]
-    pub fn new(proposer: Proposer, terms: serde_json::Value) -> Self {
-        Self {
-            proposer: proposer.0.to_owned(),
-            terms,
-        }
+    pub fn new(proposer: Proposer, terms: &impl Serialize) -> Result<Self, serde_json::Error> {
+        Ok(Self {
+            proposer,
+            terms: serde_json::to_value(terms)?,
+        })
     }
 
-    #[must_use]
-    pub fn proposer(&self) -> &str {
+    pub(super) const fn proposer(&self) -> &Proposer {
         &self.proposer
     }
 
-    #[must_use]
-    pub fn is_from(&self, proposer: Proposer) -> bool {
-        self.proposer == proposer.0
+    pub(super) fn is_from(&self, proposer: &Proposer) -> bool {
+        self.proposer == *proposer
     }
 
-    #[must_use]
-    pub const fn terms(&self) -> &serde_json::Value {
-        &self.terms
+    pub(super) fn terms<P: DeserializeOwned>(&self) -> Result<P, serde_json::Error> {
+        P::deserialize(&self.terms)
     }
 }
 

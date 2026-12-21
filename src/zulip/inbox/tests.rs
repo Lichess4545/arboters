@@ -133,7 +133,7 @@ struct Answerer {
 
 fn proposals(text: &str) -> Vec<Proposal> {
     if text == PROPOSE {
-        vec![Proposal::new(Proposer("scheduling"), json!("alice-bob"))]
+        vec![Proposal::new(Proposer::new("scheduling"), &"alice-bob").unwrap()]
     } else {
         Vec::new()
     }

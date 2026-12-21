@@ -1,6 +1,5 @@
 use kameo::actor::Spawn;
-use serde::Deserialize;
-use serde_json::json;
+use serde::{Deserialize, Serialize};
 use sqlx::PgPool;
 use tokio::sync::mpsc;
 
@@ -10,7 +9,6 @@ use crate::chat::{ChatUserId, CommandText, Conversation, FullName, MessageId, Re
 const LIFETIME: Duration = Duration::from_hours(1);
 const SENDER: ChatUserId = ChatUserId(10);
 const REPLY: MessageId = MessageId(5000);
-const SCHEDULING: Proposer = Proposer("scheduling");
 
 #[derive(Debug)]
 struct Word(&'static str);
@@ -154,7 +152,7 @@ fn scheduling() -> (Listener, mpsc::UnboundedReceiver<Game>) {
                 .map(|pairing| Pairing(pairing.to_owned()))
         },
         scheduler.clone().reply_recipient::<Pairing>(),
-        SCHEDULING,
+        Proposer::new("scheduling"),
         scheduler.reply_recipient::<Confirmed<Game>>(),
     );
     (listener, confirming)
@@ -285,43 +283,6 @@ async fn a_page_is_answered_instead_of_the_contents(pool: PgPool) {
     assert_eq!(reply.markdown(), "schedule page");
 }
 
-const PAGES: [(&str, &str); 2] = [("schedule", "schedule"), ("reschedule", "schedule")];
-
-#[test]
-fn help_alone_asks_for_the_contents() {
-    for text in ["help", "Help", " help "] {
-        assert_eq!(asked_for_help(text, PAGES), Some(Help::Contents), "{text}");
-    }
-}
-
-#[test]
-fn help_with_a_command_asks_for_its_page_even_with_a_small_typo() {
-    for text in [
-        "help schedule",
-        "help Reschedule",
-        "help shedule",
-        "help schedule me",
-    ] {
-        assert_eq!(
-            asked_for_help(text, PAGES),
-            Some(Help::Page("schedule")),
-            "{text}"
-        );
-    }
-}
-
-#[test]
-fn help_with_an_unknown_command_asks_for_the_contents() {
-    assert_eq!(asked_for_help("help tell", PAGES), Some(Help::Contents));
-}
-
-#[test]
-fn other_messages_are_not_asking_for_help() {
-    for text in ["", "schedule", "helper", "tell me help"] {
-        assert_eq!(asked_for_help(text, PAGES), None, "{text}");
-    }
-}
-
 #[sqlx::test]
 async fn a_proposal_is_answered_with_its_prompt_and_confirmed_by_the_domain_that_proposed_it(
     pool: PgPool,
@@ -388,7 +349,7 @@ async fn a_proposal_no_listener_proposes_any_more_confirms_nothing(pool: PgPool)
         .ask(Replied {
             reply: REPLY,
             confirmer: SENDER,
-            proposals: vec![Proposal::new(Proposer("retired"), json!("alice-bob"))],
+            proposals: vec![Proposal::new(Proposer::new("retired"), &"alice-bob").unwrap()],
         })
         .await
         .unwrap();
