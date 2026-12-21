@@ -2,14 +2,7 @@ use sqlx::PgPool;
 
 use super::*;
 use crate::accounts::PostgresAccounts;
-use crate::chat::ChatUserId;
-use crate::testing::{chat_user, page_owner, public_url};
-
-const ALICE: ChatUserId = ChatUserId(23);
-
-fn alice() -> ChatUser {
-    chat_user(ALICE, "Alice")
-}
+use crate::testing::{alice, page_owner, public_url};
 
 #[sqlx::test]
 async fn a_new_link_opens_a_page_of_its_user_under_the_public_url(pool: PgPool) {

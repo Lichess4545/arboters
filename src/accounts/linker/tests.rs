@@ -14,8 +14,9 @@ use crate::accounts::{
 };
 use crate::chat::{ChatUserId, Email};
 use crate::testing::{
-    Form, chat_user, collector, heltour_at, league, link, messenger_at, named_league, page_owner,
-    posted_forms, public_url, rows, set_rule, shared_account, user_id, zulip_accepting_messages,
+    Form, chat_user, collector, heltour_at, league, link, lonewolf, messenger_at, page_owner,
+    posted_forms, public_url, rows, set_rule, shared_account, team4545, user_id,
+    zulip_accepting_messages,
 };
 
 const NEWCOMER: ChatUserId = ChatUserId(23);
@@ -25,10 +26,7 @@ fn newcomer() -> ChatUser {
 }
 
 fn open_leagues() -> Vec<NamedLeague> {
-    vec![
-        named_league("heltour", "team4545", "Team 4545"),
-        named_league("heltour", "lonewolf", "Lone Wolf"),
-    ]
+    vec![team4545(), lonewolf()]
 }
 
 async fn heltour_answering(answer: ResponseTemplate) -> MockServer {
@@ -163,7 +161,7 @@ async fn a_player_who_joins_already_sharing_another_account_keeps_it_and_no_sepa
                 },
             },
             Row::Separate {
-                league: named_league("heltour", "lonewolf", "Lone Wolf"),
+                league: lonewolf(),
                 holding: Holding::Empty {
                     usable: BTreeSet::from([user_id("alice_alt")]),
                 },

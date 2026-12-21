@@ -158,6 +158,24 @@ pub fn named_league(source: &str, key: &str, name: &str) -> NamedLeague {
     }
 }
 
+pub fn team4545() -> NamedLeague {
+    named_league("heltour", "team4545", "Team 4545")
+}
+
+pub fn lonewolf() -> NamedLeague {
+    named_league("heltour", "lonewolf", "Lone Wolf")
+}
+
+pub fn blindfold() -> NamedLeague {
+    named_league("heltour", "blindfold", "Blindfold")
+}
+
+pub const ALICE: ChatUserId = ChatUserId(23);
+
+pub fn alice() -> ChatUser {
+    chat_user(ALICE, "Alice")
+}
+
 pub async fn link(
     pool: &PgPool,
     chat_user: ChatUserId,

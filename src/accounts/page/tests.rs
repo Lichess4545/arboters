@@ -14,32 +14,15 @@ use super::*;
 use crate::accounts::{Holding, NamedLeague, PostgresAccounts, Row, Rule, Sharing, Unlinking};
 use crate::chat::ChatUserId;
 use crate::testing::{
-    LeagueSite, accounts_config, chat_user, form, lichess_at, link, named_league, page_owner,
-    public_url, rows, set_rule, shared_account, user_id,
+    ALICE, LeagueSite, accounts_config, alice, blindfold, chat_user, form, lichess_at, link,
+    lonewolf, page_owner, public_url, rows, set_rule, shared_account, team4545, user_id,
 };
 
-const ALICE: ChatUserId = ChatUserId(23);
-
-fn alice() -> ChatUser {
-    chat_user(ALICE, "Alice")
-}
 const LIFETIME: Duration = Duration::from_mins(15);
 const SHARED: &str = "slot=shared";
 const BLINDFOLD: &str = "slot=separate&source=heltour&key=blindfold";
 const SEPARATE: Rule = Rule::Accounts(Sharing::Separate);
 const UNLINKING_ALLOWED: Rule = Rule::Unlinking(Unlinking::Allowed);
-
-fn team4545() -> NamedLeague {
-    named_league("heltour", "team4545", "Team 4545")
-}
-
-fn lonewolf() -> NamedLeague {
-    named_league("heltour", "lonewolf", "Lone Wolf")
-}
-
-fn blindfold() -> NamedLeague {
-    named_league("heltour", "blindfold", "Blindfold")
-}
 
 async fn lichess_signing_in(account: &str) -> MockServer {
     let server = MockServer::start().await;
