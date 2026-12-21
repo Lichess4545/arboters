@@ -4,6 +4,12 @@ Rendered by [git-cliff](https://git-cliff.org) from the conventional commits
 behind each tag. `release` rewrites this file in full on every release, so an
 edit made here is lost — edit the commit messages instead.
 
+## v0.8.1 — 2026-12-21
+
+### Fixes
+
+- **heltour**: heltour only needs the shared account linked ([#81](https://github.com/Lichess4545/arboters/pull/81)) ([ce3726e](https://github.com/Lichess4545/arboters/commit/ce3726e2f3bdff46f8821536cc21707242798e3f))
+
 ## v0.8.0 — 2026-12-21
 
 ### Features
