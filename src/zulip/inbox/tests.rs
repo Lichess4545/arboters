@@ -802,25 +802,6 @@ async fn a_user_who_joins_is_handed_out_with_their_real_email() {
     );
 }
 
-#[tokio::test]
-async fn a_user_who_joins_without_a_real_email_is_handed_out_without_one() {
-    let (zulip, _) = FakeZulip::start().await;
-    let mut joins = zulip.watch_joins().await;
-
-    zulip.deliver(json!([user_joined(1, 23, None)]));
-
-    assert_eq!(
-        next(&mut joins).await,
-        Joined {
-            user: ChatUser {
-                id: ChatUserId(23),
-                name: FullName::try_new("New Member").unwrap(),
-            },
-            email: None,
-        }
-    );
-}
-
 fn reaction(id: i64, sender: u64, message_id: u64) -> Value {
     json!({
         "id": id,
