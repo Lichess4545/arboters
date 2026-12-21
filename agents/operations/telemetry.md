@@ -1,4 +1,4 @@
-Read this when: you log, trace, or record a metric.
+Read this when: you log or trace.
 It contains: `tracing`, OTLP export, the JSON log shape, errors, and actor spans.
 
 # Telemetry
@@ -12,3 +12,5 @@ It contains: `tracing`, OTLP export, the JSON log shape, errors, and actor spans
 - Log a duration as a number of seconds, `retry_in_seconds = delay.as_secs_f64()`, never as `?delay`.
 - Log several values of one kind, such as a game's leagues, with `telemetry::listed`.
 - Every actor names itself with `fn name() -> &'static str { actor_name::<Self>() }` in its `impl Actor`, so kameo's `actor.handle_message` span shows the actor's name, not its full generic type.
+
+Metrics: [metrics](metrics.md).

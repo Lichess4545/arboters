@@ -19,8 +19,8 @@ It contains: one line per module with what it owns.
 | `src/league_games/` | Which games count for a league: reporting them, warning about and announcing them, and taking game links posted in a league's channels |
 | `src/status/` | Posting startup, connection, health, and shutdown messages to the status channel |
 | `src/zulip/` | The Zulip adapter: every request to Zulip, sending messages, and the inbox that reads every event |
-| `src/app/` | Configuration, the database pool, telemetry, the HTTP server, and the wiring of every adapter and actor |
-| `src/telemetry.rs` | What every module logs with |
+| `src/app/` | Configuration, the database pool, telemetry, the metrics recorder, the HTTP server, and the wiring of every adapter and actor |
+| `src/telemetry.rs` | What every module logs and measures requests with |
 | `src/testing.rs` | What the tests share |
 | `migrations/` | `sqlx` migrations |
 | `grafana/arboters.json` | A Grafana dashboard over the JSON log lines in Loki |

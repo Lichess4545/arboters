@@ -31,6 +31,7 @@ It contains: how to pick the guides a change needs, how to score their judged ru
 - [Spreadsheet leagues stay possible](leagues/spreadsheet-leagues.md): the change works for any `League`, whatever its source, including one created at runtime.
 - [Evidence](contributing/evidence.md): every reliance on how Zulip, Lichess, heltour, or a library behaves is backed by its docs, its source, or a test against a fake server.
 - [Method naming](style/methods.md): each method does one thing, and its name says what.
+- [Metric labels](operations/metrics.md): every label value comes from a bounded set, never a user, game, message, path, URL, or error text.
 
 ## Enforced by tools
 
