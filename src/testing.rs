@@ -20,6 +20,7 @@ use crate::http_client;
 use crate::lichess::{
     Clock, Color, Game, GameId, GameState, GameStatus, Player, Speed, UserId, Variant,
 };
+use crate::zulip::{self, BotEmail, InboxConfig};
 
 pub const CLASSICAL_CLOCK: Clock = Clock {
     initial_seconds: 2700,
@@ -242,6 +243,15 @@ pub fn heltour_at(server: &wiremock::MockServer) -> Heltour {
         update_initial_backoff: Duration::from_millis(1),
     };
     Heltour::new(http_client::new().unwrap(), &config)
+}
+
+pub fn zulip_at(server: &wiremock::MockServer) -> zulip::Config {
+    zulip::Config {
+        site: server.uri().parse().unwrap(),
+        email: BotEmail::try_new("bot@chess.zulipchat.example.com").unwrap(),
+        api_key: secrecy::SecretString::from("key"),
+        inbox: InboxConfig::default(),
+    }
 }
 
 pub fn public_url() -> PublicUrl {

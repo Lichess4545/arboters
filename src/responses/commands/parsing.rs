@@ -2,8 +2,8 @@ use url::Url;
 
 use super::Action;
 use crate::commands::asked_for_help;
-use crate::responses::ResponseId;
 use crate::responses::link::{LinkMistake, linked_message};
+use crate::responses::model::ResponseId;
 use crate::responses::phrase::{Matching, Phrase};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
