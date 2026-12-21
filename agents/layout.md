@@ -21,6 +21,7 @@ It contains: one line per module with what it owns.
 | `src/zulip/` | The Zulip adapter: every request to Zulip, sending messages, and the inbox that reads every event |
 | `src/app/` | Configuration, the database pool, telemetry, the HTTP server, and the wiring of every adapter and actor |
 | `src/telemetry.rs` | What every module logs with |
+| `src/http_client.rs` | Building the HTTP clients every request goes through, which carry our User-Agent |
 | `src/testing.rs` | What the tests share |
 | `migrations/` | `sqlx` migrations |
 | `grafana/arboters.json` | A Grafana dashboard over the JSON log lines in Loki |

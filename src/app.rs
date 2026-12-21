@@ -21,10 +21,11 @@ use crate::accounts::{
 use crate::commands::{Commands, Listener, PostgresConfirmations};
 use crate::game_monitor::{
     GameEvent, GameMonitor, PostgresFixturesStore, PostgresPublishedEventsStore,
-    PostgresRecheckStore, Rechecker, http_client, http_client_without_redirects,
+    PostgresRecheckStore, Rechecker,
 };
 use crate::health::{Health, HealthCheck};
 use crate::heltour::{self, ActiveLeagues, Heltour};
+use crate::http_client;
 use crate::league_channels::{LeagueChannelCommands, PostgresLeagueChannels};
 use crate::league_games::{GameLinks, GameReport, Reporter};
 use crate::lichess;
@@ -38,7 +39,7 @@ use config::Config;
 
 pub async fn run(config: Config) -> anyhow::Result<()> {
     let pool = database::connect(&config.database).await?;
-    let http = http_client()?;
+    let http = http_client::new()?;
     let messenger = ZulipMessenger::new(http.clone(), &config.zulip);
     let probes = http::bind(config.http.address()).await?;
     let pages = http::bind(config.accounts.address()).await?;
@@ -159,7 +160,7 @@ fn reporter(
 fn lichess_api(config: &lichess::Config, http: &reqwest::Client) -> reqwest::Result<lichess::Api> {
     Ok(lichess::Api::new(
         http.clone(),
-        http_client_without_redirects()?,
+        http_client::without_redirects()?,
         &config.base_url,
         config.token.clone(),
     ))

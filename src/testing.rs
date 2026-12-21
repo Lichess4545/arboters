@@ -16,6 +16,7 @@ use crate::chat::{ChatUser, ChatUserId, FullName};
 use crate::commands::{Commands, Listener, PostgresConfirmations};
 use crate::game_monitor::{self, Fixture, League};
 use crate::heltour::{self, Heltour, league};
+use crate::http_client;
 use crate::lichess::{
     self, Clock, Color, Game, GameId, GameState, GameStatus, Player, Speed, UserId, Variant,
 };
@@ -240,7 +241,7 @@ pub fn heltour_at(server: &wiremock::MockServer) -> Heltour {
         update_retries: HELTOUR_UPDATE_RETRIES,
         update_initial_backoff: Duration::from_millis(1),
     };
-    Heltour::new(game_monitor::http_client().unwrap(), &config)
+    Heltour::new(http_client::new().unwrap(), &config)
 }
 
 pub fn public_url() -> PublicUrl {

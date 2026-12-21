@@ -25,33 +25,6 @@ pub use stores::{
     PublishedEventsStore, RecheckStore, Recorded, StoreError,
 };
 
-const USER_AGENT: &str = concat!(
-    env!("CARGO_PKG_NAME"),
-    "/",
-    env!("CARGO_PKG_VERSION"),
-    " (+",
-    env!("CARGO_PKG_REPOSITORY"),
-    ")"
-);
-
-pub fn http_client() -> reqwest::Result<reqwest::Client> {
-    http_client_builder().build()
-}
-
-pub fn http_client_without_redirects() -> reqwest::Result<reqwest::Client> {
-    http_client_builder()
-        .redirect(reqwest::redirect::Policy::none())
-        .build()
-}
-
-#[expect(
-    clippy::disallowed_methods,
-    reason = "the one place HTTP clients are built: agents/architecture/external-calls.md"
-)]
-fn http_client_builder() -> reqwest::ClientBuilder {
-    reqwest::Client::builder().user_agent(USER_AGENT)
-}
-
 #[derive(Debug)]
 pub struct SubmitFixtures(pub NewFixtures);
 

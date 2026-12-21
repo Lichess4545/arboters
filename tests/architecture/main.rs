@@ -13,7 +13,7 @@ static SOURCE: LazyLock<Result<Source, Report>> = LazyLock::new(|| Source::read(
 
 const APP: &str = "app";
 
-const USED_BY_EVERY_MODULE: &[&str] = &["telemetry"];
+const USED_BY_EVERY_MODULE: &[&str] = &["http_client", "telemetry"];
 
 const DEPENDENCIES: &[(&str, &[Dependency])] = &[
     ("chat", &[]),
@@ -87,6 +87,7 @@ const DEPENDENCIES: &[(&str, &[Dependency])] = &[
     ),
     ("status", &[To("chat"), To("game_monitor"), To("health")]),
     ("zulip", &[To("chat"), To("commands"), To("responses")]),
+    ("http_client", &[]),
     ("telemetry", &[]),
 ];
 

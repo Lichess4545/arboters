@@ -18,8 +18,9 @@ use url::Url;
 use super::*;
 use crate::game_monitor::{
     Decision, GameChange, Period, PostgresFixturesStore, PostgresPublishedEventsStore,
-    StreamConnected, Win, http_client, http_client_without_redirects,
+    StreamConnected, Win,
 };
+use crate::http_client;
 use crate::lichess::{Game, GameId, GameStatus};
 use crate::testing::{Collector, alice_vs_bob, fixture, league, player, user_id, user_ids};
 
@@ -213,8 +214,8 @@ async fn harness_with_token(
     let fixtures_store = PostgresFixturesStore::new(pool.clone());
     let monitor = GameMonitor::new(
         lichess::Api::new(
-            http_client().unwrap(),
-            http_client_without_redirects().unwrap(),
+            http_client::new().unwrap(),
+            http_client::without_redirects().unwrap(),
             &config.base_url,
             config.token.clone(),
         ),
