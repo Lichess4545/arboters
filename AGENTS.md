@@ -35,6 +35,7 @@ Each guide starts with when to read it. Read only the ones your change needs.
 
 ### architecture
 
+- [isolation](agents/architecture/isolation.md): You change what a module exposes, or a change inside one module forces edits in another.
 - [modules](agents/architecture/modules.md): You add a module, or a `use crate::…` from one domain into another.
 - [ports-and-adapters](agents/architecture/ports-and-adapters.md): A domain needs something from outside the process: a database, an external service, or chat.
 - [orchestration](agents/architecture/orchestration.md): One action needs more than one port, such as checking the league site and then recording in our database.
