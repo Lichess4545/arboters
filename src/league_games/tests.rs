@@ -1,19 +1,16 @@
 use std::collections::BTreeMap;
 
 use kameo::actor::Spawn;
-use secrecy::SecretString;
 use serde_json::json;
 use time::macros::datetime;
-use url::Url;
 use wiremock::matchers::{method, path};
 use wiremock::{Mock, MockServer, Request, ResponseTemplate};
 
 use super::*;
-use crate::game_monitor::http_client;
 use crate::game_monitor::{FixturesId, MatchedFixture};
 use crate::heltour;
 use crate::lichess::{self, Clock, Game, GameId, Variant};
-use crate::testing::{CLASSICAL_CLOCK, alice_vs_bob, fixture, league, tag};
+use crate::testing::{CLASSICAL_CLOCK, alice_vs_bob, fixture, heltour_at, league, tag};
 
 const UPDATED: &str = r#"{"updated": 1, "reversed": false, "white": "alice", "black": "bob", "game_link_changed": true, "result_changed": false}"#;
 
@@ -26,13 +23,9 @@ async fn reports_of(events: Vec<GameEvent>) -> Vec<Fields> {
         .respond_with(ResponseTemplate::new(200).set_body_string(UPDATED))
         .mount(&heltour)
         .await;
-    let config = heltour::Config {
-        base_url: Url::parse(&format!("{}/api/", heltour.uri())).unwrap(),
-        token: SecretString::from("heltour_secret"),
-    };
     let reporter = Reporter::spawn((
         Reporter::new(
-            Heltour::new(http_client().unwrap(), &config),
+            heltour_at(&heltour),
             lichess::Config::default().base_url,
             watch::channel(ActiveLeagues::default()).1,
         ),
@@ -270,7 +263,7 @@ impl Reporting {
             rated: true,
         };
         let reporter = Reporter::new(
-            crate::testing::heltour_at(&heltour),
+            heltour_at(&heltour),
             lichess::Config::default().base_url,
             watch::channel(ActiveLeagues {
                 leagues: vec![classical],

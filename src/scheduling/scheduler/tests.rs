@@ -3,11 +3,9 @@ use std::convert::Infallible;
 use std::sync::{Arc, Mutex};
 
 use kameo::actor::Spawn;
-use secrecy::SecretString;
 use serde_json::{Value, json};
 use sqlx::PgPool;
 use tokio::sync::mpsc;
-use url::Url;
 use wiremock::matchers::{method, path, query_param};
 use wiremock::{Mock, MockServer, ResponseTemplate};
 
@@ -17,12 +15,11 @@ use crate::chat::{
     ChannelName, CommandText, DeliveryError, FullName, MessageId, MessageText, Revision, Role,
 };
 use crate::commands::UNRECOGNIZED;
-use crate::game_monitor::http_client;
-use crate::heltour::{self, Heltour, league};
+use crate::heltour::{Heltour, league};
 use crate::league_channels::{NewRegistration, Place, PostgresLeagueChannels};
 use crate::lichess::{Clock, Variant};
 use crate::testing::{
-    Collector, StartedCommands, commands, link, named_league, set_rule, tag, user_id,
+    Collector, StartedCommands, commands, heltour_at, link, named_league, set_rule, tag, user_id,
 };
 
 const PLAYER: ChatUserId = ChatUserId(10);
@@ -150,10 +147,6 @@ impl Chat {
                 .mount(&heltour)
                 .await;
         }
-        let config = heltour::Config {
-            base_url: Url::parse(&format!("{}/api/", heltour.uri())).unwrap(),
-            token: SecretString::from("heltour_secret"),
-        };
         let (_, active_leagues) = watch::channel(ActiveLeagues {
             leagues: vec![
                 league("lonewolf", "Lone Wolf", 30),
@@ -167,7 +160,7 @@ impl Chat {
         let scheduler = Scheduler::spawn((
             Scheduler::new(
                 channels.clone(),
-                Heltour::new(http_client().unwrap(), &config),
+                heltour_at(&heltour),
                 PostgresAccounts::new(pool.clone()),
                 messenger.clone(),
                 active_leagues,

@@ -1,5 +1,6 @@
 use std::time::Duration;
 
+use backon::{ExponentialBuilder, Retryable};
 use reqwest::header::AUTHORIZATION;
 use reqwest::{Method, RequestBuilder, Response, StatusCode};
 use secrecy::{ExposeSecret, SecretString};
@@ -11,6 +12,7 @@ use url::Url;
 use crate::accounts::LeagueSiteUser;
 use crate::chat::{ChatUserId, Email};
 use crate::lichess;
+use crate::telemetry::cause_of;
 
 use super::Config;
 use super::active_leagues::ActiveLeagues;
@@ -25,7 +27,6 @@ const PLAYER_BY_EMAIL_TIMEOUT: Duration = Duration::from_secs(30);
 const PLAYERS_PATH: &str = "v2/players/";
 const TOKEN_TEST_PATH: &str = "v2/token/test/";
 const UPDATE_PAIRING_PATH: &str = "update_pairing/";
-const UPDATE_PAIRING_TIMEOUT: Duration = Duration::from_secs(30);
 
 #[derive(Debug, thiserror::Error)]
 #[error("could not read from Heltour")]
@@ -74,6 +75,15 @@ pub enum UpdatePairingError {
     Refused(Refusal),
     #[error("could not ask Heltour to update the pairing")]
     Request(#[from] reqwest::Error),
+}
+
+impl UpdatePairingError {
+    fn may_pass_on_its_own(&self) -> bool {
+        match self {
+            Self::Refused(_) => false,
+            Self::Request(error) => request_may_pass_on_its_own(error),
+        }
+    }
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -206,6 +216,8 @@ pub struct Heltour {
     http: reqwest::Client,
     base_url: Url,
     token: SecretString,
+    update_timeout: Duration,
+    update_backoff: ExponentialBuilder,
 }
 
 impl Heltour {
@@ -215,6 +227,11 @@ impl Heltour {
             http,
             base_url: config.base_url.clone(),
             token: config.token.clone(),
+            update_timeout: config.update_timeout,
+            update_backoff: ExponentialBuilder::new()
+                .with_min_delay(config.update_initial_backoff)
+                .without_max_delay()
+                .with_max_times(config.update_retries),
         }
     }
 
@@ -388,6 +405,17 @@ impl Heltour {
     }
 
     pub async fn update_pairing(&self, update: &PairingUpdate) -> Result<(), UpdatePairingError> {
+        (|| self.update_pairing_once(update))
+            .retry(self.update_backoff)
+            .sleep(tokio::time::sleep)
+            .when(UpdatePairingError::may_pass_on_its_own)
+            .notify(|error, delay| {
+                tracing::warn!(error = %error, error.cause = cause_of(error), league_source = league::MONITORED_SOURCE, league_key = %update.league, white = %update.white, black = %update.black, retry_in_seconds = delay.as_secs_f64(), "could not update the pairing on heltour; retrying");
+            })
+            .await
+    }
+
+    async fn update_pairing_once(&self, update: &PairingUpdate) -> Result<(), UpdatePairingError> {
         let form = UpdatePairingForm {
             league: update.league.as_str(),
             white: update.white.as_str(),
@@ -399,7 +427,7 @@ impl Heltour {
         let request = self
             .request(Method::POST, UPDATE_PAIRING_PATH)
             .form(&form)
-            .timeout(UPDATE_PAIRING_TIMEOUT);
+            .timeout(self.update_timeout);
         let answer: UpdatePairingAnswer = answer(request).await?;
         answer
             .error
@@ -419,7 +447,7 @@ impl Heltour {
         let request = self
             .request(Method::POST, UPDATE_PAIRING_PATH)
             .form(&form)
-            .timeout(UPDATE_PAIRING_TIMEOUT);
+            .timeout(self.update_timeout);
         match answer(request).await? {
             SchedulePairingAnswer::Refused { error } => Err(UpdatePairingError::Refused(error)),
             SchedulePairingAnswer::Scheduled { reversed } => Ok(oriented(schedule, reversed)),
@@ -451,6 +479,19 @@ fn iso_8601(at: OffsetDateTime) -> String {
         at.minute(),
         at.second()
     )
+}
+
+fn request_may_pass_on_its_own(error: &reqwest::Error) -> bool {
+    error.is_timeout()
+        || error.is_request()
+        || error.is_body()
+        || error.status().is_some_and(status_may_pass_on_its_own)
+}
+
+fn status_may_pass_on_its_own(status: StatusCode) -> bool {
+    status.is_server_error()
+        || status == StatusCode::REQUEST_TIMEOUT
+        || status == StatusCode::TOO_MANY_REQUESTS
 }
 
 async fn send(request: RequestBuilder) -> reqwest::Result<Response> {
