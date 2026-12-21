@@ -1,6 +1,7 @@
 pub mod config;
 mod database;
 mod http;
+mod prometheus;
 pub mod telemetry;
 
 use axum::Router;
@@ -36,9 +37,12 @@ use crate::subscriptions::{Notifier, PostgresSubscriptions, SubscriptionCommands
 use crate::telemetry::cause_of;
 use crate::zulip::{self, Inbox, ZulipMessageReader, ZulipMessenger};
 use config::Config;
+use prometheus::Sampler;
 
 pub async fn run(config: Config) -> anyhow::Result<()> {
+    let prometheus = prometheus::install()?;
     let pool = database::connect(&config.database).await?;
+    let sampler = Sampler::spawn(Sampler::new(prometheus.clone(), pool.clone()));
     let http = http_client()?;
     let messenger = ZulipMessenger::new(http.clone(), &config.zulip);
     let probes = http::bind(config.http.address()).await?;
@@ -81,13 +85,7 @@ pub async fn run(config: Config) -> anyhow::Result<()> {
     let accounts = accounts::Linking::new(PostgresAccounts::new(pool.clone()), heltour.clone());
     let joins = (&heltour, open_for_linking(active_leagues.subscribe()));
     let linking = Linking::start(link_commands, &accounts, joins, &messenger, &conversations);
-    let monitor = GameMonitor::new(
-        lichess_api.clone(),
-        config.lichess.clone(),
-        PostgresFixturesStore::new(pool.clone()),
-        PostgresPublishedEventsStore::new(pool.clone()),
-        status.clone().recipient(),
-    );
+    let monitor = game_monitor(&config, &pool, &lichess_api, &status);
     let notifier = Notifier::new(subscriptions.clone(), messenger.clone(), lichess.clone());
     let reporter = reporter(&config, &heltour, &active_leagues);
     let news = (monitor.events(), reporter.as_ref().map(Reporter::reports));
@@ -109,8 +107,10 @@ pub async fn run(config: Config) -> anyhow::Result<()> {
     )
     .await;
 
-    let mut http_server =
-        HttpServer::start([(probes, http::router(health)), (pages, account_pages)]);
+    let mut http_server = HttpServer::start([
+        (probes, http::router(health, prometheus)),
+        (pages, account_pages),
+    ]);
 
     let down: anyhow::Result<Signal> = tokio::select! {
         signal = shutdown_requested() => Ok(signal),
@@ -125,6 +125,7 @@ pub async fn run(config: Config) -> anyhow::Result<()> {
         error = registering.stopped() => Err(error),
         error = ruling.stopped() => Err(error),
         error = scheduling.stopped() => Err(error),
+        () = sampler.wait_for_shutdown() => Err(anyhow::anyhow!("metrics sampler stopped unexpectedly")),
     };
 
     games.stop().await;
@@ -136,10 +137,26 @@ pub async fn run(config: Config) -> anyhow::Result<()> {
     ruling.stop().await;
     scheduling.stop().await;
     stop(&health_check).await;
+    stop(&sampler).await;
     post_shutdown(&status, &down).await;
     let http_exit = http_server.stop().await;
 
     exit_with(down, http_exit)
+}
+
+fn game_monitor(
+    config: &Config,
+    pool: &PgPool,
+    lichess: &lichess::Api,
+    status: &ActorRef<Status<ZulipMessenger>>,
+) -> GameMonitor<PostgresFixturesStore, PostgresPublishedEventsStore> {
+    GameMonitor::new(
+        lichess.clone(),
+        config.lichess.clone(),
+        PostgresFixturesStore::new(pool.clone()),
+        PostgresPublishedEventsStore::new(pool.clone()),
+        status.clone().recipient(),
+    )
 }
 
 fn reporter(
