@@ -6,10 +6,10 @@ use wiremock::{Mock, MockServer, ResponseTemplate};
 
 use super::*;
 use crate::game_monitor::{FixturesId, MatchedFixture};
-use crate::lichess::{self, Clock, Game, GameId, Variant};
+use crate::lichess::{self, Game, GameId, Variant};
 use crate::testing::{
-    CLASSICAL_CLOCK, Form, active_leagues, alice_vs_bob, fixture, heltour_at, heltour_league,
-    league, posted_forms, tag,
+    CLASSICAL_CLOCK, Form, active_leagues, alice_vs_bob, clock, fixture, heltour_at,
+    heltour_league, league, posted_forms, tag,
 };
 
 const UPDATED: &str = r#"{"updated": 1, "reversed": false, "white": "alice", "black": "bob", "game_link_changed": true, "result_changed": false}"#;
@@ -135,22 +135,16 @@ struct Unreported(&'static str, GameEvent);
 
 #[tokio::test]
 async fn an_invalid_game_is_not_reported() {
-    let clock = |initial_seconds, increment_seconds| {
-        Some(Clock {
-            initial_seconds,
-            increment_seconds,
-        })
-    };
     let mut without_time_controls = started(game_where(|game| game.clock = None));
     without_time_controls.matched[0].fixture.time_control = None;
     let breaches = [
         Unreported(
             "initial time",
-            started(game_where(|game| game.clock = clock(1800, 45))),
+            started(game_where(|game| game.clock = Some(clock(30, 45)))),
         ),
         Unreported(
             "increment",
-            started(game_where(|game| game.clock = clock(2700, 30))),
+            started(game_where(|game| game.clock = Some(clock(45, 30)))),
         ),
         Unreported("no clock", started(game_where(|game| game.clock = None))),
         Unreported("no time controls", without_time_controls),
