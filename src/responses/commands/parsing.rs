@@ -1,6 +1,7 @@
 use url::Url;
 
-use super::{Action, Draft};
+use super::{Action, BotTag, Draft};
+use crate::chat::{ChatUserId, FullName};
 use crate::commands::asked_for_help;
 use crate::responses::ResponseId;
 use crate::responses::link::{LinkMistake, linked};
@@ -13,6 +14,7 @@ pub enum Mistake {
     List,
     Remove,
     EmptyPhrase,
+    Bot,
     Link(LinkMistake),
 }
 
@@ -63,6 +65,7 @@ fn add(text: &str, site: &Url) -> Result<Action, Mistake> {
         (word, rest) if word.eq_ignore_ascii_case("exact") => (Matching::ExactCase, rest),
         _ => (Matching::AnyCase, text),
     };
+    let (bot, text) = tagged_bot(text)?;
     let (inside, link) = quoted(text).ok_or(Mistake::Add)?;
     let phrase = phrase(inside)?;
     if link.is_empty() {
@@ -71,8 +74,32 @@ fn add(text: &str, site: &Url) -> Result<Action, Mistake> {
     Ok(Action::Add(Draft {
         phrase,
         matching,
+        bot,
         link: linked(link, site).map_err(Mistake::Link)?,
     }))
+}
+
+fn tagged_bot(text: &str) -> Result<(Option<BotTag>, &str), Mistake> {
+    let Some(mention) = text
+        .strip_prefix("@_**")
+        .or_else(|| text.strip_prefix("@**"))
+    else {
+        return Ok((None, text));
+    };
+    let (inside, rest) = mention.split_once("**").ok_or(Mistake::Bot)?;
+    Ok((Some(bot_tag(inside)?), rest.trim_start()))
+}
+
+fn bot_tag(inside: &str) -> Result<BotTag, Mistake> {
+    match inside.rsplit_once('|') {
+        Some((_, id)) => id
+            .parse()
+            .map(|id| BotTag::User(ChatUserId(id)))
+            .map_err(|_| Mistake::Bot),
+        None => FullName::try_new(inside)
+            .map(BotTag::Named)
+            .map_err(|_| Mistake::Bot),
+    }
 }
 
 fn quoted(text: &str) -> Option<(&str, &str)> {

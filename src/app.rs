@@ -36,7 +36,9 @@ use crate::signups::{PostgresSignUps, Reactor};
 use crate::status::{Shutdown, Signal, Status};
 use crate::subscriptions::{Notifier, PostgresSubscriptions, SubscriptionCommands};
 use crate::telemetry::cause_of;
-use crate::zulip::{self, Inbox, ZulipMessageReader, ZulipMessenger};
+use crate::zulip::{
+    self, Inbox, ResponseBotSignIn, ZulipMessageReader, ZulipMessenger, ZulipResponseBots,
+};
 use config::Config;
 use prometheus::Sampler;
 
@@ -550,16 +552,24 @@ impl Scheduling {
     }
 }
 
+type ResponseCommandsActor =
+    ResponseCommands<PostgresResponses, ZulipMessageReader, ZulipResponseBots>;
+
 struct Responding {
-    commands: ActorRef<ResponseCommands<PostgresResponses, ZulipMessageReader>>,
-    responder: ActorRef<Responder<PostgresResponses, ZulipMessenger, ZulipMessageReader>>,
+    commands: ActorRef<ResponseCommandsActor>,
+    sign_in: ActorRef<ResponseBotSignIn>,
+    responder: ActorRef<
+        Responder<PostgresResponses, ZulipMessenger, ZulipResponseBots, ZulipMessageReader>,
+    >,
     follower: ActorRef<TopicFollower<PostgresResponses, ZulipMessenger, ZulipMessageReader>>,
 }
 
 struct PreparedResponding {
-    commands: ActorRef<ResponseCommands<PostgresResponses, ZulipMessageReader>>,
+    commands: ActorRef<ResponseCommandsActor>,
+    sign_in: ActorRef<ResponseBotSignIn>,
     responses: PostgresResponses,
     chat: ZulipMessageReader,
+    bots: ZulipResponseBots,
 }
 
 impl Responding {
@@ -569,18 +579,24 @@ impl Responding {
         pool: &PgPool,
     ) -> (PreparedResponding, Listener) {
         let responses = PostgresResponses::new(pool.clone());
-        let chat = ZulipMessageReader::new(http.clone(), &config.zulip);
+        let chat =
+            ZulipMessageReader::new(http.clone(), &config.zulip).ignoring(&config.response_bots);
+        let (bots, sign_in) =
+            ZulipResponseBots::new(http.clone(), &config.zulip, &config.response_bots);
         let (commands, listener) = ResponseCommands::new(
             responses.clone(),
             chat.clone(),
+            bots.clone(),
             config.zulip.site.clone(),
             &config.responses,
         )
         .listen();
         let prepared = PreparedResponding {
             commands,
+            sign_in: ResponseBotSignIn::spawn(sign_in),
             responses,
             chat,
+            bots,
         };
         (prepared, listener)
     }
@@ -593,8 +609,10 @@ impl Responding {
     ) -> Self {
         let PreparedResponding {
             commands,
+            sign_in,
             responses,
             chat,
+            bots,
         } = prepared;
         let follower = TopicFollower::spawn((
             TopicFollower::new(
@@ -610,6 +628,7 @@ impl Responding {
             Responder::new(
                 responses,
                 messenger.clone(),
+                bots,
                 chat,
                 config.zulip.site.clone(),
                 &config.responses,
@@ -619,6 +638,7 @@ impl Responding {
         ));
         Self {
             commands,
+            sign_in,
             responder,
             follower,
         }
@@ -629,12 +649,14 @@ impl Responding {
             () = self.commands.wait_for_shutdown() => anyhow::anyhow!("response commands stopped unexpectedly"),
             () = self.responder.wait_for_shutdown() => anyhow::anyhow!("responder stopped unexpectedly"),
             () = self.follower.wait_for_shutdown() => anyhow::anyhow!("topic follower stopped unexpectedly"),
+            () = self.sign_in.wait_for_shutdown() => anyhow::anyhow!("response bot sign-in stopped unexpectedly"),
         }
     }
 
     async fn stop(&self) {
         stop(&self.responder).await;
         stop(&self.follower).await;
+        stop(&self.sign_in).await;
         stop(&self.commands).await;
     }
 }

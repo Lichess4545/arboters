@@ -34,6 +34,7 @@ fn new_response(phrase_text: &str, source: Source) -> NewResponse {
         phrase: phrase(phrase_text),
         matching: Matching::AnyCase,
         source,
+        bot: None,
         added_by: MODERATOR,
     }
 }

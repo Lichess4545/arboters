@@ -6,7 +6,7 @@ pub fn describe() {
     describe_counter!(
         RESPONSES,
         Unit::Count,
-        "Phrases overheard that have a response, by whether the response was posted, cooling down, unreadable, or failed to post"
+        "Phrases overheard that have a response, by whether the response was posted, cooling down, unreadable, without a signed-in bot, or failed to post"
     );
 }
 
@@ -20,6 +20,10 @@ pub(super) fn cooling_down() {
 
 pub(super) fn unreadable() {
     response("unreadable");
+}
+
+pub(super) fn without_bot() {
+    response("without_bot");
 }
 
 pub(super) fn failed() {

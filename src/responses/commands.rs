@@ -9,19 +9,22 @@ use kameo::actor::{ActorRef, Spawn};
 use kameo::message::{Context, Message};
 use url::Url;
 
-use crate::chat::{ChannelTopic, ChatUserId, IncomingMessage, MessageId, MessageText, TopicName};
+use crate::chat::{
+    ChannelTopic, ChatUserId, FullName, IncomingMessage, MessageId, MessageText, TopicName,
+};
 use crate::commands::{Entry, Handling, Help, Listener, Section};
 use crate::telemetry::{actor_name, cause_of};
 
 use super::Config;
 use super::link::{LinkMistake, Linked, LinkedChannel, link_to};
-use super::model::{NewResponse, Response, ResponseId, Source};
+use super::model::{BotName, NewResponse, Response, ResponseId, Source};
 use super::phrase::{Matching, Phrase};
 use super::shown::{code, phrase_shown, response_shown};
-use super::{Chat, ReadError, Responses, ResponsesError};
+use super::{Chat, ReadError, ResponseBots, Responses, ResponsesError, Tagged};
 use parsing::{Mistake, parse};
 
 const PREVIEW_LENGTH: usize = 60;
+const SIGNING_IN: &str = "My response bots are still signing in to Zulip. Try again shortly.";
 const REFUSAL: &str = "Only moderators can manage saved responses.";
 const FAILURE: &str = "Something went wrong on my side. Please try again later.";
 const CONTENTS: [Entry; 1] = [Entry {
@@ -45,7 +48,14 @@ pub enum Action {
 pub struct Draft {
     pub phrase: Phrase,
     pub matching: Matching,
+    pub bot: Option<BotTag>,
     pub link: Linked,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum BotTag {
+    User(ChatUserId),
+    Named(FullName),
 }
 
 #[derive(Debug)]
@@ -71,21 +81,23 @@ impl ResponseCommand {
 }
 
 #[derive(Debug)]
-pub struct ResponseCommands<R, L> {
+pub struct ResponseCommands<R, L, B> {
     responses: R,
     chat: L,
+    bots: B,
     site: Url,
     cooldown: Duration,
     log_topic: TopicName,
     added_by: HashMap<MessageId, ResponseId>,
 }
 
-impl<R: Responses, L: Chat> ResponseCommands<R, L> {
+impl<R: Responses, L: Chat, B: ResponseBots> ResponseCommands<R, L, B> {
     #[must_use]
-    pub fn new(responses: R, chat: L, site: Url, config: &Config) -> Self {
+    pub fn new(responses: R, chat: L, bots: B, site: Url, config: &Config) -> Self {
         Self {
             responses,
             chat,
+            bots,
             site,
             cooldown: config.cooldown,
             log_topic: config.log_topic.clone(),
@@ -115,6 +127,10 @@ impl<R: Responses, L: Chat> ResponseCommands<R, L> {
         sender: ChatUserId,
         message: MessageId,
     ) -> Result<String, ResponsesError> {
+        let bot = match draft.bot.map(|tag| self.bot_tagged(&tag)).transpose() {
+            Ok(bot) => bot,
+            Err(refusal) => return Ok(refusal),
+        };
         let (source, messages) = match self.read_source(&draft.link).await {
             Ok(read) => read,
             Err(error) => return Ok(refusal(error, unreadable(&draft.link))),
@@ -123,6 +139,7 @@ impl<R: Responses, L: Chat> ResponseCommands<R, L> {
             phrase: draft.phrase,
             matching: draft.matching,
             source,
+            bot,
             added_by: sender,
         };
         let confirmation = self.confirmation(&response, &messages);
@@ -146,9 +163,25 @@ impl<R: Responses, L: Chat> ResponseCommands<R, L> {
             Source::Topic(_) => format!("any message in {}", link_to(&response.source, &self.site)),
         };
         format!(
-            "{} with {answer}",
-            phrase_shown(&response.phrase, response.matching)
+            "{} with {answer}{}",
+            phrase_shown(&response.phrase, response.matching),
+            as_bot(response.bot.as_ref())
         )
+    }
+
+    fn bot_tagged(&self, tag: &BotTag) -> Result<BotName, String> {
+        let tagged = match tag {
+            BotTag::User(user) => self.bots.tagged(*user),
+            BotTag::Named(name) => self.bots.named(name),
+        };
+        match tagged {
+            Tagged::Bot(bot) => Ok(bot),
+            Tagged::SigningIn => Err(SIGNING_IN.to_owned()),
+            Tagged::NotABot => Err(format!(
+                "{} is not one of my response bots. Tag one of them, or leave the tag out and I answer myself.",
+                tag_shown(tag)
+            )),
+        }
     }
 
     async fn read_source(&self, link: &Linked) -> Result<(Source, Vec<MessageText>), ReadError> {
@@ -223,6 +256,7 @@ impl<R: Responses, L: Chat> ResponseCommands<R, L> {
              - `response add \"<phrase>\" <message link>` answers the phrase with the linked message, like `response add \"gg\" <message link>`.\n\
              - `response add \"<phrase>\" <topic link>` answers the phrase with any one of the messages in the linked topic, like `response add \"rules\" <topic link>`.\n\
              - `response add exact \"<phrase>\" <link>` does the same, but the phrase matches only in exactly the case you type, like `response add exact \"GG\" <message link>`.\n\
+             - `response add @**<bot>** \"<phrase>\" <link>` answers as one of my response bots instead of me. With `exact`, the tag goes after it.\n\
              - `response list` lists the saved responses, their ids, and links to their messages and topics. Add a phrase to list only its responses, like `response list \"gg\"`.\n\
              - `response remove <id>` removes a response, like `response remove 3`.\n\
              \n\
@@ -235,10 +269,11 @@ impl<R: Responses, L: Chat> ResponseCommands<R, L> {
     fn explain(&self, mistake: Mistake) -> String {
         match mistake {
             Mistake::Unknown => self.help(),
-            Mistake::Add => "Use `response add \"<phrase>\" <message or topic link>`, with the phrase in double quotes, or `response add exact \"<phrase>\" <message or topic link>` to match only that case.".to_owned(),
+            Mistake::Add => "Use `response add \"<phrase>\" <message or topic link>`, with the phrase in double quotes, or `response add exact \"<phrase>\" <message or topic link>` to match only that case. To answer as a response bot, tag it just before the phrase.".to_owned(),
             Mistake::List => "Use `response list`, or `response list \"<phrase>\"` for the responses to one phrase.".to_owned(),
             Mistake::Remove => "Use `response remove <id>`. `response list` shows the ids.".to_owned(),
             Mistake::EmptyPhrase => "The phrase between the quotes is empty.".to_owned(),
+            Mistake::Bot => "I can't tell which user that tag names. Tag the bot by choosing it from the list Zulip shows as you type its name.".to_owned(),
             Mistake::Link(LinkMistake::NotALink) => "That is not a link to a message or a topic. To copy one, open the message's menu and choose **Copy link to message**, or the topic's menu and choose **Copy link to topic**.".to_owned(),
             Mistake::Link(LinkMistake::OtherSite) => format!("That link is to another site. Link to a message or a topic on {}.", self.site),
         }
@@ -246,8 +281,9 @@ impl<R: Responses, L: Chat> ResponseCommands<R, L> {
 
     fn line(&self, response: &Response) -> String {
         format!(
-            "- {}: {}",
+            "- {}{}: {}",
             response_shown(response),
+            as_bot(response.bot.as_ref()),
             link_to(&response.source, &self.site)
         )
     }
@@ -262,6 +298,18 @@ const fn unreadable(link: &Linked) -> &'static str {
             "I can't read any messages in that topic. It may be empty or renamed, or it may be in a private channel that I can't join."
         }
     }
+}
+
+fn tag_shown(tag: &BotTag) -> String {
+    match tag {
+        BotTag::User(user) => format!("@_**|{}**", user.0),
+        BotTag::Named(name) => format!("@_**{name}**"),
+    }
+}
+
+fn as_bot(bot: Option<&BotName>) -> String {
+    bot.map(|bot| format!(" as response bot `{bot}`"))
+        .unwrap_or_default()
 }
 
 fn refusal(error: ReadError, unreadable: &str) -> String {
@@ -287,7 +335,7 @@ fn preview(markdown: &str) -> String {
     code(&shown)
 }
 
-impl<R: Responses, L: Chat> ResponseCommands<R, L> {
+impl<R: Responses, L: Chat, B: ResponseBots> ResponseCommands<R, L, B> {
     pub fn listen(self) -> (ActorRef<Self>, Listener) {
         let site = self.site.clone();
         let response_commands = Self::spawn(self);
@@ -303,7 +351,7 @@ impl<R: Responses, L: Chat> ResponseCommands<R, L> {
     }
 }
 
-impl<R: Responses, L: Chat> Actor for ResponseCommands<R, L> {
+impl<R: Responses, L: Chat, B: ResponseBots> Actor for ResponseCommands<R, L, B> {
     type Args = Self;
     type Error = Infallible;
 
@@ -319,7 +367,9 @@ impl<R: Responses, L: Chat> Actor for ResponseCommands<R, L> {
     }
 }
 
-impl<R: Responses, L: Chat> Message<ResponseCommand> for ResponseCommands<R, L> {
+impl<R: Responses, L: Chat, B: ResponseBots> Message<ResponseCommand>
+    for ResponseCommands<R, L, B>
+{
     type Reply = Handling;
 
     async fn handle(

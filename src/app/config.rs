@@ -25,6 +25,8 @@ pub struct Config {
     #[serde(default)]
     pub league_games: league_games::Config,
     pub zulip: zulip::Config,
+    #[serde(default)]
+    pub response_bots: zulip::ResponseBotsConfig,
     pub accounts: accounts::Config,
     #[serde(default)]
     pub commands: commands::Config,

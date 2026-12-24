@@ -81,6 +81,7 @@ impl Chat {
                 phrase: Phrase::try_new(phrase).unwrap(),
                 matching: Matching::AnyCase,
                 source: Source::Topic(topic),
+                bot: None,
                 added_by: MODERATOR,
             })
             .await

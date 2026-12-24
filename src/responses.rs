@@ -1,6 +1,9 @@
 use kameo::error::SendError;
 
-use crate::chat::{ChannelId, ChannelName, ChannelTopic, MessageId, MessageText, Overhear};
+use crate::chat::{
+    ChannelId, ChannelName, ChannelTopic, ChatUserId, Conversation, DeliveryError, FullName,
+    MessageId, MessageText, OutgoingMessage, Overhear,
+};
 
 mod commands;
 mod config;
@@ -19,6 +22,7 @@ mod testing;
 pub use commands::ResponseCommands;
 pub use config::Config;
 pub use follower::TopicFollower;
+pub use model::BotName;
 pub use phrase::{Matching, Phrase, PhraseError};
 pub use postgres::PostgresResponses;
 pub use responder::Responder;
@@ -76,6 +80,35 @@ pub trait Chat: Send + Sync + 'static {
         &self,
         channel: ChannelId,
     ) -> impl Future<Output = Result<ChannelName, ReadError>> + Send;
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Tagged {
+    Bot(BotName),
+    SigningIn,
+    NotABot,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum BotStanding {
+    SignedIn,
+    SigningIn,
+    NotConfigured,
+}
+
+pub trait ResponseBots: Send + Sync + 'static {
+    fn tagged(&self, user: ChatUserId) -> Tagged;
+
+    fn named(&self, name: &FullName) -> Tagged;
+
+    fn standing(&self, bot: &BotName) -> BotStanding;
+
+    fn send_as(
+        &self,
+        bot: &BotName,
+        conversation: &Conversation,
+        message: &OutgoingMessage,
+    ) -> impl Future<Output = Result<(), DeliveryError>> + Send;
 }
 
 #[derive(Debug, thiserror::Error)]

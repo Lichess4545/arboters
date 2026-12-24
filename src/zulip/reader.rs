@@ -5,9 +5,9 @@ use reqwest::StatusCode;
 use crate::chat::{ChannelId, ChannelName, ChannelTopic, MessageId, MessageText};
 use crate::responses::{Chat, ReadError};
 
-use super::Config;
 use super::api::{Api, ApiError};
 use super::inbox::NOTIFICATION_BOT;
+use super::{Config, ResponseBotsConfig};
 
 #[derive(Clone, Debug)]
 pub struct ZulipMessageReader {
@@ -25,6 +25,16 @@ impl ZulipMessageReader {
                 config.email.as_str().to_owned(),
             ]),
         }
+    }
+
+    #[must_use]
+    pub fn ignoring(mut self, bots: &ResponseBotsConfig) -> Self {
+        self.not_answers.extend(
+            bots.accounts
+                .values()
+                .map(|account| account.email.as_str().to_owned()),
+        );
+        self
     }
 }
 

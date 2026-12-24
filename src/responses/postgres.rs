@@ -2,7 +2,7 @@ use sqlx::{PgConnection, PgPool};
 
 use crate::chat::{ChannelId, ChannelTopic, MessageId, TopicName};
 
-use super::model::{Dropped, Followed, NewResponse, Response, ResponseId, Source};
+use super::model::{BotName, Dropped, Followed, NewResponse, Response, ResponseId, Source};
 use super::phrase::{Matching, Phrase};
 use super::{Responses, ResponsesError};
 
@@ -62,6 +62,7 @@ struct StoredResponse {
     source_message_id: Option<i64>,
     source_channel_id: Option<i64>,
     source_topic: Option<String>,
+    bot_name: Option<String>,
 }
 
 fn channel_from(id: i64) -> Result<ChannelId, sqlx::Error> {
@@ -99,6 +100,11 @@ impl TryFrom<StoredResponse> for Response {
     fn try_from(mut stored: StoredResponse) -> Result<Self, Self::Error> {
         Ok(Self {
             source: stored.source()?,
+            bot: stored
+                .bot_name
+                .take()
+                .map(|name| BotName::try_new(name).map_err(undecodable))
+                .transpose()?,
             id: ResponseId(stored.id),
             phrase: Phrase::try_new(stored.phrase).map_err(undecodable)?,
             matching: stored.matching.into(),
@@ -113,18 +119,20 @@ async fn add_message(
 ) -> Result<i64, sqlx::Error> {
     sqlx::query_scalar!(
         r#"
-        INSERT INTO responses (phrase, matching, source_message_id, added_by_user_id)
-        VALUES ($1, $2, $3, $4)
+        INSERT INTO responses (phrase, matching, source_message_id, bot_name, added_by_user_id)
+        VALUES ($1, $2, $3, $4, $5)
         ON CONFLICT (lower(phrase), source_message_id)
         DO UPDATE SET
             phrase = EXCLUDED.phrase,
             matching = EXCLUDED.matching,
+            bot_name = EXCLUDED.bot_name,
             added_by_user_id = EXCLUDED.added_by_user_id
         RETURNING id
         "#,
         response.phrase.as_str(),
         StoredMatching::from(response.matching) as StoredMatching,
         stored_id(message.0)?,
+        response.bot.as_deref().map(String::as_str),
         stored_id(response.added_by.0)?,
     )
     .fetch_one(connection)
@@ -139,13 +147,14 @@ async fn add_topic(
     sqlx::query_scalar!(
         r#"
         INSERT INTO responses
-            (phrase, matching, source_channel_id, source_topic, added_by_user_id)
-        VALUES ($1, $2, $3, $4, $5)
+            (phrase, matching, source_channel_id, source_topic, bot_name, added_by_user_id)
+        VALUES ($1, $2, $3, $4, $5, $6)
         ON CONFLICT (lower(phrase), source_channel_id, lower(source_topic))
         DO UPDATE SET
             phrase = EXCLUDED.phrase,
             matching = EXCLUDED.matching,
             source_topic = EXCLUDED.source_topic,
+            bot_name = EXCLUDED.bot_name,
             added_by_user_id = EXCLUDED.added_by_user_id
         RETURNING id
         "#,
@@ -153,6 +162,7 @@ async fn add_topic(
         StoredMatching::from(response.matching) as StoredMatching,
         stored_id(topic.channel.0)?,
         topic.name.as_str(),
+        response.bot.as_deref().map(String::as_str),
         stored_id(response.added_by.0)?,
     )
     .fetch_one(connection)
@@ -219,7 +229,7 @@ async fn select(
         StoredResponse,
         r#"
         SELECT id, phrase, matching AS "matching: StoredMatching",
-            source_message_id, source_channel_id, source_topic
+            source_message_id, source_channel_id, source_topic, bot_name
         FROM responses
         WHERE ($1::TEXT IS NULL OR lower(phrase) = lower($1))
             AND ($2::BIGINT[] IS NULL OR id = ANY($2))

@@ -1,5 +1,7 @@
 use std::fmt;
 
+use nutype::nutype;
+
 use crate::chat::{ChannelTopic, ChatUserId, MessageId, MessageText};
 
 use super::phrase::{Matching, Phrase};
@@ -12,6 +14,19 @@ impl fmt::Display for ResponseId {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         self.0.fmt(f)
     }
+}
+
+#[nutype(
+    validate(predicate = is_bot_name),
+    derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash, Deref, Display)
+)]
+pub struct BotName(String);
+
+fn is_bot_name(candidate: &str) -> bool {
+    !candidate.is_empty()
+        && candidate.chars().all(|character| {
+            character.is_ascii_lowercase() || character.is_ascii_digit() || character == '-'
+        })
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -38,6 +53,7 @@ pub struct NewResponse {
     pub phrase: Phrase,
     pub matching: Matching,
     pub source: Source,
+    pub bot: Option<BotName>,
     pub added_by: ChatUserId,
 }
 
@@ -47,6 +63,7 @@ pub struct Response {
     pub phrase: Phrase,
     pub matching: Matching,
     pub source: Source,
+    pub bot: Option<BotName>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]

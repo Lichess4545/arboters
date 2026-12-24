@@ -1,5 +1,5 @@
 use super::*;
-use crate::chat::MessageId;
+use crate::chat::{ChatUserId, FullName, MessageId};
 use crate::commands::Help;
 use crate::responses::link::Linked;
 
@@ -32,6 +32,7 @@ fn add(phrase_text: &str, matching: Matching) -> Action {
     Action::Add(Draft {
         phrase: phrase(phrase_text),
         matching,
+        bot: None,
         link: Linked::Message(MessageId(1234)),
     })
 }
@@ -73,6 +74,50 @@ fn add_with_exact_before_the_phrase_matches_only_its_case() {
     assert_eq!(
         command(&format!(r#"response add exactly "GG" {LINK}"#)),
         Action::Mistake(Mistake::Add)
+    );
+}
+
+#[test]
+fn add_with_a_tagged_bot_before_the_phrase_answers_as_that_bot() {
+    let as_bot = Action::Add(Draft {
+        phrase: phrase("GG"),
+        matching: Matching::ExactCase,
+        bot: Some(BotTag::User(ChatUserId(12))),
+        link: Linked::Message(MessageId(1234)),
+    });
+    assert_eq!(
+        command(&format!(
+            r#"response add exact @**Tips Bot|12** "GG" {LINK}"#
+        )),
+        as_bot
+    );
+    assert_eq!(
+        command(&format!(
+            r#"response add exact @_**Tips Bot|12** "GG" {LINK}"#
+        )),
+        as_bot
+    );
+}
+
+#[test]
+fn add_with_a_bot_tagged_by_name_alone_answers_as_the_bot_of_that_name() {
+    let as_named = Action::Add(Draft {
+        phrase: phrase("GG"),
+        matching: Matching::AnyCase,
+        bot: Some(BotTag::Named(FullName::try_new("Tips Bot").unwrap())),
+        link: Linked::Message(MessageId(1234)),
+    });
+    assert_eq!(
+        command(&format!(r#"response add @**Tips Bot** "GG" {LINK}"#)),
+        as_named
+    );
+    assert_eq!(
+        command(&format!(r#"response add @_**Tips Bot** "GG" {LINK}"#)),
+        as_named
+    );
+    assert_eq!(
+        command(&format!(r#"response add @**** "GG" {LINK}"#)),
+        Action::Mistake(Mistake::Bot)
     );
 }
 

@@ -15,10 +15,12 @@ use crate::chat::{
 use crate::responses::PostgresResponses;
 use crate::responses::model::{NewResponse, Source};
 use crate::responses::phrase::{Matching, Phrase};
-use crate::responses::testing::KnownChat;
+use crate::responses::testing::{KnownBots, KnownChat};
+use crate::responses::{BotName, BotStanding, Tagged};
 
 const SITE: &str = "https://chess.zulipchat.example.com";
 const MEMBER: ChatUserId = ChatUserId(10);
+const TIPS: ChatUserId = ChatUserId(12);
 const MODERATOR: ChatUserId = ChatUserId(11);
 const RESPONSES_CHANNEL: ChannelId = ChannelId(9);
 
@@ -69,9 +71,10 @@ impl Message<Overhear> for FakeInbox {
 }
 
 struct Chat {
-    responder: ActorRef<Responder<PostgresResponses, RecordingMessenger, KnownChat>>,
+    responder: ActorRef<Responder<PostgresResponses, RecordingMessenger, KnownBots, KnownChat>>,
     responses: PostgresResponses,
     messenger: RecordingMessenger,
+    bots: KnownBots,
     known: KnownChat,
 }
 
@@ -87,11 +90,16 @@ impl Chat {
         let responses = PostgresResponses::new(pool);
         let messenger = RecordingMessenger::default();
         let known = KnownChat::default();
+        let bots = KnownBots::default()
+            .with_tagged(TIPS, Tagged::Bot(BotName::try_new("tips").unwrap()))
+            .with_standing("tips", BotStanding::SignedIn)
+            .with_standing("slow", BotStanding::SigningIn);
         let inbox = FakeInbox::spawn(FakeInbox);
         let responder = Responder::spawn((
             Responder::new(
                 responses.clone(),
                 messenger.clone(),
+                bots.clone(),
                 known.clone(),
                 Url::parse(SITE).unwrap(),
                 &Config {
@@ -106,8 +114,23 @@ impl Chat {
             responder,
             responses,
             messenger,
+            bots,
             known,
         }
+    }
+
+    async fn save_as(&self, bot: &str, phrase: &str, message: u64, markdown: &str) {
+        self.known.message(MessageId(message), markdown);
+        self.responses
+            .add(NewResponse {
+                phrase: Phrase::try_new(phrase).unwrap(),
+                matching: Matching::AnyCase,
+                source: Source::Message(MessageId(message)),
+                bot: Some(BotName::try_new(bot).unwrap()),
+                added_by: MODERATOR,
+            })
+            .await
+            .unwrap();
     }
 
     async fn save(&self, phrase: &str, message: u64, markdown: &str) {
@@ -153,6 +176,7 @@ impl Chat {
                 phrase: Phrase::try_new(phrase).unwrap(),
                 matching,
                 source,
+                bot: None,
                 added_by: MODERATOR,
             })
             .await
@@ -160,9 +184,13 @@ impl Chat {
     }
 
     async fn say(&self, channel: &str, topic: &str, text: &str) {
+        self.say_from(MEMBER, channel, topic, text).await;
+    }
+
+    async fn say_from(&self, sender: ChatUserId, channel: &str, topic: &str, text: &str) {
         self.responder
             .ask(OverheardMessage {
-                sender: MEMBER,
+                sender,
                 channel: ChannelName::try_new(channel).unwrap(),
                 topic: TopicName::try_new(topic).unwrap(),
                 text: MessageText::new(text.to_owned()),
@@ -291,6 +319,69 @@ async fn a_message_or_topic_that_cannot_be_read_is_left_out_and_reported_once(po
             good_game.clone(),
             good_game,
         ]
+    );
+}
+
+#[sqlx::test]
+async fn a_response_with_a_bot_is_answered_by_that_bot(pool: PgPool) {
+    let chat = Chat::start(pool, Duration::ZERO);
+    chat.save_as("tips", "gg", 1, "Good game!").await;
+
+    chat.say("chess", "games", "gg").await;
+
+    assert_eq!(chat.replies(), []);
+    assert_eq!(
+        chat.bots.sent(),
+        [(
+            BotName::try_new("tips").unwrap(),
+            topic("chess", "games"),
+            "Good game!".to_owned()
+        )]
+    );
+}
+
+#[sqlx::test]
+async fn a_response_bot_s_own_message_is_not_answered(pool: PgPool) {
+    let chat = Chat::start(pool, Duration::ZERO);
+    chat.save_as("tips", "gg", 1, "Good game, gg!").await;
+
+    chat.say_from(TIPS, "chess", "games", "Good game, gg!")
+        .await;
+
+    assert_eq!(chat.bots.sent(), []);
+}
+
+#[sqlx::test]
+async fn a_response_whose_bot_is_not_configured_is_left_out_and_reported_once(pool: PgPool) {
+    let chat = Chat::start(pool, Duration::ZERO);
+    chat.save_as("gone", "gg", 1, "Good game!").await;
+    let gone = chat.responses.list(None).await.unwrap()[0].id;
+
+    chat.say("chess", "games", "gg").await;
+    chat.say("chess", "games", "gg").await;
+
+    assert_eq!(
+        chat.replies(),
+        [(
+            topic("chess", "chessters - log"),
+            format!(
+                "Response `{gone}` `gg` is left out: its response bot `gone` is not configured, or could not sign in. Add it again with a configured bot, or without one."
+            )
+        )]
+    );
+}
+
+#[sqlx::test]
+async fn a_response_whose_bot_is_still_signing_in_is_left_out_without_a_report(pool: PgPool) {
+    let chat = Chat::start(pool, Duration::ZERO);
+    chat.save_as("slow", "gg", 1, "Good game!").await;
+    chat.save("gg", 2, "Well played!").await;
+
+    chat.say("chess", "games", "gg").await;
+
+    assert_eq!(
+        chat.replies(),
+        [(topic("chess", "games"), "Well played!".to_owned())]
     );
 }
 

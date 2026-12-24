@@ -17,14 +17,17 @@ use crate::telemetry::{actor_name, cause_of};
 use super::Config;
 use super::cooldown::Cooldown;
 use super::link::link_to;
-use super::model::{Response, ResponseId};
+use super::model::{BotName, Response, ResponseId};
 use super::shown::response_shown;
-use super::{Chat, InboxUnavailable, ReadError, Responses, metrics};
+use super::{
+    BotStanding, Chat, InboxUnavailable, ReadError, ResponseBots, Responses, Tagged, metrics,
+};
 
 #[derive(Debug)]
-pub struct Responder<R, M, L> {
+pub struct Responder<R, M, B, L> {
     responses: R,
     messenger: M,
+    bots: B,
     chat: L,
     site: Url,
     cooldown: Cooldown,
@@ -33,11 +36,12 @@ pub struct Responder<R, M, L> {
     choices: StdRng,
 }
 
-impl<R: Responses, M: Messenger, L: Chat> Responder<R, M, L> {
+impl<R: Responses, M: Messenger, B: ResponseBots, L: Chat> Responder<R, M, B, L> {
     #[must_use]
     pub fn new(
         responses: R,
         messenger: M,
+        bots: B,
         chat: L,
         site: Url,
         config: &Config,
@@ -46,6 +50,7 @@ impl<R: Responses, M: Messenger, L: Chat> Responder<R, M, L> {
         Self {
             responses,
             messenger,
+            bots,
             chat,
             site,
             cooldown: Cooldown::new(config.cooldown),
@@ -56,6 +61,9 @@ impl<R: Responses, M: Messenger, L: Chat> Responder<R, M, L> {
     }
 
     async fn answer(&mut self, message: OverheardMessage) {
+        if matches!(self.bots.tagged(message.sender), Tagged::Bot(_)) {
+            return;
+        }
         let responses = match self.responses.list(None).await {
             Ok(responses) => responses,
             Err(error) => {
@@ -88,16 +96,24 @@ impl<R: Responses, M: Messenger, L: Chat> Responder<R, M, L> {
             metrics::cooling_down();
             return;
         }
-        let (options, left_out) = self.options(responses).await;
-        for (response, why) in left_out {
+        let read = self.options(responses).await;
+        for (response, why) in read.left_out {
             self.report_once(response, &why, &message.channel).await;
         }
-        let Some((chosen, markdown)) = options.choose(&mut self.choices) else {
-            metrics::unreadable();
+        let Some((chosen, markdown)) = read.options.choose(&mut self.choices) else {
+            if read.without_bot == responses.len() {
+                metrics::without_bot();
+            } else {
+                metrics::unreadable();
+            }
             return;
         };
         let reply = OutgoingMessage::new(markdown.as_str().to_owned());
-        if let Err(error) = self.messenger.send(topic, &reply).await {
+        let posted = match &chosen.bot {
+            None => self.messenger.send(topic, &reply).await,
+            Some(bot) => self.bots.send_as(bot, topic, &reply).await,
+        };
+        if let Err(error) = posted {
             metrics::failed();
             tracing::warn!(
                 error = %error,
@@ -110,20 +126,28 @@ impl<R: Responses, M: Messenger, L: Chat> Responder<R, M, L> {
         }
     }
 
-    async fn options<'a>(
-        &self,
-        responses: &'a [Response],
-    ) -> (
-        Vec<(&'a Response, MessageText)>,
-        Vec<(&'a Response, LeftOut)>,
-    ) {
-        let mut options = Vec::new();
-        let mut left_out = Vec::new();
+    async fn options<'a>(&self, responses: &'a [Response]) -> Read<'a> {
+        let mut read = Read::default();
         for response in responses {
-            match response.source.messages(&self.chat).await {
-                Ok(messages) => {
-                    options.extend(messages.into_iter().map(|markdown| (response, markdown)));
+            match self.bot_standing(response) {
+                BotStanding::SignedIn => {}
+                BotStanding::SigningIn => {
+                    read.without_bot += 1;
+                    continue;
                 }
+                BotStanding::NotConfigured => {
+                    read.without_bot += 1;
+                    if let Some(bot) = &response.bot {
+                        read.left_out
+                            .push((response, LeftOut::BotNotConfigured(bot.clone())));
+                    }
+                    continue;
+                }
+            }
+            match response.source.messages(&self.chat).await {
+                Ok(messages) => read
+                    .options
+                    .extend(messages.into_iter().map(|markdown| (response, markdown))),
                 Err(error) => {
                     tracing::warn!(
                         error = %error,
@@ -132,17 +156,31 @@ impl<R: Responses, M: Messenger, L: Chat> Responder<R, M, L> {
                         "a response's message or topic could not be read, so it is left out"
                     );
                     if matches!(error, ReadError::Unreadable) {
-                        left_out.push((response, LeftOut::Unreadable));
+                        read.left_out.push((response, LeftOut::Unreadable));
                     }
                 }
             }
         }
-        (options, left_out)
+        read
+    }
+
+    fn bot_standing(&self, response: &Response) -> BotStanding {
+        let Some(bot) = &response.bot else {
+            return BotStanding::SignedIn;
+        };
+        let standing = self.bots.standing(bot);
+        if standing == BotStanding::SigningIn {
+            tracing::debug!(response_id = response.id.0, response_bot = %bot, "a response's bot has not signed in yet, so it is left out");
+        }
+        standing
     }
 
     async fn report_once(&mut self, response: &Response, why: &LeftOut, channel: &ChannelName) {
         if !self.reported.insert(response.id) {
             return;
+        }
+        if let LeftOut::BotNotConfigured(bot) = why {
+            tracing::error!(response_id = response.id.0, response_bot = %bot, "a response's bot is not configured, so it is left out");
         }
         let log = Conversation::Topic {
             channel: channel.clone(),
@@ -161,6 +199,9 @@ impl<R: Responses, M: Messenger, L: Chat> Responder<R, M, L> {
                 "Response {shown} has nothing I can read at {}, so it is left out. Its message may have been deleted, or its topic emptied or moved to a channel I am not in. Add it again with a new link.",
                 link_to(&response.source, &self.site)
             ),
+            LeftOut::BotNotConfigured(bot) => format!(
+                "Response {shown} is left out: its response bot `{bot}` is not configured, or could not sign in. Add it again with a configured bot, or without one."
+            ),
         }
     }
 }
@@ -168,6 +209,14 @@ impl<R: Responses, M: Messenger, L: Chat> Responder<R, M, L> {
 #[derive(Clone, Debug, PartialEq, Eq)]
 enum LeftOut {
     Unreadable,
+    BotNotConfigured(BotName),
+}
+
+#[derive(Debug, Default)]
+struct Read<'a> {
+    options: Vec<(&'a Response, MessageText)>,
+    left_out: Vec<(&'a Response, LeftOut)>,
+    without_bot: usize,
 }
 
 fn by_phrase(responses: Vec<Response>, text: &MessageText) -> BTreeMap<String, Vec<Response>> {
@@ -183,7 +232,7 @@ fn by_phrase(responses: Vec<Response>, text: &MessageText) -> BTreeMap<String, V
     by_phrase
 }
 
-impl<R: Responses, M: Messenger, L: Chat> Actor for Responder<R, M, L> {
+impl<R: Responses, M: Messenger, B: ResponseBots, L: Chat> Actor for Responder<R, M, B, L> {
     type Args = (Self, Recipient<Overhear>);
     type Error = InboxUnavailable;
 
@@ -202,7 +251,9 @@ impl<R: Responses, M: Messenger, L: Chat> Actor for Responder<R, M, L> {
     }
 }
 
-impl<R: Responses, M: Messenger, L: Chat> Message<OverheardMessage> for Responder<R, M, L> {
+impl<R: Responses, M: Messenger, B: ResponseBots, L: Chat> Message<OverheardMessage>
+    for Responder<R, M, B, L>
+{
     type Reply = ();
 
     async fn handle(&mut self, message: OverheardMessage, _: &mut Context<Self, Self::Reply>) {

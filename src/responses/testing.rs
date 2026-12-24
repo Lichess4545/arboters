@@ -1,9 +1,12 @@
 use std::collections::BTreeMap;
 use std::sync::{Arc, Mutex};
 
-use crate::chat::{ChannelId, ChannelName, ChannelTopic, MessageId, MessageText};
+use crate::chat::{
+    ChannelId, ChannelName, ChannelTopic, ChatUserId, Conversation, DeliveryError, FullName,
+    MessageId, MessageText, OutgoingMessage,
+};
 
-use super::{Chat, ReadError};
+use super::{BotName, BotStanding, Chat, ReadError, ResponseBots, Tagged};
 
 #[derive(Clone, Debug, Default)]
 pub struct KnownChat {
@@ -109,5 +112,72 @@ impl Chat for KnownChat {
         channel: ChannelId,
     ) -> impl Future<Output = Result<ChannelName, ReadError>> + Send {
         std::future::ready(self.name_of(channel).ok_or(ReadError::Unreadable))
+    }
+}
+
+#[derive(Clone, Debug, Default)]
+pub struct KnownBots {
+    tagged: BTreeMap<ChatUserId, Tagged>,
+    named: Vec<(FullName, Tagged)>,
+    standing: BTreeMap<BotName, BotStanding>,
+    sent: Arc<Mutex<Vec<(BotName, Conversation, String)>>>,
+}
+
+impl KnownBots {
+    #[must_use]
+    pub fn with_tagged(mut self, user: ChatUserId, tagged: Tagged) -> Self {
+        self.tagged.insert(user, tagged);
+        self
+    }
+
+    #[must_use]
+    pub fn with_named(mut self, name: &str, tagged: Tagged) -> Self {
+        self.named.push((FullName::try_new(name).unwrap(), tagged));
+        self
+    }
+
+    #[must_use]
+    pub fn with_standing(mut self, bot: &str, standing: BotStanding) -> Self {
+        self.standing
+            .insert(BotName::try_new(bot).unwrap(), standing);
+        self
+    }
+
+    pub fn sent(&self) -> Vec<(BotName, Conversation, String)> {
+        self.sent.lock().unwrap().clone()
+    }
+}
+
+impl ResponseBots for KnownBots {
+    fn tagged(&self, user: ChatUserId) -> Tagged {
+        self.tagged.get(&user).cloned().unwrap_or(Tagged::NotABot)
+    }
+
+    fn named(&self, name: &FullName) -> Tagged {
+        self.named
+            .iter()
+            .find(|(known, _)| known == name)
+            .map_or(Tagged::NotABot, |(_, tagged)| tagged.clone())
+    }
+
+    fn standing(&self, bot: &BotName) -> BotStanding {
+        self.standing
+            .get(bot)
+            .copied()
+            .unwrap_or(BotStanding::NotConfigured)
+    }
+
+    fn send_as(
+        &self,
+        bot: &BotName,
+        conversation: &Conversation,
+        message: &OutgoingMessage,
+    ) -> impl Future<Output = Result<(), DeliveryError>> + Send {
+        self.sent.lock().unwrap().push((
+            bot.clone(),
+            conversation.clone(),
+            message.markdown().to_owned(),
+        ));
+        std::future::ready(Ok(()))
     }
 }

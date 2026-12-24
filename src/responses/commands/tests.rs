@@ -9,7 +9,8 @@ use crate::chat::{
 };
 use crate::commands::UNRECOGNIZED;
 use crate::responses::PostgresResponses;
-use crate::responses::testing::KnownChat;
+use crate::responses::Tagged;
+use crate::responses::testing::{KnownBots, KnownChat};
 use crate::testing::{StartedCommands, commands};
 
 const MEMBER: ChatUserId = ChatUserId(10);
@@ -57,6 +58,13 @@ impl Bot {
     fn start(pool: PgPool) -> Self {
         let responses = PostgresResponses::new(pool.clone());
         let messages = KnownChat::default();
+        let bots = KnownBots::default()
+            .with_tagged(
+                ChatUserId(12),
+                Tagged::Bot(BotName::try_new("tips").unwrap()),
+            )
+            .with_tagged(ChatUserId(14), Tagged::SigningIn)
+            .with_named("Tips Bot", Tagged::Bot(BotName::try_new("tips").unwrap()));
         messages.message(GOOD_GAME, "Good game!");
         messages.message(WELL_PLAYED, "Well played!\n\nSee you next round.");
         messages.channel("chess", CHESS);
@@ -69,6 +77,7 @@ impl Bot {
         let (_, listener) = ResponseCommands::new(
             responses.clone(),
             messages.clone(),
+            bots,
             Url::parse(SITE).unwrap(),
             &Config::default(),
         )
@@ -340,6 +349,94 @@ async fn a_moderator_lists_responses_with_their_ids_phrases_and_links(pool: PgPo
         )
     );
     assert_eq!(nothing, "There are no saved responses to `rules`.");
+}
+
+#[sqlx::test]
+async fn a_response_a_moderator_tags_a_bot_in_is_answered_and_listed_as_that_bot(pool: PgPool) {
+    let bot = Bot::start(pool);
+
+    let reply = bot
+        .moderator_says(&format!(
+            r#"response add exact @**Tips Bot|12** "GG" {}"#,
+            link_to(GOOD_GAME)
+        ))
+        .await;
+    let listed = bot.moderator_says("response list").await;
+
+    let saved = bot.saved().await;
+    assert_eq!(saved[0].bot, Some(BotName::try_new("tips").unwrap()));
+    assert_eq!(
+        reply,
+        format!(
+            "Response `{}` answers `GG` (exact case) with `Good game!` as response bot `tips`.",
+            saved[0].id
+        )
+    );
+    assert_eq!(
+        listed,
+        format!(
+            "Saved responses:\n- `{}` `GG` (exact case) as response bot `tips`: {SITE}/#narrow/id/1234",
+            saved[0].id
+        )
+    );
+}
+
+#[sqlx::test]
+async fn a_bot_tagged_by_its_name_alone_answers(pool: PgPool) {
+    let bot = Bot::start(pool);
+
+    bot.moderator_says(&format!(
+        r#"response add @**Tips Bot** "GG" {}"#,
+        link_to(GOOD_GAME)
+    ))
+    .await;
+    let refused = bot
+        .moderator_says(&format!(
+            r#"response add @**Member** "gg" {}"#,
+            link_to(GOOD_GAME)
+        ))
+        .await;
+
+    let saved = bot.saved().await;
+    assert_eq!(saved.len(), 1);
+    assert_eq!(saved[0].bot, Some(BotName::try_new("tips").unwrap()));
+    assert_eq!(
+        refused,
+        "@_**Member** is not one of my response bots. Tag one of them, or leave the tag out and I answer myself."
+    );
+}
+
+#[sqlx::test]
+async fn a_tagged_user_who_is_not_a_response_bot_is_refused(pool: PgPool) {
+    let bot = Bot::start(pool);
+
+    let reply = bot
+        .moderator_says(&format!(
+            r#"response add @**Member|10** "gg" {}"#,
+            link_to(GOOD_GAME)
+        ))
+        .await;
+
+    assert_eq!(bot.saved().await, []);
+    assert_eq!(
+        reply,
+        "@_**|10** is not one of my response bots. Tag one of them, or leave the tag out and I answer myself."
+    );
+}
+
+#[sqlx::test]
+async fn a_tagged_bot_is_refused_for_now_while_response_bots_sign_in(pool: PgPool) {
+    let bot = Bot::start(pool);
+
+    let reply = bot
+        .moderator_says(&format!(
+            r#"response add @**Newer Bot|14** "gg" {}"#,
+            link_to(GOOD_GAME)
+        ))
+        .await;
+
+    assert_eq!(bot.saved().await, []);
+    assert_eq!(reply, SIGNING_IN);
 }
 
 #[sqlx::test]

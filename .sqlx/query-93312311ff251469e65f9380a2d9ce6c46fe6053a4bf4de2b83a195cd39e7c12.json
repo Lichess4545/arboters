@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "\n        SELECT id, phrase, matching AS \"matching: StoredMatching\",\n            source_message_id, source_channel_id, source_topic\n        FROM responses\n        WHERE ($1::TEXT IS NULL OR lower(phrase) = lower($1))\n            AND ($2::BIGINT[] IS NULL OR id = ANY($2))\n        ORDER BY lower(phrase), id\n        ",
+  "query": "\n        SELECT id, phrase, matching AS \"matching: StoredMatching\",\n            source_message_id, source_channel_id, source_topic, bot_name\n        FROM responses\n        WHERE ($1::TEXT IS NULL OR lower(phrase) = lower($1))\n            AND ($2::BIGINT[] IS NULL OR id = ANY($2))\n        ORDER BY lower(phrase), id\n        ",
   "describe": {
     "columns": [
       {
@@ -78,6 +78,17 @@
             "name": "source_topic"
           }
         }
+      },
+      {
+        "ordinal": 6,
+        "name": "bot_name",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "responses",
+            "name": "bot_name"
+          }
+        }
       }
     ],
     "parameters": {
@@ -92,8 +103,9 @@
       false,
       true,
       true,
+      true,
       true
     ]
   },
-  "hash": "876f2aae8e1be647e06359083693965d2145e34ac1dbec6532ea74b2ef33767b"
+  "hash": "93312311ff251469e65f9380a2d9ce6c46fe6053a4bf4de2b83a195cd39e7c12"
 }
