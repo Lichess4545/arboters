@@ -6,16 +6,16 @@ fn site() -> Url {
     Url::parse(SITE).unwrap()
 }
 
-fn read(text: &str) -> Result<Linked, LinkMistake> {
+fn read(text: &str) -> Result<Link, LinkMistake> {
     linked(text, &site())
 }
 
-const fn message(id: u64) -> Linked {
-    Linked::Message(MessageId(id))
+const fn message(id: u64) -> Link {
+    Link::Message(MessageId(id))
 }
 
-fn topic_in(channel: LinkedChannel, topic: &str) -> Linked {
-    Linked::Topic {
+fn topic_in(channel: LinkedChannel, topic: &str) -> Link {
+    Link::Topic {
         channel,
         topic: TopicName::try_new(topic).unwrap(),
     }
@@ -113,14 +113,12 @@ fn a_link_to_another_site_is_refused() {
 }
 
 #[test]
-fn links_that_name_neither_a_message_nor_a_topic_are_refused() {
+fn links_that_name_no_message_topic_or_channel_are_refused() {
     for text in [
         "gg",
         "https://chess.zulipchat.example.com/",
-        "https://chess.zulipchat.example.com/#narrow/channel/7-chess",
         "https://chess.zulipchat.example.com/#narrow/channel/7-chess/topic/games/near/latest",
         "https://chess.zulipchat.example.com/#narrow/dm/10-alice/with/56",
-        "#**chess**",
     ] {
         assert_eq!(read(text), Err(LinkMistake::NotALink), "{text}");
     }
@@ -153,5 +151,17 @@ fn a_link_to_a_message_narrows_to_its_id() {
     assert_eq!(
         link_to(&Source::Message(MessageId(1234)), &site()).as_str(),
         "https://chess.zulipchat.example.com/#narrow/id/1234"
+    );
+}
+
+#[test]
+fn a_channel_link_or_reference_names_a_channel() {
+    assert_eq!(
+        read("#**chess club**"),
+        Ok(Link::Channel(channel_named("chess club")))
+    );
+    assert_eq!(
+        read("https://chess.zulipchat.example.com/#narrow/channel/7-chess"),
+        Ok(Link::Channel(LinkedChannel::Id(ChannelId(7))))
     );
 }

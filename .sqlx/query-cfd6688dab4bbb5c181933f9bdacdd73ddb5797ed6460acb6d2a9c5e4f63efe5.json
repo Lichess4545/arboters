@@ -1,0 +1,26 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "\n        WITH duplicates AS (\n            DELETE FROM response_places AS here\n            WHERE here.channel_id = $1 AND lower(here.topic) = lower($2)\n                AND EXISTS (\n                    SELECT FROM response_places AS there\n                    WHERE there.response_id = here.response_id\n                        AND there.channel_id = $3\n                        AND lower(there.topic) = lower($4)\n                        AND NOT (there.channel_id = $1 AND lower(there.topic) = lower($2))\n                )\n            RETURNING response_id\n        ),\n        moved AS (\n            UPDATE response_places SET channel_id = $3, topic = $4\n            WHERE channel_id = $1 AND lower(topic) = lower($2)\n                AND response_id NOT IN (SELECT response_id FROM duplicates)\n            RETURNING response_id\n        )\n        SELECT response_id AS \"response_id!\" FROM moved\n        UNION SELECT response_id FROM duplicates\n        ",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "response_id!",
+        "type_info": "Int8",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Int8",
+        "Text",
+        "Int8",
+        "Text"
+      ]
+    },
+    "nullable": [
+      null
+    ]
+  },
+  "hash": "cfd6688dab4bbb5c181933f9bdacdd73ddb5797ed6460acb6d2a9c5e4f63efe5"
+}

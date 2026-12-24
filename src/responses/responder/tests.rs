@@ -13,7 +13,7 @@ use crate::chat::{
     TopicName,
 };
 use crate::responses::PostgresResponses;
-use crate::responses::model::{NewResponse, Source};
+use crate::responses::model::{NewResponse, Place, Source};
 use crate::responses::phrase::{Matching, Phrase};
 use crate::responses::testing::{KnownBots, KnownChat};
 use crate::responses::{BotName, BotStanding, Tagged};
@@ -21,6 +21,8 @@ use crate::responses::{BotName, BotStanding, Tagged};
 const SITE: &str = "https://chess.zulipchat.example.com";
 const MEMBER: ChatUserId = ChatUserId(10);
 const TIPS: ChatUserId = ChatUserId(12);
+const CHESS: ChannelId = ChannelId(1);
+const LOUNGE: ChannelId = ChannelId(2);
 const MODERATOR: ChatUserId = ChatUserId(11);
 const RESPONSES_CHANNEL: ChannelId = ChannelId(9);
 
@@ -119,6 +121,21 @@ impl Chat {
         }
     }
 
+    async fn save_in(&self, places: Vec<Place>, phrase: &str, message: u64, markdown: &str) {
+        self.known.message(MessageId(message), markdown);
+        self.responses
+            .add(NewResponse {
+                phrase: Phrase::try_new(phrase).unwrap(),
+                matching: Matching::AnyCase,
+                source: Source::Message(MessageId(message)),
+                bot: None,
+                places,
+                added_by: MODERATOR,
+            })
+            .await
+            .unwrap();
+    }
+
     async fn save_as(&self, bot: &str, phrase: &str, message: u64, markdown: &str) {
         self.known.message(MessageId(message), markdown);
         self.responses
@@ -127,6 +144,7 @@ impl Chat {
                 matching: Matching::AnyCase,
                 source: Source::Message(MessageId(message)),
                 bot: Some(BotName::try_new(bot).unwrap()),
+                places: Vec::new(),
                 added_by: MODERATOR,
             })
             .await
@@ -177,6 +195,7 @@ impl Chat {
                 matching,
                 source,
                 bot: None,
+                places: Vec::new(),
                 added_by: MODERATOR,
             })
             .await
@@ -184,13 +203,29 @@ impl Chat {
     }
 
     async fn say(&self, channel: &str, topic: &str, text: &str) {
-        self.say_from(MEMBER, channel, topic, text).await;
+        self.hear(MEMBER, CHESS, channel, topic, text).await;
     }
 
     async fn say_from(&self, sender: ChatUserId, channel: &str, topic: &str, text: &str) {
+        self.hear(sender, CHESS, channel, topic, text).await;
+    }
+
+    async fn say_in(&self, channel_id: ChannelId, channel: &str, topic: &str, text: &str) {
+        self.hear(MEMBER, channel_id, channel, topic, text).await;
+    }
+
+    async fn hear(
+        &self,
+        sender: ChatUserId,
+        channel_id: ChannelId,
+        channel: &str,
+        topic: &str,
+        text: &str,
+    ) {
         self.responder
             .ask(OverheardMessage {
                 sender,
+                channel_id,
                 channel: ChannelName::try_new(channel).unwrap(),
                 topic: TopicName::try_new(topic).unwrap(),
                 text: MessageText::new(text.to_owned()),
@@ -318,6 +353,34 @@ async fn a_message_or_topic_that_cannot_be_read_is_left_out_and_reported_once(po
             good_game.clone(),
             good_game.clone(),
             good_game,
+        ]
+    );
+}
+
+#[sqlx::test]
+async fn a_response_kept_to_places_answers_only_in_those_channels_and_topics(pool: PgPool) {
+    let chat = Chat::start(pool, Duration::ZERO);
+    let openings = Place::Topic(ChannelTopic {
+        channel: CHESS,
+        name: TopicName::try_new("Openings").unwrap(),
+    });
+    chat.save_in(
+        vec![Place::Channel(LOUNGE), openings],
+        "gg",
+        1,
+        "Good game!",
+    )
+    .await;
+
+    chat.say_in(CHESS, "chess", "games", "gg").await;
+    chat.say_in(CHESS, "chess", "openings", "gg").await;
+    chat.say_in(LOUNGE, "lounge", "anything", "gg").await;
+
+    assert_eq!(
+        chat.replies(),
+        [
+            (topic("chess", "openings"), "Good game!".to_owned()),
+            (topic("lounge", "anything"), "Good game!".to_owned()),
         ]
     );
 }

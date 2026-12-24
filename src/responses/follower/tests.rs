@@ -4,9 +4,9 @@ use kameo::actor::Spawn;
 use sqlx::PgPool;
 
 use super::*;
-use crate::chat::{ChannelName, ChatUserId, DeliveryError};
+use crate::chat::{ChannelName, ChatUserId, DeliveryError, MessageId};
 use crate::responses::PostgresResponses;
-use crate::responses::model::{NewResponse, ResponseId, Source};
+use crate::responses::model::{NewResponse, Place, ResponseId, Source};
 use crate::responses::phrase::{Matching, Phrase};
 use crate::responses::testing::KnownChat;
 use crate::testing::Collected;
@@ -82,6 +82,21 @@ impl Chat {
                 matching: Matching::AnyCase,
                 source: Source::Topic(topic),
                 bot: None,
+                places: Vec::new(),
+                added_by: MODERATOR,
+            })
+            .await
+            .unwrap()
+    }
+
+    async fn save_kept_to(&self, phrase: &str, topic: ChannelTopic) -> ResponseId {
+        self.responses
+            .add(NewResponse {
+                phrase: Phrase::try_new(phrase).unwrap(),
+                matching: Matching::AnyCase,
+                source: Source::Message(MessageId(1)),
+                bot: None,
+                places: vec![Place::Topic(topic)],
                 added_by: MODERATOR,
             })
             .await
@@ -105,6 +120,7 @@ async fn responses_follow_their_topic_and_say_so_in_the_log_topic_of_its_new_cha
     let gg = chat.save("gg", place(ANSWERS, "rules")).await;
     let kept = chat.save("GG", place(ARCHIVE, "old rules")).await;
     chat.save("gg", place(ANSWERS, "games")).await;
+    let tips = chat.save_kept_to("tips", place(ANSWERS, "Rules")).await;
 
     chat.moved(place(ANSWERS, "RULES"), place(ARCHIVE, "old rules"))
         .await;
@@ -117,7 +133,7 @@ async fn responses_follow_their_topic_and_say_so_in_the_log_topic_of_its_new_cha
                 topic: TopicName::try_new("chessters - log").unwrap(),
             },
             format!(
-                "The topic {SITE}/#narrow/channel/7/topic/RULES moved to {SITE}/#narrow/channel/8/topic/old.20rules:\n- `{help}` `help` moved with it.\n- `{rules}` `rules` moved with it.\n- `{gg}` was dropped, because response `{kept}` already answers its phrase there."
+                "The topic {SITE}/#narrow/channel/7/topic/RULES moved to {SITE}/#narrow/channel/8/topic/old.20rules:\n- `{help}` `help` moved with it.\n- `{rules}` `rules` moved with it.\n- `{tips}` `tips` moved with it.\n- `{gg}` was dropped, because response `{kept}` already answers its phrase there."
             )
         )]
     );

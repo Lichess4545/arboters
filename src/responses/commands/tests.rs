@@ -407,6 +407,51 @@ async fn a_bot_tagged_by_its_name_alone_answers(pool: PgPool) {
 }
 
 #[sqlx::test]
+async fn a_response_kept_to_places_says_where_it_answers(pool: PgPool) {
+    let bot = Bot::start(pool);
+
+    let reply = bot
+        .moderator_says(&format!(
+            r#"response add "gg" {} in #**chess** {SITE}/#narrow/channel/7-chess/topic/the.20openings"#,
+            link_to(GOOD_GAME)
+        ))
+        .await;
+    let listed = bot.moderator_says("response list").await;
+
+    let saved = bot.saved().await;
+    let only_in = format!(
+        ", only in {SITE}/#narrow/channel/7, {SITE}/#narrow/channel/7/topic/the.20openings"
+    );
+    assert_eq!(
+        reply,
+        format!(
+            "Response `{}` answers `gg` with `Good game!`{only_in}.",
+            saved[0].id
+        )
+    );
+    assert_eq!(
+        listed,
+        format!(
+            "Saved responses:\n- `{}` `gg`: {SITE}/#narrow/id/1234{only_in}",
+            saved[0].id
+        )
+    );
+    assert_eq!(bot.chat.subscribed(), [CHESS, CHESS]);
+}
+
+#[sqlx::test]
+async fn a_place_in_a_channel_the_bot_cannot_find_or_join_is_refused(pool: PgPool) {
+    let bot = Bot::start(pool);
+
+    let reply = bot
+        .moderator_says(r#"response add "gg" #**chess>rules** in #**chess>openings** #**secret**"#)
+        .await;
+
+    assert_eq!(bot.saved().await, []);
+    assert_eq!(reply, UNKNOWN_PLACE);
+}
+
+#[sqlx::test]
 async fn a_tagged_user_who_is_not_a_response_bot_is_refused(pool: PgPool) {
     let bot = Bot::start(pool);
 

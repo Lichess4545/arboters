@@ -75,7 +75,10 @@ impl<R: Responses, M: Messenger, B: ResponseBots, L: Chat> Responder<R, M, B, L>
             channel: message.channel.clone(),
             topic: message.topic.clone(),
         };
-        for responses in by_phrase(responses, &message.text).values() {
+        let allowed = responses
+            .into_iter()
+            .filter(|response| response.answers_in(message.channel_id, &message.topic));
+        for responses in by_phrase(allowed, &message.text).values() {
             self.answer_phrase(responses, &message, &topic).await;
         }
     }
@@ -219,7 +222,10 @@ struct Read<'a> {
     without_bot: usize,
 }
 
-fn by_phrase(responses: Vec<Response>, text: &MessageText) -> BTreeMap<String, Vec<Response>> {
+fn by_phrase(
+    responses: impl Iterator<Item = Response>,
+    text: &MessageText,
+) -> BTreeMap<String, Vec<Response>> {
     let mut by_phrase: BTreeMap<String, Vec<Response>> = BTreeMap::new();
     for response in responses {
         if response.phrase.appears_in(text, response.matching) {

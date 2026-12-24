@@ -10,14 +10,15 @@ use kameo::message::{Context, Message};
 use url::Url;
 
 use crate::chat::{
-    ChannelTopic, ChatUserId, FullName, IncomingMessage, MessageId, MessageText, TopicName,
+    ChannelId, ChannelTopic, ChatUserId, FullName, IncomingMessage, MessageId, MessageText,
+    TopicName,
 };
 use crate::commands::{Entry, Handling, Help, Listener, Section};
 use crate::telemetry::{actor_name, cause_of};
 
 use super::Config;
-use super::link::{LinkMistake, Linked, LinkedChannel, link_to};
-use super::model::{BotName, NewResponse, Response, ResponseId, Source};
+use super::link::{Link, LinkMistake, LinkedChannel, link_to, place_link};
+use super::model::{BotName, NewResponse, Place, Response, ResponseId, Source};
 use super::phrase::{Matching, Phrase};
 use super::shown::{code, phrase_shown, response_shown};
 use super::{Chat, ReadError, ResponseBots, Responses, ResponsesError, Tagged};
@@ -25,6 +26,7 @@ use parsing::{Mistake, parse};
 
 const PREVIEW_LENGTH: usize = 60;
 const SIGNING_IN: &str = "My response bots are still signing in to Zulip. Try again shortly.";
+const UNKNOWN_PLACE: &str = "I can't use one of the places after `in`. Its channel may not exist, or it may be a private channel that I can't join.";
 const REFUSAL: &str = "Only moderators can manage saved responses.";
 const FAILURE: &str = "Something went wrong on my side. Please try again later.";
 const CONTENTS: [Entry; 1] = [Entry {
@@ -49,7 +51,8 @@ pub struct Draft {
     pub phrase: Phrase,
     pub matching: Matching,
     pub bot: Option<BotTag>,
-    pub link: Linked,
+    pub link: Link,
+    pub places: Vec<Link>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -135,11 +138,16 @@ impl<R: Responses, L: Chat, B: ResponseBots> ResponseCommands<R, L, B> {
             Ok(read) => read,
             Err(error) => return Ok(refusal(error, unreadable(&draft.link))),
         };
+        let places = match self.join_places(&draft.places).await {
+            Ok(places) => places,
+            Err(error) => return Ok(refusal(error, UNKNOWN_PLACE)),
+        };
         let response = NewResponse {
             phrase: draft.phrase,
             matching: draft.matching,
             source,
             bot,
+            places,
             added_by: sender,
         };
         let confirmation = self.confirmation(&response, &messages);
@@ -163,9 +171,10 @@ impl<R: Responses, L: Chat, B: ResponseBots> ResponseCommands<R, L, B> {
             Source::Topic(_) => format!("any message in {}", link_to(&response.source, &self.site)),
         };
         format!(
-            "{} with {answer}{}",
+            "{} with {answer}{}{}",
             phrase_shown(&response.phrase, response.matching),
-            as_bot(response.bot.as_ref())
+            as_bot(response.bot.as_ref()),
+            self.places_shown(&response.places)
         )
     }
 
@@ -184,15 +193,30 @@ impl<R: Responses, L: Chat, B: ResponseBots> ResponseCommands<R, L, B> {
         }
     }
 
-    async fn read_source(&self, link: &Linked) -> Result<(Source, Vec<MessageText>), ReadError> {
+    async fn read_source(&self, link: &Link) -> Result<(Source, Vec<MessageText>), ReadError> {
         let source = match link {
-            Linked::Message(id) => Source::Message(*id),
-            Linked::Topic { channel, topic } => {
+            Link::Message(id) => Source::Message(*id),
+            Link::Topic { channel, topic } => {
                 Source::Topic(self.joined_topic(channel, topic).await?)
             }
+            Link::Channel(_) => return Err(ReadError::Unreadable),
         };
         let messages = source.messages(&self.chat).await?;
         Ok((source, messages))
+    }
+
+    async fn join_places(&self, places: &[Link]) -> Result<Vec<Place>, ReadError> {
+        let mut joined = Vec::new();
+        for place in places {
+            joined.push(match place {
+                Link::Channel(channel) => Place::Channel(self.joined(channel).await?),
+                Link::Topic { channel, topic } => {
+                    Place::Topic(self.joined_topic(channel, topic).await?)
+                }
+                Link::Message(_) => return Err(ReadError::Unreadable),
+            });
+        }
+        Ok(joined)
     }
 
     async fn joined_topic(
@@ -200,17 +224,31 @@ impl<R: Responses, L: Chat, B: ResponseBots> ResponseCommands<R, L, B> {
         channel: &LinkedChannel,
         topic: &TopicName,
     ) -> Result<ChannelTopic, ReadError> {
-        let channel = match channel {
-            LinkedChannel::Id(id) => {
-                self.chat.join(*id).await?;
-                *id
-            }
-            LinkedChannel::Named(name) => self.chat.join_named(name).await?,
-        };
         Ok(ChannelTopic {
-            channel,
+            channel: self.joined(channel).await?,
             name: topic.clone(),
         })
+    }
+
+    async fn joined(&self, channel: &LinkedChannel) -> Result<ChannelId, ReadError> {
+        match channel {
+            LinkedChannel::Id(id) => {
+                self.chat.join(*id).await?;
+                Ok(*id)
+            }
+            LinkedChannel::Named(name) => self.chat.join_named(name).await,
+        }
+    }
+
+    fn places_shown(&self, places: &[Place]) -> String {
+        if places.is_empty() {
+            return String::new();
+        }
+        let links: Vec<String> = places
+            .iter()
+            .map(|place| place_link(place, &self.site).to_string())
+            .collect();
+        format!(", only in {}", links.join(", "))
     }
 
     async fn replace_earlier(
@@ -257,6 +295,7 @@ impl<R: Responses, L: Chat, B: ResponseBots> ResponseCommands<R, L, B> {
              - `response add \"<phrase>\" <topic link>` answers the phrase with any one of the messages in the linked topic, like `response add \"rules\" <topic link>`.\n\
              - `response add exact \"<phrase>\" <link>` does the same, but the phrase matches only in exactly the case you type, like `response add exact \"GG\" <message link>`.\n\
              - `response add @**<bot>** \"<phrase>\" <link>` answers as one of my response bots instead of me. With `exact`, the tag goes after it.\n\
+             - `response add \"<phrase>\" <link> in <channel or topic> ...` answers only in those channels and topics, like `response add \"gg\" <message link> in #**chess** #**chess>openings**`.\n\
              - `response list` lists the saved responses, their ids, and links to their messages and topics. Add a phrase to list only its responses, like `response list \"gg\"`.\n\
              - `response remove <id>` removes a response, like `response remove 3`.\n\
              \n\
@@ -275,26 +314,28 @@ impl<R: Responses, L: Chat, B: ResponseBots> ResponseCommands<R, L, B> {
             Mistake::EmptyPhrase => "The phrase between the quotes is empty.".to_owned(),
             Mistake::Bot => "I can't tell which user that tag names. Tag the bot by choosing it from the list Zulip shows as you type its name.".to_owned(),
             Mistake::Link(LinkMistake::NotALink) => "That is not a link to a message or a topic. To copy one, open the message's menu and choose **Copy link to message**, or the topic's menu and choose **Copy link to topic**.".to_owned(),
+            Mistake::Link(LinkMistake::NotAPlace) => "The places after `in` are channels or topics, like `#**chess**` or `#**chess>openings**`, not messages.".to_owned(),
             Mistake::Link(LinkMistake::OtherSite) => format!("That link is to another site. Link to a message or a topic on {}.", self.site),
         }
     }
 
     fn line(&self, response: &Response) -> String {
         format!(
-            "- {}{}: {}",
+            "- {}{}: {}{}",
             response_shown(response),
             as_bot(response.bot.as_ref()),
-            link_to(&response.source, &self.site)
+            link_to(&response.source, &self.site),
+            self.places_shown(&response.places)
         )
     }
 }
 
-const fn unreadable(link: &Linked) -> &'static str {
+const fn unreadable(link: &Link) -> &'static str {
     match link {
-        Linked::Message(_) => {
+        Link::Message(_) => {
             "I can't read that message. It may have been deleted, or it may be in a private channel that I am not subscribed to."
         }
-        Linked::Topic { .. } => {
+        Link::Topic { .. } | Link::Channel(_) => {
             "I can't read any messages in that topic. It may be empty or renamed, or it may be in a private channel that I can't join."
         }
     }

@@ -2,7 +2,7 @@ use sqlx::{PgConnection, PgPool};
 
 use crate::chat::{ChannelId, ChannelTopic, MessageId, TopicName};
 
-use super::model::{BotName, Dropped, Followed, NewResponse, Response, ResponseId, Source};
+use super::model::{BotName, Dropped, Followed, NewResponse, Place, Response, ResponseId, Source};
 use super::phrase::{Matching, Phrase};
 use super::{Responses, ResponsesError};
 
@@ -63,6 +63,8 @@ struct StoredResponse {
     source_channel_id: Option<i64>,
     source_topic: Option<String>,
     bot_name: Option<String>,
+    place_channels: Vec<i64>,
+    place_topics: Vec<Option<String>>,
 }
 
 fn channel_from(id: i64) -> Result<ChannelId, sqlx::Error> {
@@ -92,6 +94,18 @@ impl StoredResponse {
             _ => Err(undecodable(NoSource)),
         }
     }
+
+    fn places(&mut self) -> Result<Vec<Place>, sqlx::Error> {
+        let topics = std::mem::take(&mut self.place_topics);
+        self.place_channels
+            .iter()
+            .zip(topics)
+            .map(|(&channel, topic)| match topic {
+                Some(topic) => Ok(Place::Topic(topic_from(channel, topic)?)),
+                None => Ok(Place::Channel(channel_from(channel)?)),
+            })
+            .collect()
+    }
 }
 
 impl TryFrom<StoredResponse> for Response {
@@ -100,6 +114,7 @@ impl TryFrom<StoredResponse> for Response {
     fn try_from(mut stored: StoredResponse) -> Result<Self, Self::Error> {
         Ok(Self {
             source: stored.source()?,
+            places: stored.places()?,
             bot: stored
                 .bot_name
                 .take()
@@ -110,6 +125,16 @@ impl TryFrom<StoredResponse> for Response {
             matching: stored.matching.into(),
         })
     }
+}
+
+fn stored_places(places: &[Place]) -> Result<(Vec<i64>, Vec<Option<String>>), sqlx::Error> {
+    places
+        .iter()
+        .map(|place| match place {
+            Place::Channel(channel) => Ok((stored_id(channel.0)?, None)),
+            Place::Topic(topic) => Ok((stored_id(topic.channel.0)?, Some(topic.name.to_string()))),
+        })
+        .collect()
 }
 
 async fn add_message(
@@ -166,6 +191,67 @@ async fn add_topic(
         stored_id(response.added_by.0)?,
     )
     .fetch_one(connection)
+    .await
+}
+
+async fn replace_places(
+    connection: &mut PgConnection,
+    id: i64,
+    places: &[Place],
+) -> Result<(), sqlx::Error> {
+    let (channels, topics) = stored_places(places)?;
+    sqlx::query!("DELETE FROM response_places WHERE response_id = $1", id)
+        .execute(&mut *connection)
+        .await?;
+    sqlx::query!(
+        r#"
+        INSERT INTO response_places (response_id, channel_id, topic)
+        SELECT $1, channel_id, topic FROM UNNEST($2::BIGINT[], $3::TEXT[]) AS place (channel_id, topic)
+        ON CONFLICT DO NOTHING
+        "#,
+        id,
+        &channels,
+        &topics as &[Option<String>],
+    )
+    .execute(connection)
+    .await?;
+    Ok(())
+}
+
+async fn move_places(
+    connection: &mut PgConnection,
+    from: &ChannelTopic,
+    to: &ChannelTopic,
+) -> Result<Vec<i64>, sqlx::Error> {
+    sqlx::query_scalar!(
+        r#"
+        WITH duplicates AS (
+            DELETE FROM response_places AS here
+            WHERE here.channel_id = $1 AND lower(here.topic) = lower($2)
+                AND EXISTS (
+                    SELECT FROM response_places AS there
+                    WHERE there.response_id = here.response_id
+                        AND there.channel_id = $3
+                        AND lower(there.topic) = lower($4)
+                        AND NOT (there.channel_id = $1 AND lower(there.topic) = lower($2))
+                )
+            RETURNING response_id
+        ),
+        moved AS (
+            UPDATE response_places SET channel_id = $3, topic = $4
+            WHERE channel_id = $1 AND lower(topic) = lower($2)
+                AND response_id NOT IN (SELECT response_id FROM duplicates)
+            RETURNING response_id
+        )
+        SELECT response_id AS "response_id!" FROM moved
+        UNION SELECT response_id FROM duplicates
+        "#,
+        stored_id(from.channel.0)?,
+        from.name.as_str(),
+        stored_id(to.channel.0)?,
+        to.name.as_str(),
+    )
+    .fetch_all(connection)
     .await
 }
 
@@ -229,7 +315,17 @@ async fn select(
         StoredResponse,
         r#"
         SELECT id, phrase, matching AS "matching: StoredMatching",
-            source_message_id, source_channel_id, source_topic, bot_name
+            source_message_id, source_channel_id, source_topic, bot_name,
+            ARRAY(
+                SELECT channel_id FROM response_places AS place
+                WHERE place.response_id = responses.id
+                ORDER BY channel_id, topic NULLS FIRST
+            ) AS "place_channels!",
+            ARRAY(
+                SELECT topic FROM response_places AS place
+                WHERE place.response_id = responses.id
+                ORDER BY channel_id, topic NULLS FIRST
+            ) AS "place_topics!: Vec<Option<String>>"
         FROM responses
         WHERE ($1::TEXT IS NULL OR lower(phrase) = lower($1))
             AND ($2::BIGINT[] IS NULL OR id = ANY($2))
@@ -248,11 +344,13 @@ async fn select(
 
 impl Responses for PostgresResponses {
     async fn add(&self, response: NewResponse) -> Result<ResponseId, ResponsesError> {
-        let mut connection = self.pool.acquire().await?;
+        let mut transaction = self.pool.begin().await?;
         let id = match &response.source {
-            Source::Message(message) => add_message(&mut connection, &response, *message).await?,
-            Source::Topic(topic) => add_topic(&mut connection, &response, topic).await?,
+            Source::Message(message) => add_message(&mut transaction, &response, *message).await?,
+            Source::Topic(topic) => add_topic(&mut transaction, &response, topic).await?,
         };
+        replace_places(&mut transaction, id, &response.places).await?;
+        transaction.commit().await?;
         Ok(ResponseId(id))
     }
 
@@ -274,7 +372,8 @@ impl Responses for PostgresResponses {
     ) -> Result<Followed, ResponsesError> {
         let mut transaction = self.pool.begin().await?;
         let dropped = drop_duplicates(&mut transaction, from, to).await?;
-        let moved = move_sources(&mut transaction, from, to).await?;
+        let mut moved = move_sources(&mut transaction, from, to).await?;
+        moved.extend(move_places(&mut transaction, from, to).await?);
         let moved = select(&mut transaction, None, Some(&moved)).await?;
         transaction.commit().await?;
         Ok(Followed { moved, dropped })

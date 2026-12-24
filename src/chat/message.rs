@@ -2,7 +2,7 @@ use kameo::actor::Recipient;
 use nutype::nutype;
 use serde::Deserialize;
 
-use super::conversation::{ChannelName, ChatUserId, TopicName};
+use super::conversation::{ChannelId, ChannelName, ChatUserId, TopicName};
 
 #[nutype(derive(Debug, Clone, PartialEq, Eq, Deref, Deserialize))]
 pub struct MessageText(String);
@@ -13,6 +13,7 @@ pub struct MessageId(pub u64);
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct OverheardMessage {
     pub sender: ChatUserId,
+    pub channel_id: ChannelId,
     pub channel: ChannelName,
     pub topic: TopicName,
     pub text: MessageText,

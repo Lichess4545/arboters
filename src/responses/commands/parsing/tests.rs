@@ -1,7 +1,7 @@
 use super::*;
-use crate::chat::{ChatUserId, FullName, MessageId};
+use crate::chat::{ChannelId, ChannelName, ChatUserId, FullName, MessageId, TopicName};
 use crate::commands::Help;
-use crate::responses::link::Linked;
+use crate::responses::link::{Link, LinkedChannel};
 
 const LINK: &str =
     "https://chess.zulipchat.example.com/#narrow/channel/7-chess/topic/games/near/1234";
@@ -33,7 +33,8 @@ fn add(phrase_text: &str, matching: Matching) -> Action {
         phrase: phrase(phrase_text),
         matching,
         bot: None,
-        link: Linked::Message(MessageId(1234)),
+        link: Link::Message(MessageId(1234)),
+        places: Vec::new(),
     })
 }
 
@@ -83,7 +84,8 @@ fn add_with_a_tagged_bot_before_the_phrase_answers_as_that_bot() {
         phrase: phrase("GG"),
         matching: Matching::ExactCase,
         bot: Some(BotTag::User(ChatUserId(12))),
-        link: Linked::Message(MessageId(1234)),
+        link: Link::Message(MessageId(1234)),
+        places: Vec::new(),
     });
     assert_eq!(
         command(&format!(
@@ -105,7 +107,8 @@ fn add_with_a_bot_tagged_by_name_alone_answers_as_the_bot_of_that_name() {
         phrase: phrase("GG"),
         matching: Matching::AnyCase,
         bot: Some(BotTag::Named(FullName::try_new("Tips Bot").unwrap())),
-        link: Linked::Message(MessageId(1234)),
+        link: Link::Message(MessageId(1234)),
+        places: Vec::new(),
     });
     assert_eq!(
         command(&format!(r#"response add @**Tips Bot** "GG" {LINK}"#)),
@@ -118,6 +121,48 @@ fn add_with_a_bot_tagged_by_name_alone_answers_as_the_bot_of_that_name() {
     assert_eq!(
         command(&format!(r#"response add @**** "GG" {LINK}"#)),
         Action::Mistake(Mistake::Bot)
+    );
+}
+
+#[test]
+fn add_takes_places_after_in_once_the_source_link_ends() {
+    let named = |name: &str| LinkedChannel::Named(ChannelName::try_new(name).unwrap());
+    let topic = |name: &str| TopicName::try_new(name).unwrap();
+    assert_eq!(
+        command(
+            r#"response add "gg" #**chess club>the rules** IN #**chess club** #**chess club>the openings** https://chess.zulipchat.example.com/#narrow/channel/9-lounge"#
+        ),
+        Action::Add(Draft {
+            phrase: phrase("gg"),
+            matching: Matching::AnyCase,
+            bot: None,
+            link: Link::Topic {
+                channel: named("chess club"),
+                topic: topic("the rules"),
+            },
+            places: vec![
+                Link::Channel(named("chess club")),
+                Link::Topic {
+                    channel: named("chess club"),
+                    topic: topic("the openings"),
+                },
+                Link::Channel(LinkedChannel::Id(ChannelId(9))),
+            ],
+        })
+    );
+    for text in [
+        format!(r#"response add "gg" {LINK} in"#),
+        format!(r#"response add "gg" {LINK} #**chess**"#),
+    ] {
+        assert_eq!(command(&text), Action::Mistake(Mistake::Add), "{text}");
+    }
+    assert_eq!(
+        command(&format!(r#"response add "gg" {LINK} in {LINK}"#)),
+        Action::Mistake(Mistake::Link(LinkMistake::NotAPlace))
+    );
+    assert_eq!(
+        command(r#"response add "gg" #**chess**"#),
+        Action::Mistake(Mistake::Link(LinkMistake::NotALink))
     );
 }
 

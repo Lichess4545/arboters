@@ -3,7 +3,7 @@ use url::Url;
 
 use crate::chat::{ChannelId, ChannelName, ChannelTopic, MessageId, TopicName};
 
-use super::model::Source;
+use super::model::{Place, Source};
 
 // https://zulip.com/api/construct-narrow
 const CHANNEL_OPERATOR: &str = "channel";
@@ -25,16 +25,18 @@ const UNENCODED: &AsciiSet = &NON_ALPHANUMERIC
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum LinkMistake {
     NotALink,
+    NotAPlace,
     OtherSite,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub enum Linked {
+pub enum Link {
     Message(MessageId),
     Topic {
         channel: LinkedChannel,
         topic: TopicName,
     },
+    Channel(LinkedChannel),
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -43,7 +45,7 @@ pub enum LinkedChannel {
     Named(ChannelName),
 }
 
-pub fn linked(text: &str, site: &Url) -> Result<Linked, LinkMistake> {
+pub fn linked(text: &str, site: &Url) -> Result<Link, LinkMistake> {
     let text = text.trim();
     if let Some(reference) = text
         .strip_prefix("#**")
@@ -69,6 +71,13 @@ pub fn link_to(source: &Source, site: &Url) -> Url {
     }
 }
 
+pub fn place_link(place: &Place, site: &Url) -> Url {
+    match place {
+        Place::Channel(channel) => narrow_link(&format!("{CHANNEL_OPERATOR}/{}", channel.0), site),
+        Place::Topic(topic) => topic_link(topic, site),
+    }
+}
+
 pub fn topic_link(topic: &ChannelTopic, site: &Url) -> Url {
     narrow_link(
         &format!(
@@ -86,23 +95,28 @@ fn narrow_link(terms: &str, site: &Url) -> Url {
     link
 }
 
-fn linked_reference(reference: &str) -> Result<Linked, LinkMistake> {
+fn linked_reference(reference: &str) -> Result<Link, LinkMistake> {
     if let Some(id) = reference
         .rsplit_once('@')
         .and_then(|(_, id)| id.parse().ok())
     {
-        return Ok(Linked::Message(MessageId(id)));
+        return Ok(Link::Message(MessageId(id)));
     }
-    let (channel, topic) = reference.split_once('>').ok_or(LinkMistake::NotALink)?;
-    Ok(Linked::Topic {
-        channel: LinkedChannel::Named(
-            ChannelName::try_new(channel).map_err(|_| LinkMistake::NotALink)?,
-        ),
-        topic: TopicName::try_new(topic).map_err(|_| LinkMistake::NotALink)?,
-    })
+    let named = |channel| {
+        ChannelName::try_new(channel)
+            .map(LinkedChannel::Named)
+            .map_err(|_| LinkMistake::NotALink)
+    };
+    match reference.split_once('>') {
+        Some((channel, topic)) => Ok(Link::Topic {
+            channel: named(channel)?,
+            topic: TopicName::try_new(topic).map_err(|_| LinkMistake::NotALink)?,
+        }),
+        None => Ok(Link::Channel(named(reference)?)),
+    }
 }
 
-fn linked_narrow(terms: &str) -> Result<Linked, LinkMistake> {
+fn linked_narrow(terms: &str) -> Result<Link, LinkMistake> {
     let terms: Vec<&str> = terms.split('/').collect();
     let operand = |wanted: &[&str]| {
         terms.chunks(2).find_map(|term| match term {
@@ -113,17 +127,18 @@ fn linked_narrow(terms: &str) -> Result<Linked, LinkMistake> {
     if let Some(id) = operand(&[MESSAGE_OPERATOR]) {
         return id
             .parse()
-            .map(|id| Linked::Message(MessageId(id)))
+            .map(|id| Link::Message(MessageId(id)))
             .map_err(|_| LinkMistake::NotALink);
     }
     match (
         operand(&[CHANNEL_OPERATOR, LEGACY_CHANNEL_OPERATOR]),
         operand(&[TOPIC_OPERATOR]),
     ) {
-        (Some(channel), Some(topic)) => Ok(Linked::Topic {
+        (Some(channel), Some(topic)) => Ok(Link::Topic {
             channel: linked_channel(channel)?,
             topic: TopicName::try_new(decoded(topic)?).map_err(|_| LinkMistake::NotALink)?,
         }),
+        (Some(channel), None) => Ok(Link::Channel(linked_channel(channel)?)),
         _ => Err(LinkMistake::NotALink),
     }
 }

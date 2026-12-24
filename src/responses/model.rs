@@ -2,7 +2,7 @@ use std::fmt;
 
 use nutype::nutype;
 
-use crate::chat::{ChannelTopic, ChatUserId, MessageId, MessageText};
+use crate::chat::{ChannelId, ChannelTopic, ChatUserId, MessageId, MessageText, TopicName};
 
 use super::phrase::{Matching, Phrase};
 use super::{Chat, ReadError};
@@ -49,11 +49,29 @@ impl Source {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Place {
+    Channel(ChannelId),
+    Topic(ChannelTopic),
+}
+
+impl Place {
+    fn holds(&self, channel: ChannelId, topic: &TopicName) -> bool {
+        match self {
+            Self::Channel(id) => *id == channel,
+            Self::Topic(place) => {
+                place.channel == channel && place.name.to_lowercase() == topic.to_lowercase()
+            }
+        }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct NewResponse {
     pub phrase: Phrase,
     pub matching: Matching,
     pub source: Source,
     pub bot: Option<BotName>,
+    pub places: Vec<Place>,
     pub added_by: ChatUserId,
 }
 
@@ -64,6 +82,14 @@ pub struct Response {
     pub matching: Matching,
     pub source: Source,
     pub bot: Option<BotName>,
+    pub places: Vec<Place>,
+}
+
+impl Response {
+    #[must_use]
+    pub fn answers_in(&self, channel: ChannelId, topic: &TopicName) -> bool {
+        self.places.is_empty() || self.places.iter().any(|place| place.holds(channel, topic))
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]

@@ -945,6 +945,7 @@ async fn an_ordinary_channel_message_is_overheard_and_never_handed_out_as_a_comm
         within_a_while(overheard.recv()).await,
         OverheardMessage {
             sender: ChatUserId(MEMBER),
+            channel_id: ChannelId(1),
             channel: ChannelName::try_new("chess").unwrap(),
             topic: TopicName::try_new("games").unwrap(),
             text: MessageText::new("gg everyone".to_owned()),

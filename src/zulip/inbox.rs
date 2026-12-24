@@ -588,14 +588,15 @@ async fn pass_on<M: Send + 'static>(message: M, inbox: &WeakRecipient<M>) -> Con
 fn overhear(bot: &Bot, Delivery { message, flags }: &Delivery) -> Option<OverheardMessage> {
     let Place::Stream {
         display_recipient,
+        stream_id,
         subject,
-        ..
     } = &message.place
     else {
         return None;
     };
     (message.sender_id != bot.id && !flags.contains(&Flag::Mentioned)).then(|| OverheardMessage {
         sender: message.sender_id,
+        channel_id: *stream_id,
         channel: display_recipient.clone(),
         topic: subject.clone(),
         text: MessageText::new(message.content.clone()),

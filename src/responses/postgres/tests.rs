@@ -35,6 +35,7 @@ fn new_response(phrase_text: &str, source: Source) -> NewResponse {
         matching: Matching::AnyCase,
         source,
         bot: None,
+        places: Vec::new(),
         added_by: MODERATOR,
     }
 }
@@ -223,6 +224,84 @@ async fn following_a_topic_moves_its_responses_and_drops_those_whose_phrase_is_a
             ("gg", Matching::AnyCase, topic(9, "answers")),
             ("help", Matching::AnyCase, topic(7, "help")),
             ("rules", Matching::AnyCase, topic(9, "answers")),
+        ]
+    );
+}
+
+fn kept_to(places: Vec<Place>, source: Source) -> NewResponse {
+    NewResponse {
+        places,
+        ..new_response("gg", source)
+    }
+}
+
+#[sqlx::test]
+async fn a_response_keeps_its_places_until_it_is_added_again(pool: PgPool) {
+    let responses = PostgresResponses::new(pool);
+    let first = vec![
+        Place::Topic(place(7, "openings")),
+        Place::Channel(ChannelId(8)),
+    ];
+    responses.add(kept_to(first, message(2))).await.unwrap();
+    let saved = responses.list(None).await.unwrap();
+
+    responses
+        .add(kept_to(vec![Place::Channel(ChannelId(9))], message(2)))
+        .await
+        .unwrap();
+
+    assert_eq!(
+        saved[0].places,
+        [
+            Place::Topic(place(7, "openings")),
+            Place::Channel(ChannelId(8))
+        ]
+    );
+    assert_eq!(
+        responses.list(None).await.unwrap()[0].places,
+        [Place::Channel(ChannelId(9))]
+    );
+}
+
+#[sqlx::test]
+async fn following_a_topic_moves_the_places_that_name_it_and_drops_those_already_there(
+    pool: PgPool,
+) {
+    let responses = PostgresResponses::new(pool);
+    let kept = responses
+        .add(kept_to(
+            vec![Place::Topic(place(7, "openings"))],
+            message(1),
+        ))
+        .await
+        .unwrap();
+    let both = responses
+        .add(NewResponse {
+            places: vec![
+                Place::Topic(place(7, "Openings")),
+                Place::Topic(place(9, "theory")),
+            ],
+            ..new_response("wp", message(2))
+        })
+        .await
+        .unwrap();
+
+    let followed = responses
+        .follow(&place(7, "openings"), &place(9, "theory"))
+        .await
+        .unwrap();
+
+    let ids: Vec<ResponseId> = followed.moved.iter().map(|response| response.id).collect();
+    assert_eq!(ids, [kept, both]);
+    assert_eq!(
+        followed
+            .moved
+            .iter()
+            .map(|response| response.places.clone())
+            .collect::<Vec<_>>(),
+        [
+            vec![Place::Topic(place(9, "theory"))],
+            vec![Place::Topic(place(9, "theory"))]
         ]
     );
 }

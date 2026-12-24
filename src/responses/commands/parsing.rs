@@ -4,7 +4,7 @@ use super::{Action, BotTag, Draft};
 use crate::chat::{ChatUserId, FullName};
 use crate::commands::asked_for_help;
 use crate::responses::ResponseId;
-use crate::responses::link::{LinkMistake, linked};
+use crate::responses::link::{Link, LinkMistake, linked};
 use crate::responses::phrase::{Matching, Phrase};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -66,17 +66,54 @@ fn add(text: &str, site: &Url) -> Result<Action, Mistake> {
         _ => (Matching::AnyCase, text),
     };
     let (bot, text) = tagged_bot(text)?;
-    let (inside, link) = quoted(text).ok_or(Mistake::Add)?;
+    let (inside, rest) = quoted(text).ok_or(Mistake::Add)?;
     let phrase = phrase(inside)?;
-    if link.is_empty() {
-        return Err(Mistake::Add);
-    }
+    let (link, rest) = next_link(rest).ok_or(Mistake::Add)?;
     Ok(Action::Add(Draft {
         phrase,
         matching,
         bot,
-        link: linked(link, site).map_err(Mistake::Link)?,
+        link: source(link, site)?,
+        places: places(rest, site)?,
     }))
+}
+
+fn source(text: &str, site: &Url) -> Result<Link, Mistake> {
+    match linked(text, site).map_err(Mistake::Link)? {
+        Link::Channel(_) => Err(Mistake::Link(LinkMistake::NotALink)),
+        link => Ok(link),
+    }
+}
+
+fn place(text: &str, site: &Url) -> Result<Link, Mistake> {
+    match linked(text, site).map_err(Mistake::Link)? {
+        Link::Message(_) => Err(Mistake::Link(LinkMistake::NotAPlace)),
+        link => Ok(link),
+    }
+}
+
+fn places(text: &str, site: &Url) -> Result<Vec<Link>, Mistake> {
+    let mut places = Vec::new();
+    let mut rest = match first_word(text) {
+        ("", _) => return Ok(places),
+        (word, rest) if word.eq_ignore_ascii_case("in") && !rest.is_empty() => rest,
+        _ => return Err(Mistake::Add),
+    };
+    while let Some((link, after)) = next_link(rest) {
+        places.push(place(link, site)?);
+        rest = after;
+    }
+    Ok(places)
+}
+
+fn next_link(text: &str) -> Option<(&str, &str)> {
+    let text = text.trim_start();
+    let end = match text.strip_prefix("#**") {
+        Some(reference) => reference.find("**")? + "#****".len(),
+        None => text.find(char::is_whitespace).unwrap_or(text.len()),
+    };
+    let (link, rest) = text.split_at_checked(end)?;
+    (!link.is_empty()).then(|| (link, rest.trim_start()))
 }
 
 fn tagged_bot(text: &str) -> Result<(Option<BotTag>, &str), Mistake> {
