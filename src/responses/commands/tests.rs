@@ -1,15 +1,14 @@
-use std::collections::BTreeMap;
 use std::sync::atomic::{AtomicU64, Ordering};
 
 use sqlx::PgPool;
 
 use super::*;
 use crate::chat::{
-    ChannelName, ChatUserId, CommandText, Conversation, FullName, MessageText, Revision, Role,
-    TopicName,
+    ChannelName, ChatUserId, CommandText, Conversation, FullName, Revision, Role, TopicName,
 };
 use crate::commands::UNRECOGNIZED;
 use crate::responses::PostgresResponses;
+use crate::responses::testing::KnownChat;
 use crate::testing::{StartedCommands, commands};
 
 const MEMBER: ChatUserId = ChatUserId(10);
@@ -18,20 +17,6 @@ const SITE: &str = "https://chess.zulipchat.example.com";
 const GOOD_GAME: MessageId = MessageId(1234);
 const WELL_PLAYED: MessageId = MessageId(1235);
 const HIDDEN: MessageId = MessageId(999);
-
-#[derive(Debug)]
-struct KnownMessages(BTreeMap<MessageId, &'static str>);
-
-impl MessageReader for KnownMessages {
-    fn read(&self, id: MessageId) -> impl Future<Output = Result<MessageText, ReadError>> + Send {
-        std::future::ready(
-            self.0
-                .get(&id)
-                .map(|text| MessageText::new((*text).to_owned()))
-                .ok_or(ReadError::Unreadable),
-        )
-    }
-}
 
 struct Bot {
     commands: StartedCommands,
@@ -57,10 +42,9 @@ fn games_topic() -> Conversation {
 impl Bot {
     fn start(pool: PgPool) -> Self {
         let responses = PostgresResponses::new(pool.clone());
-        let messages = KnownMessages(BTreeMap::from([
-            (GOOD_GAME, "Good game!"),
-            (WELL_PLAYED, "Well played!\n\nSee you next round."),
-        ]));
+        let messages = KnownChat::default();
+        messages.message(GOOD_GAME, "Good game!");
+        messages.message(WELL_PLAYED, "Well played!\n\nSee you next round.");
         let (_, listener) = ResponseCommands::new(
             responses.clone(),
             messages,
@@ -147,7 +131,7 @@ async fn a_moderator_adds_a_response_from_a_message_link(pool: PgPool) {
     assert_eq!(saved.len(), 1);
     assert_eq!(saved[0].phrase.as_str(), "GG");
     assert_eq!(saved[0].matching, Matching::AnyCase);
-    assert_eq!(saved[0].markdown.as_str(), "Good game!");
+    assert_eq!(saved[0].source, Source::Message(GOOD_GAME));
     assert_eq!(
         reply,
         format!("Response `{}` answers `GG` with `Good game!`.", saved[0].id)
@@ -214,7 +198,7 @@ async fn a_moderator_adds_a_response_from_a_link_zulip_formatted_while_pasting(p
     )
     .await;
 
-    assert_eq!(bot.saved().await[0].markdown.as_str(), "Good game!");
+    assert_eq!(bot.saved().await[0].source, Source::Message(GOOD_GAME));
 }
 
 #[sqlx::test]
@@ -241,7 +225,7 @@ async fn an_edited_add_replaces_the_response_its_earlier_version_added(pool: PgP
 }
 
 #[sqlx::test]
-async fn a_moderator_lists_responses_with_their_ids_phrases_and_previews(pool: PgPool) {
+async fn a_moderator_lists_responses_with_their_ids_phrases_and_links(pool: PgPool) {
     let bot = Bot::start(pool);
     bot.moderator_says(&format!(r#"response add "gg" {}"#, link_to(GOOD_GAME)))
         .await;
@@ -266,14 +250,14 @@ async fn a_moderator_lists_responses_with_their_ids_phrases_and_previews(pool: P
     assert_eq!(
         everything,
         format!(
-            "Saved responses:\n- `{}` `gg`: `Good game!`\n- `{}` `GG` (exact case): `Well played!\u{2026}`\n- `{}` `wp`: `Well played!\u{2026}`",
+            "Saved responses:\n- `{}` `gg`: {SITE}/#narrow/id/1234\n- `{}` `GG` (exact case): {SITE}/#narrow/id/1235\n- `{}` `wp`: {SITE}/#narrow/id/1235",
             ids[0], ids[1], ids[2]
         )
     );
     assert_eq!(
         one_phrase,
         format!(
-            "Saved responses:\n- `{}` `gg`: `Good game!`\n- `{}` `GG` (exact case): `Well played!\u{2026}`",
+            "Saved responses:\n- `{}` `gg`: {SITE}/#narrow/id/1234\n- `{}` `GG` (exact case): {SITE}/#narrow/id/1235",
             ids[0], ids[1]
         )
     );

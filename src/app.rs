@@ -58,7 +58,7 @@ pub async fn run(config: Config) -> anyhow::Result<()> {
         start_subscription_commands(&config, &subscriptions, &active_leagues);
     let (scheduler, scheduling_listener) = Scheduling::prepare();
     let (registering, registrations_listener) = Registering::start(&pool, &active_leagues);
-    let (response_commands, responses_listener) = start_response_commands(&config, &http, &pool);
+    let (responding, responses_listener) = Responding::prepare(&config, &http, &pool);
     let (link_commands, link_listener) = start_link_commands(&config, &pool);
     let (ruling, rules_listener) = Ruling::start(&pool, &active_leagues);
     let (health_check, health) = start_health(&config, &http, &pool, heltour.clone(), &lichess_api);
@@ -76,13 +76,7 @@ pub async fn run(config: Config) -> anyhow::Result<()> {
             rules_listener,
         ],
     );
-    let responding = Responding::start(
-        response_commands,
-        &conversations,
-        &config,
-        &pool,
-        &messenger,
-    );
+    let responding = Responding::start(responding, &conversations, &config, &messenger);
     let accounts = accounts::Linking::new(PostgresAccounts::new(pool.clone()), heltour.clone());
     let joins = (&heltour, &pool, &active_leagues);
     let linking = Linking::start(link_commands, &accounts, joins, &messenger, &conversations);
@@ -197,23 +191,6 @@ fn start_subscription_commands(
         subscriptions.clone(),
         config.lichess.base_url.clone(),
         active_leagues.subscribe(),
-    )
-    .listen()
-}
-
-fn start_response_commands(
-    config: &Config,
-    http: &reqwest::Client,
-    pool: &PgPool,
-) -> (
-    ActorRef<ResponseCommands<PostgresResponses, ZulipMessageReader>>,
-    Listener,
-) {
-    ResponseCommands::new(
-        PostgresResponses::new(pool.clone()),
-        ZulipMessageReader::new(http.clone(), &config.zulip),
-        config.zulip.site.clone(),
-        &config.responses,
     )
     .listen()
 }
@@ -575,21 +552,55 @@ impl Scheduling {
 
 struct Responding {
     commands: ActorRef<ResponseCommands<PostgresResponses, ZulipMessageReader>>,
-    responder: ActorRef<Responder<PostgresResponses, ZulipMessenger>>,
+    responder: ActorRef<Responder<PostgresResponses, ZulipMessenger, ZulipMessageReader>>,
+}
+
+struct PreparedResponding {
+    commands: ActorRef<ResponseCommands<PostgresResponses, ZulipMessageReader>>,
+    responses: PostgresResponses,
+    chat: ZulipMessageReader,
 }
 
 impl Responding {
+    fn prepare(
+        config: &Config,
+        http: &reqwest::Client,
+        pool: &PgPool,
+    ) -> (PreparedResponding, Listener) {
+        let responses = PostgresResponses::new(pool.clone());
+        let chat = ZulipMessageReader::new(http.clone(), &config.zulip);
+        let (commands, listener) = ResponseCommands::new(
+            responses.clone(),
+            chat.clone(),
+            config.zulip.site.clone(),
+            &config.responses,
+        )
+        .listen();
+        let prepared = PreparedResponding {
+            commands,
+            responses,
+            chat,
+        };
+        (prepared, listener)
+    }
+
     fn start(
-        commands: ActorRef<ResponseCommands<PostgresResponses, ZulipMessageReader>>,
+        prepared: PreparedResponding,
         conversations: &Conversations,
         config: &Config,
-        pool: &PgPool,
         messenger: &ZulipMessenger,
     ) -> Self {
+        let PreparedResponding {
+            commands,
+            responses,
+            chat,
+        } = prepared;
         let responder = Responder::spawn((
             Responder::new(
-                PostgresResponses::new(pool.clone()),
+                responses,
                 messenger.clone(),
+                chat,
+                config.zulip.site.clone(),
                 &config.responses,
                 StdRng::from_os_rng(),
             ),

@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "\n            SELECT id, phrase, matching AS \"matching: StoredMatching\", markdown\n            FROM responses\n            WHERE $1::TEXT IS NULL OR lower(phrase) = lower($1)\n            ORDER BY lower(phrase), id\n            ",
+  "query": "\n        SELECT id, phrase, matching AS \"matching: StoredMatching\",\n            source_message_id\n        FROM responses\n        WHERE $1::TEXT IS NULL OR lower(phrase) = lower($1)\n        ORDER BY lower(phrase), id\n        ",
   "describe": {
     "columns": [
       {
@@ -48,12 +48,12 @@
       },
       {
         "ordinal": 3,
-        "name": "markdown",
-        "type_info": "Text",
+        "name": "source_message_id",
+        "type_info": "Int8",
         "origin": {
           "Table": {
             "table": "responses",
-            "name": "markdown"
+            "name": "source_message_id"
           }
         }
       }
@@ -70,5 +70,5 @@
       false
     ]
   },
-  "hash": "395302d4e405165e19efe1c35eda0b759e82570fa6e2872db8b0411885b9ed82"
+  "hash": "a8710041681ef761435a67baa6edcfc1806ac6a9038003b861bb10250aa0f73c"
 }

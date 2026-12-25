@@ -9,15 +9,16 @@ use kameo::actor::{ActorRef, Spawn};
 use kameo::message::{Context, Message};
 use url::Url;
 
-use crate::chat::{ChatUserId, IncomingMessage, MessageId};
+use crate::chat::{ChatUserId, IncomingMessage, MessageId, MessageText};
 use crate::commands::{Entry, Handling, Help, Listener, Section};
 use crate::telemetry::{actor_name, cause_of};
 
 use super::Config;
-use super::link::LinkMistake;
-use super::model::{NewResponse, Response, ResponseId};
+use super::link::{LinkMistake, Linked, link_to};
+use super::model::{NewResponse, Response, ResponseId, Source};
 use super::phrase::{Matching, Phrase};
-use super::{MessageReader, ReadError, Responses, ResponsesError};
+use super::shown::{code, phrase_shown, response_shown};
+use super::{Chat, ReadError, Responses, ResponsesError};
 use parsing::{Mistake, parse};
 
 const PREVIEW_LENGTH: usize = 60;
@@ -33,15 +34,18 @@ const CONTENTS: [Entry; 1] = [Entry {
 pub enum Action {
     Help(Help<()>),
     ResponseHelp,
-    Add {
-        phrase: Phrase,
-        matching: Matching,
-        source: MessageId,
-    },
+    Add(Draft),
     List(Option<Phrase>),
     Remove(ResponseId),
     Mistake(Mistake),
     Refused,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Draft {
+    pub phrase: Phrase,
+    pub matching: Matching,
+    pub link: Linked,
 }
 
 #[derive(Debug)]
@@ -69,18 +73,18 @@ impl ResponseCommand {
 #[derive(Debug)]
 pub struct ResponseCommands<R, L> {
     responses: R,
-    reader: L,
+    chat: L,
     site: Url,
     cooldown: Duration,
     added_by: HashMap<MessageId, ResponseId>,
 }
 
-impl<R: Responses, L: MessageReader> ResponseCommands<R, L> {
+impl<R: Responses, L: Chat> ResponseCommands<R, L> {
     #[must_use]
-    pub fn new(responses: R, reader: L, site: Url, config: &Config) -> Self {
+    pub fn new(responses: R, chat: L, site: Url, config: &Config) -> Self {
         Self {
             responses,
-            reader,
+            chat,
             site,
             cooldown: config.cooldown,
             added_by: HashMap::new(),
@@ -91,14 +95,7 @@ impl<R: Responses, L: MessageReader> ResponseCommands<R, L> {
         let outcome = match command.action {
             Action::Help(Help::Contents) => return Handling::Contents(&CONTENTS),
             Action::Help(Help::Page(())) | Action::ResponseHelp => Ok(self.help()),
-            Action::Add {
-                phrase,
-                matching,
-                source,
-            } => {
-                self.add(phrase, matching, source, command.sender, command.message)
-                    .await
-            }
+            Action::Add(draft) => self.add(draft, command.sender, command.message).await,
             Action::List(phrase) => self.list(phrase.as_ref()).await,
             Action::Remove(id) => self.remove(id).await,
             Action::Mistake(mistake) => Ok(self.explain(mistake)),
@@ -112,46 +109,51 @@ impl<R: Responses, L: MessageReader> ResponseCommands<R, L> {
 
     async fn add(
         &mut self,
-        phrase: Phrase,
-        matching: Matching,
-        source: MessageId,
+        draft: Draft,
         sender: ChatUserId,
         message: MessageId,
     ) -> Result<String, ResponsesError> {
-        let markdown = match self.reader.read(source).await {
-            Ok(markdown) => markdown,
-            Err(ReadError::Unreadable) => {
-                return Ok("I can't read that message. It may have been deleted, or it may be in a private channel that I am not subscribed to.".to_owned());
-            }
-            Err(ReadError::Failed(cause)) => {
-                tracing::warn!(error = %cause, error.cause = cause_of(&*cause), zulip_message_id = source.0, "could not read a linked message");
-                return Ok(FAILURE.to_owned());
-            }
+        let (source, messages) = match self.read_source(&draft.link).await {
+            Ok(read) => read,
+            Err(error) => return Ok(refusal(error, unreadable(&draft.link))),
         };
-        let preview = preview(&markdown);
-        let id = self
-            .responses
-            .add(NewResponse {
-                phrase: phrase.clone(),
-                matching,
-                markdown,
-                source,
-                added_by: sender,
-            })
-            .await?;
-        let replaced = match self.added_by.insert(message, id) {
+        let response = NewResponse {
+            phrase: draft.phrase,
+            matching: draft.matching,
+            source,
+            added_by: sender,
+        };
+        let confirmation = confirmation(&response, &messages);
+        let id = self.responses.add(response).await?;
+        let replacement = self
+            .replace_earlier(message, id)
+            .await?
+            .map(|earlier| format!(" It replaces response `{earlier}`."))
+            .unwrap_or_default();
+        Ok(format!(
+            "Response `{id}` answers {confirmation}.{replacement}"
+        ))
+    }
+
+    async fn read_source(&self, link: &Linked) -> Result<(Source, Vec<MessageText>), ReadError> {
+        let source = match link {
+            Linked::Message(id) => Source::Message(*id),
+        };
+        let messages = source.messages(&self.chat).await?;
+        Ok((source, messages))
+    }
+
+    async fn replace_earlier(
+        &mut self,
+        message: MessageId,
+        id: ResponseId,
+    ) -> Result<Option<ResponseId>, ResponsesError> {
+        Ok(match self.added_by.insert(message, id) {
             Some(earlier) if earlier != id => {
                 self.responses.remove(earlier).await?.then_some(earlier)
             }
             _ => None,
-        };
-        let replacement = replaced
-            .map(|earlier| format!(" It replaces response `{earlier}`."))
-            .unwrap_or_default();
-        Ok(format!(
-            "Response `{id}` answers {} with {preview}.{replacement}",
-            phrase_shown(&phrase, matching)
-        ))
+        })
     }
 
     async fn list(&self, phrase: Option<&Phrase>) -> Result<String, ResponsesError> {
@@ -162,7 +164,10 @@ impl<R: Responses, L: MessageReader> ResponseCommands<R, L> {
                 |phrase| format!("There are no saved responses to {}.", code(phrase)),
             ));
         }
-        let lines: Vec<String> = responses.iter().map(line).collect();
+        let lines: Vec<String> = responses
+            .iter()
+            .map(|response| self.line(response))
+            .collect();
         Ok(format!("Saved responses:\n{}", lines.join("\n")))
     }
 
@@ -178,12 +183,12 @@ impl<R: Responses, L: MessageReader> ResponseCommands<R, L> {
         format!(
             "**Responses**\n\
              Save responses to phrases: when a saved phrase appears in a channel message, I answer in the same topic with one of its responses, chosen at random.\n\
-             - `response add \"<phrase>\" <message link>` saves a copy of the linked message as a response to the phrase, like `response add \"gg\" <message link>`.\n\
+             - `response add \"<phrase>\" <message link>` answers the phrase with the linked message, like `response add \"gg\" <message link>`.\n\
              - `response add exact \"<phrase>\" <message link>` does the same, but the phrase matches only in exactly the case you type, like `response add exact \"GG\" <message link>`.\n\
-             - `response list` lists the saved responses and their ids. Add a phrase to list only its responses, like `response list \"gg\"`.\n\
+             - `response list` lists the saved responses, their ids, and links to their messages. Add a phrase to list only its responses, like `response list \"gg\"`.\n\
              - `response remove <id>` removes a response, like `response remove 3`.\n\
              \n\
-             A phrase matches whole words, in any case unless it was added with `exact`. Later edits to a linked message do not change its copy. After I answer a phrase in a topic, I wait {} before I answer it there again.",
+             A phrase matches whole words, in any case unless it was added with `exact`. I read the linked messages each time I answer, so edits and deletions count right away. After I answer a phrase in a topic, I wait {} before I answer it there again.",
             humantime::format_duration(self.cooldown)
         )
     }
@@ -195,30 +200,49 @@ impl<R: Responses, L: MessageReader> ResponseCommands<R, L> {
             Mistake::List => "Use `response list`, or `response list \"<phrase>\"` for the responses to one phrase.".to_owned(),
             Mistake::Remove => "Use `response remove <id>`. `response list` shows the ids.".to_owned(),
             Mistake::EmptyPhrase => "The phrase between the quotes is empty.".to_owned(),
-            Mistake::Link(LinkMistake::NotAMessageLink) => "That is not a link to a message. To copy one, open the message's menu and choose **Copy link to message**.".to_owned(),
+            Mistake::Link(LinkMistake::NotALink) => "That is not a link to a message. To copy one, open the message's menu and choose **Copy link to message**.".to_owned(),
             Mistake::Link(LinkMistake::OtherSite) => format!("That link is to another site. Link to a message on {}.", self.site),
+        }
+    }
+
+    fn line(&self, response: &Response) -> String {
+        format!(
+            "- {}: {}",
+            response_shown(response),
+            link_to(&response.source, &self.site)
+        )
+    }
+}
+
+fn confirmation(response: &NewResponse, messages: &[MessageText]) -> String {
+    let answer = match &response.source {
+        Source::Message(_) => messages
+            .first()
+            .map(|markdown| preview(markdown))
+            .unwrap_or_default(),
+    };
+    format!(
+        "{} with {answer}",
+        phrase_shown(&response.phrase, response.matching)
+    )
+}
+
+const fn unreadable(link: &Linked) -> &'static str {
+    match link {
+        Linked::Message(_) => {
+            "I can't read that message. It may have been deleted, or it may be in a private channel that I am not subscribed to."
         }
     }
 }
 
-fn line(response: &Response) -> String {
-    format!(
-        "- `{}` {}: {}",
-        response.id,
-        phrase_shown(&response.phrase, response.matching),
-        preview(&response.markdown)
-    )
-}
-
-fn phrase_shown(phrase: &Phrase, matching: Matching) -> String {
-    match matching {
-        Matching::AnyCase => code(phrase),
-        Matching::ExactCase => format!("{} (exact case)", code(phrase)),
+fn refusal(error: ReadError, unreadable: &str) -> String {
+    match error {
+        ReadError::Unreadable => unreadable.to_owned(),
+        ReadError::Failed(cause) => {
+            tracing::warn!(error = %cause, error.cause = cause_of(&*cause), "could not read a linked message");
+            FAILURE.to_owned()
+        }
     }
-}
-
-fn code(text: &str) -> String {
-    format!("`{}`", text.replace('`', "'"))
 }
 
 fn preview(markdown: &str) -> String {
@@ -234,7 +258,7 @@ fn preview(markdown: &str) -> String {
     code(&shown)
 }
 
-impl<R: Responses, L: MessageReader> ResponseCommands<R, L> {
+impl<R: Responses, L: Chat> ResponseCommands<R, L> {
     pub fn listen(self) -> (ActorRef<Self>, Listener) {
         let site = self.site.clone();
         let response_commands = Self::spawn(self);
@@ -250,7 +274,7 @@ impl<R: Responses, L: MessageReader> ResponseCommands<R, L> {
     }
 }
 
-impl<R: Responses, L: MessageReader> Actor for ResponseCommands<R, L> {
+impl<R: Responses, L: Chat> Actor for ResponseCommands<R, L> {
     type Args = Self;
     type Error = Infallible;
 
@@ -266,7 +290,7 @@ impl<R: Responses, L: MessageReader> Actor for ResponseCommands<R, L> {
     }
 }
 
-impl<R: Responses, L: MessageReader> Message<ResponseCommand> for ResponseCommands<R, L> {
+impl<R: Responses, L: Chat> Message<ResponseCommand> for ResponseCommands<R, L> {
     type Reply = Handling;
 
     async fn handle(

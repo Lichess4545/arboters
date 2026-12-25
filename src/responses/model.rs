@@ -3,6 +3,7 @@ use std::fmt;
 use crate::chat::{ChatUserId, MessageId, MessageText};
 
 use super::phrase::{Matching, Phrase};
+use super::{Chat, ReadError};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct ResponseId(pub i64);
@@ -14,11 +15,24 @@ impl fmt::Display for ResponseId {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Source {
+    Message(MessageId),
+}
+
+impl Source {
+    pub async fn messages(&self, chat: &impl Chat) -> Result<Vec<MessageText>, ReadError> {
+        let messages = match self {
+            Self::Message(id) => vec![chat.read(*id).await?],
+        };
+        Ok(messages)
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct NewResponse {
     pub phrase: Phrase,
     pub matching: Matching,
-    pub markdown: MessageText,
-    pub source: MessageId,
+    pub source: Source,
     pub added_by: ChatUserId,
 }
 
@@ -27,5 +41,5 @@ pub struct Response {
     pub id: ResponseId,
     pub phrase: Phrase,
     pub matching: Matching,
-    pub markdown: MessageText,
+    pub source: Source,
 }

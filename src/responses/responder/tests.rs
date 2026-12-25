@@ -9,8 +9,12 @@ use sqlx::PgPool;
 
 use super::*;
 use crate::chat::{ChannelName, ChatUserId, DeliveryError, MessageId, MessageText, TopicName};
-use crate::responses::{Matching, NewResponse, Phrase, PostgresResponses};
+use crate::responses::PostgresResponses;
+use crate::responses::model::{NewResponse, Source};
+use crate::responses::phrase::{Matching, Phrase};
+use crate::responses::testing::KnownChat;
 
+const SITE: &str = "https://chess.zulipchat.example.com";
 const MEMBER: ChatUserId = ChatUserId(10);
 const MODERATOR: ChatUserId = ChatUserId(11);
 
@@ -61,9 +65,10 @@ impl Message<Overhear> for FakeInbox {
 }
 
 struct Chat {
-    responder: ActorRef<Responder<PostgresResponses, RecordingMessenger>>,
+    responder: ActorRef<Responder<PostgresResponses, RecordingMessenger, KnownChat>>,
     responses: PostgresResponses,
     messenger: RecordingMessenger,
+    known: KnownChat,
 }
 
 fn topic(channel: &str, topic: &str) -> Conversation {
@@ -77,12 +82,18 @@ impl Chat {
     fn start(pool: PgPool, cooldown: Duration) -> Self {
         let responses = PostgresResponses::new(pool);
         let messenger = RecordingMessenger::default();
+        let known = KnownChat::default();
         let inbox = FakeInbox::spawn(FakeInbox);
         let responder = Responder::spawn((
             Responder::new(
                 responses.clone(),
                 messenger.clone(),
-                &Config { cooldown },
+                known.clone(),
+                Url::parse(SITE).unwrap(),
+                &Config {
+                    cooldown,
+                    ..Config::default()
+                },
                 StdRng::seed_from_u64(4545),
             ),
             inbox.recipient(),
@@ -91,26 +102,40 @@ impl Chat {
             responder,
             responses,
             messenger,
+            known,
         }
     }
 
-    async fn save(&self, phrase: &str, source: u64, markdown: &str) {
-        self.save_matching(phrase, Matching::AnyCase, source, markdown)
-            .await;
+    async fn save(&self, phrase: &str, message: u64, markdown: &str) {
+        self.known.message(MessageId(message), markdown);
+        self.save_linked(phrase, message).await;
     }
 
-    async fn save_exact(&self, phrase: &str, source: u64, markdown: &str) {
-        self.save_matching(phrase, Matching::ExactCase, source, markdown)
-            .await;
+    async fn save_exact(&self, phrase: &str, message: u64, markdown: &str) {
+        self.known.message(MessageId(message), markdown);
+        self.register(
+            phrase,
+            Matching::ExactCase,
+            Source::Message(MessageId(message)),
+        )
+        .await;
     }
 
-    async fn save_matching(&self, phrase: &str, matching: Matching, source: u64, markdown: &str) {
+    async fn save_linked(&self, phrase: &str, message: u64) {
+        self.register(
+            phrase,
+            Matching::AnyCase,
+            Source::Message(MessageId(message)),
+        )
+        .await;
+    }
+
+    async fn register(&self, phrase: &str, matching: Matching, source: Source) {
         self.responses
             .add(NewResponse {
                 phrase: Phrase::try_new(phrase).unwrap(),
                 matching,
-                markdown: MessageText::new(markdown.to_owned()),
-                source: MessageId(source),
+                source,
                 added_by: MODERATOR,
             })
             .await
@@ -194,6 +219,48 @@ async fn a_phrase_with_several_responses_is_answered_with_any_of_them(pool: PgPo
     let answers: BTreeSet<&str> = replies.iter().map(|(_, text)| text.as_str()).collect();
     assert_eq!(replies.len(), 20);
     assert_eq!(answers, BTreeSet::from(["Good game!", "Well played!"]));
+}
+
+#[sqlx::test]
+async fn a_response_is_read_when_its_phrase_fires(pool: PgPool) {
+    let chat = Chat::start(pool, Duration::ZERO);
+    chat.save("gg", 1, "Good game!").await;
+
+    chat.known.message(MessageId(1), "Good game, everyone!");
+    chat.say("chess", "games", "gg").await;
+
+    assert_eq!(
+        chat.replies(),
+        [(topic("chess", "games"), "Good game, everyone!".to_owned())]
+    );
+}
+
+#[sqlx::test]
+async fn a_message_that_cannot_be_read_is_left_out_and_reported_once(pool: PgPool) {
+    let chat = Chat::start(pool, Duration::ZERO);
+    chat.save_linked("gg", 404).await;
+    chat.save("gg", 1, "Good game!").await;
+    let deleted = chat.responses.list(None).await.unwrap()[0].id;
+
+    for _ in 0..3 {
+        chat.say("chess", "games", "gg").await;
+    }
+
+    let good_game = (topic("chess", "games"), "Good game!".to_owned());
+    assert_eq!(
+        chat.replies(),
+        [
+            (
+                topic("chess", "chessters - log"),
+                format!(
+                    "Response `{deleted}` `gg` has nothing I can read at {SITE}/#narrow/id/404, so it is left out. Its message may have been deleted. Add it again with a new link."
+                )
+            ),
+            good_game.clone(),
+            good_game.clone(),
+            good_game,
+        ]
+    );
 }
 
 #[sqlx::test]

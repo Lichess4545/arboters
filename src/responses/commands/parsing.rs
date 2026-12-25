@@ -1,9 +1,9 @@
 use url::Url;
 
-use super::Action;
+use super::{Action, Draft};
 use crate::commands::asked_for_help;
 use crate::responses::ResponseId;
-use crate::responses::link::{LinkMistake, linked_message};
+use crate::responses::link::{LinkMistake, linked};
 use crate::responses::phrase::{Matching, Phrase};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -68,11 +68,11 @@ fn add(text: &str, site: &Url) -> Result<Action, Mistake> {
     if link.is_empty() {
         return Err(Mistake::Add);
     }
-    Ok(Action::Add {
+    Ok(Action::Add(Draft {
         phrase,
         matching,
-        source: linked_message(link, site).map_err(Mistake::Link)?,
-    })
+        link: linked(link, site).map_err(Mistake::Link)?,
+    }))
 }
 
 fn quoted(text: &str) -> Option<(&str, &str)> {

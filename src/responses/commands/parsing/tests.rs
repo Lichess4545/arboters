@@ -1,6 +1,7 @@
 use super::*;
 use crate::chat::MessageId;
 use crate::commands::Help;
+use crate::responses::link::Linked;
 
 const LINK: &str =
     "https://chess.zulipchat.example.com/#narrow/channel/7-chess/topic/games/near/1234";
@@ -28,11 +29,11 @@ fn only_help_and_response_commands_are_recognized() {
 }
 
 fn add(phrase_text: &str, matching: Matching) -> Action {
-    Action::Add {
+    Action::Add(Draft {
         phrase: phrase(phrase_text),
         matching,
-        source: MessageId(1234),
-    }
+        link: Linked::Message(MessageId(1234)),
+    })
 }
 
 #[test]
@@ -103,7 +104,7 @@ fn add_reports_what_is_wrong_with_the_link() {
     );
     assert_eq!(
         command(r#"response add "gg" lichess.org"#),
-        Action::Mistake(Mistake::Link(LinkMistake::NotAMessageLink))
+        Action::Mistake(Mistake::Link(LinkMistake::NotALink))
     );
 }
 

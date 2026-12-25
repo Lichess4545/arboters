@@ -6,7 +6,7 @@ pub fn describe() {
     describe_counter!(
         RESPONSES,
         Unit::Count,
-        "Phrases overheard that have a response, by whether the response was posted, cooling down, or failed to post"
+        "Phrases overheard that have a response, by whether the response was posted, cooling down, unreadable, or failed to post"
     );
 }
 
@@ -16,6 +16,10 @@ pub(super) fn posted() {
 
 pub(super) fn cooling_down() {
     response("cooling_down");
+}
+
+pub(super) fn unreadable() {
+    response("unreadable");
 }
 
 pub(super) fn failed() {

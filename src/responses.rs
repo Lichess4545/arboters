@@ -11,13 +11,17 @@ mod model;
 mod phrase;
 mod postgres;
 mod responder;
+mod shown;
+#[cfg(test)]
+mod testing;
 
 pub use commands::ResponseCommands;
 pub use config::Config;
-pub use model::{NewResponse, Response, ResponseId};
 pub use phrase::{Matching, Phrase, PhraseError};
 pub use postgres::PostgresResponses;
 pub use responder::Responder;
+
+use model::{NewResponse, Response, ResponseId};
 
 #[derive(Debug, thiserror::Error)]
 #[error("responses query failed")]
@@ -39,13 +43,13 @@ pub trait Responses: Clone + Send + Sync + 'static {
 
 #[derive(Debug, thiserror::Error)]
 pub enum ReadError {
-    #[error("the message does not exist or the bot cannot see it")]
+    #[error("the bot can read no message there")]
     Unreadable,
-    #[error("could not read the message")]
+    #[error("could not read from chat")]
     Failed(#[source] Box<dyn std::error::Error + Send + Sync>),
 }
 
-pub trait MessageReader: Send + Sync + 'static {
+pub trait Chat: Send + Sync + 'static {
     fn read(&self, id: MessageId) -> impl Future<Output = Result<MessageText, ReadError>> + Send;
 }
 
