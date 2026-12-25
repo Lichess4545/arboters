@@ -4,6 +4,16 @@ Rendered by [git-cliff](https://git-cliff.org) from the conventional commits
 behind each tag. `release` rewrites this file in full on every release, so an
 edit made here is lost — edit the commit messages instead.
 
+## v0.9.0 — 2026-12-25
+
+### Features
+
+- better live responses ([#85](https://github.com/Lichess4545/arboters/pull/85)) ([f90cbfc](https://github.com/Lichess4545/arboters/commit/f90cbfc2644c72417bc3ec2c868ffee72ac5c6db))
+
+### Tests
+
+- **accounts**: test the shared-account rule once per path ([#82](https://github.com/Lichess4545/arboters/pull/82)) ([e76020d](https://github.com/Lichess4545/arboters/commit/e76020d4363c78c2766897cb992ffb3ad03db6f0))
+
 ## v0.8.1 — 2026-12-21
 
 ### Fixes
