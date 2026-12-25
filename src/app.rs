@@ -30,7 +30,7 @@ use crate::heltour::{self, ActiveLeagues, Heltour};
 use crate::league_channels::{LeagueChannelCommands, PostgresLeagueChannels};
 use crate::league_games::{GameLinks, GameReport, Reporter};
 use crate::lichess;
-use crate::responses::{PostgresResponses, Responder, ResponseCommands};
+use crate::responses::{PostgresResponses, Responder, ResponseCommands, TopicFollower};
 use crate::scheduling::Scheduler;
 use crate::signups::{PostgresSignUps, Reactor};
 use crate::status::{Shutdown, Signal, Status};
@@ -553,6 +553,7 @@ impl Scheduling {
 struct Responding {
     commands: ActorRef<ResponseCommands<PostgresResponses, ZulipMessageReader>>,
     responder: ActorRef<Responder<PostgresResponses, ZulipMessenger, ZulipMessageReader>>,
+    follower: ActorRef<TopicFollower<PostgresResponses, ZulipMessenger, ZulipMessageReader>>,
 }
 
 struct PreparedResponding {
@@ -595,6 +596,16 @@ impl Responding {
             responses,
             chat,
         } = prepared;
+        let follower = TopicFollower::spawn((
+            TopicFollower::new(
+                responses.clone(),
+                messenger.clone(),
+                chat.clone(),
+                config.zulip.site.clone(),
+                &config.responses,
+            ),
+            conversations.inbox.clone().recipient(),
+        ));
         let responder = Responder::spawn((
             Responder::new(
                 responses,
@@ -609,6 +620,7 @@ impl Responding {
         Self {
             commands,
             responder,
+            follower,
         }
     }
 
@@ -616,11 +628,13 @@ impl Responding {
         tokio::select! {
             () = self.commands.wait_for_shutdown() => anyhow::anyhow!("response commands stopped unexpectedly"),
             () = self.responder.wait_for_shutdown() => anyhow::anyhow!("responder stopped unexpectedly"),
+            () = self.follower.wait_for_shutdown() => anyhow::anyhow!("topic follower stopped unexpectedly"),
         }
     }
 
     async fn stop(&self) {
         stop(&self.responder).await;
+        stop(&self.follower).await;
         stop(&self.commands).await;
     }
 }

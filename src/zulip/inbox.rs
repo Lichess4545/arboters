@@ -11,7 +11,8 @@ use tokio::task::JoinHandle;
 use crate::chat::{
     ChatUser, ChatUserId, CommandReply, CommandText, Confirm, Conversation, FullName,
     IncomingMessage, JoinAnnounced, Joined, MessageId, MessageText, OutgoingMessage, Overhear,
-    OverheardMessage, Replied, Revision, Role, WatchJoinAnnouncements, WatchJoins,
+    OverheardMessage, Replied, Revision, Role, TopicMoved, WatchJoinAnnouncements, WatchJoins,
+    WatchTopicMoves,
 };
 use crate::telemetry::{actor_name, cause_of};
 
@@ -33,6 +34,7 @@ pub struct Inbox {
     overhearers: Vec<Recipient<OverheardMessage>>,
     join_watchers: Vec<Recipient<Joined>>,
     announcement_watchers: Vec<Recipient<JoinAnnounced>>,
+    move_watchers: Vec<Recipient<TopicMoved>>,
     exchanges: HashMap<MessageId, Exchange>,
     reading: Option<JoinHandle<()>>,
 }
@@ -69,11 +71,15 @@ pub struct Arrived(Joined);
 pub struct Announced(JoinAnnounced);
 
 #[derive(Debug)]
+pub struct Moved(TopicMoved);
+
+#[derive(Debug)]
 struct Destinations {
     received: WeakRecipient<Received>,
     overheard: WeakRecipient<Overheard>,
     arrived: WeakRecipient<Arrived>,
     announced: WeakRecipient<Announced>,
+    moved: WeakRecipient<Moved>,
 }
 
 impl Inbox {
@@ -96,6 +102,7 @@ impl Inbox {
             overhearers: Vec::new(),
             join_watchers: Vec::new(),
             announcement_watchers: Vec::new(),
+            move_watchers: Vec::new(),
             exchanges: HashMap::new(),
             reading: None,
         }
@@ -212,7 +219,8 @@ impl Actor for Inbox {
             received: actor_ref.clone().recipient::<Received>().downgrade(),
             overheard: actor_ref.clone().recipient::<Overheard>().downgrade(),
             arrived: actor_ref.clone().recipient::<Arrived>().downgrade(),
-            announced: actor_ref.recipient::<Announced>().downgrade(),
+            announced: actor_ref.clone().recipient::<Announced>().downgrade(),
+            moved: actor_ref.recipient::<Moved>().downgrade(),
         };
         #[expect(
             clippy::disallowed_methods,
@@ -291,6 +299,30 @@ impl Message<Announced> for Inbox {
         for watcher in &self.announcement_watchers {
             if let Err(error) = watcher.tell(announced).await {
                 tracing::warn!(error = %error, error.cause = cause_of(&error), "announcement watcher failed to take the announcement of a user who joined");
+            }
+        }
+    }
+}
+
+impl Message<WatchTopicMoves> for Inbox {
+    type Reply = ();
+
+    async fn handle(
+        &mut self,
+        WatchTopicMoves(watcher): WatchTopicMoves,
+        _: &mut Context<Self, Self::Reply>,
+    ) {
+        self.move_watchers.push(watcher);
+    }
+}
+
+impl Message<Moved> for Inbox {
+    type Reply = ();
+
+    async fn handle(&mut self, Moved(moved): Moved, _: &mut Context<Self, Self::Reply>) {
+        for watcher in &self.move_watchers {
+            if let Err(error) = watcher.tell(moved.clone()).await {
+                tracing::warn!(error = %error, error.cause = cause_of(&error), "move watcher failed to take a moved topic");
             }
         }
     }
@@ -470,7 +502,12 @@ async fn dispatch(
                 None => hand_over(api, addressed(bot, delivery), &destinations.received).await,
             }
         }
-        Event::Edit(edit) => hand_over(api, edited(bot, edit), &destinations.received).await,
+        Event::Edit(edit) => {
+            if let Some(moved) = edit.topic_moved() {
+                pass_on(Moved(moved), &destinations.moved).await?;
+            }
+            hand_over(api, edited(bot, edit), &destinations.received).await
+        }
         Event::Reaction(reaction) => match confirmation(&reaction) {
             Some(confirm) => pass_on(Received::Confirmed(confirm), &destinations.received).await,
             None => ControlFlow::Continue(()),

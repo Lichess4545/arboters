@@ -178,6 +178,73 @@ async fn removing_a_response_reports_whether_it_existed(pool: PgPool) {
     assert_eq!(responses.list(None).await.unwrap(), []);
 }
 
+#[sqlx::test]
+async fn following_a_topic_moves_its_responses_and_drops_those_whose_phrase_is_already_there(
+    pool: PgPool,
+) {
+    let responses = PostgresResponses::new(pool);
+    responses
+        .add(new_response("rules", topic(7, "rules")))
+        .await
+        .unwrap();
+    let exact_gg = responses
+        .add(exact_response("GG", topic(7, "rules")))
+        .await
+        .unwrap();
+    let gg_there = responses
+        .add(new_response("gg", topic(9, "answers")))
+        .await
+        .unwrap();
+    responses
+        .add(new_response("help", topic(7, "help")))
+        .await
+        .unwrap();
+
+    let moved = responses
+        .follow(&place(7, "Rules"), &place(9, "answers"))
+        .await
+        .unwrap();
+
+    assert_eq!(
+        summary(&moved.moved),
+        [("rules", Matching::AnyCase, topic(9, "answers"))]
+    );
+    assert_eq!(
+        moved.dropped,
+        [Dropped {
+            id: exact_gg,
+            kept: gg_there,
+        }]
+    );
+    assert_eq!(
+        summary(&responses.list(None).await.unwrap()),
+        [
+            ("gg", Matching::AnyCase, topic(9, "answers")),
+            ("help", Matching::AnyCase, topic(7, "help")),
+            ("rules", Matching::AnyCase, topic(9, "answers")),
+        ]
+    );
+}
+
+#[sqlx::test]
+async fn following_a_rename_of_only_the_case_keeps_every_response(pool: PgPool) {
+    let responses = PostgresResponses::new(pool);
+    responses
+        .add(new_response("rules", topic(7, "rules")))
+        .await
+        .unwrap();
+
+    let moved = responses
+        .follow(&place(7, "rules"), &place(7, "Rules"))
+        .await
+        .unwrap();
+
+    assert_eq!(
+        summary(&moved.moved),
+        [("rules", Matching::AnyCase, topic(7, "Rules"))]
+    );
+}
+
 #[sqlx::test(migrations = false)]
 async fn migrating_keeps_each_saved_copy_as_a_response_to_its_message(pool: PgPool) {
     MIGRATOR.run_to(BEFORE_LIVE_RESPONSES, &pool).await.unwrap();

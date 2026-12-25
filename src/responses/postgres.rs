@@ -2,7 +2,7 @@ use sqlx::{PgConnection, PgPool};
 
 use crate::chat::{ChannelId, ChannelTopic, MessageId, TopicName};
 
-use super::model::{NewResponse, Response, ResponseId, Source};
+use super::model::{Dropped, Followed, NewResponse, Response, ResponseId, Source};
 use super::phrase::{Matching, Phrase};
 use super::{Responses, ResponsesError};
 
@@ -159,9 +159,61 @@ async fn add_topic(
     .await
 }
 
+async fn drop_duplicates(
+    connection: &mut PgConnection,
+    from: &ChannelTopic,
+    to: &ChannelTopic,
+) -> Result<Vec<Dropped>, sqlx::Error> {
+    let dropped = sqlx::query!(
+        r#"
+        DELETE FROM responses AS here
+        USING responses AS there
+        WHERE here.source_channel_id = $1 AND lower(here.source_topic) = lower($2)
+            AND there.source_channel_id = $3 AND lower(there.source_topic) = lower($4)
+            AND lower(there.phrase) = lower(here.phrase)
+            AND there.id <> here.id
+        RETURNING here.id, there.id AS kept
+        "#,
+        stored_id(from.channel.0)?,
+        from.name.as_str(),
+        stored_id(to.channel.0)?,
+        to.name.as_str(),
+    )
+    .fetch_all(connection)
+    .await?;
+    Ok(dropped
+        .into_iter()
+        .map(|row| Dropped {
+            id: ResponseId(row.id),
+            kept: ResponseId(row.kept),
+        })
+        .collect())
+}
+
+async fn move_sources(
+    connection: &mut PgConnection,
+    from: &ChannelTopic,
+    to: &ChannelTopic,
+) -> Result<Vec<i64>, sqlx::Error> {
+    sqlx::query_scalar!(
+        r#"
+        UPDATE responses SET source_channel_id = $3, source_topic = $4
+        WHERE source_channel_id = $1 AND lower(source_topic) = lower($2)
+        RETURNING id
+        "#,
+        stored_id(from.channel.0)?,
+        from.name.as_str(),
+        stored_id(to.channel.0)?,
+        to.name.as_str(),
+    )
+    .fetch_all(connection)
+    .await
+}
+
 async fn select(
     connection: &mut PgConnection,
     phrase: Option<&Phrase>,
+    ids: Option<&[i64]>,
 ) -> Result<Vec<Response>, ResponsesError> {
     let stored = sqlx::query_as!(
         StoredResponse,
@@ -169,10 +221,12 @@ async fn select(
         SELECT id, phrase, matching AS "matching: StoredMatching",
             source_message_id, source_channel_id, source_topic
         FROM responses
-        WHERE $1::TEXT IS NULL OR lower(phrase) = lower($1)
+        WHERE ($1::TEXT IS NULL OR lower(phrase) = lower($1))
+            AND ($2::BIGINT[] IS NULL OR id = ANY($2))
         ORDER BY lower(phrase), id
         "#,
         phrase.map(|phrase| phrase.as_str()),
+        ids,
     )
     .fetch_all(connection)
     .await?;
@@ -193,7 +247,7 @@ impl Responses for PostgresResponses {
     }
 
     async fn list(&self, phrase: Option<&Phrase>) -> Result<Vec<Response>, ResponsesError> {
-        select(&mut *self.pool.acquire().await?, phrase).await
+        select(&mut *self.pool.acquire().await?, phrase, None).await
     }
 
     async fn remove(&self, id: ResponseId) -> Result<bool, ResponsesError> {
@@ -201,6 +255,19 @@ impl Responses for PostgresResponses {
             .execute(&self.pool)
             .await?;
         Ok(deleted.rows_affected() > 0)
+    }
+
+    async fn follow(
+        &self,
+        from: &ChannelTopic,
+        to: &ChannelTopic,
+    ) -> Result<Followed, ResponsesError> {
+        let mut transaction = self.pool.begin().await?;
+        let dropped = drop_duplicates(&mut transaction, from, to).await?;
+        let moved = move_sources(&mut transaction, from, to).await?;
+        let moved = select(&mut transaction, None, Some(&moved)).await?;
+        transaction.commit().await?;
+        Ok(Followed { moved, dropped })
     }
 }
 

@@ -76,6 +76,7 @@ pub struct ResponseCommands<R, L> {
     chat: L,
     site: Url,
     cooldown: Duration,
+    log_topic: TopicName,
     added_by: HashMap<MessageId, ResponseId>,
 }
 
@@ -87,6 +88,7 @@ impl<R: Responses, L: Chat> ResponseCommands<R, L> {
             chat,
             site,
             cooldown: config.cooldown,
+            log_topic: config.log_topic.clone(),
             added_by: HashMap::new(),
         }
     }
@@ -224,7 +226,8 @@ impl<R: Responses, L: Chat> ResponseCommands<R, L> {
              - `response list` lists the saved responses, their ids, and links to their messages and topics. Add a phrase to list only its responses, like `response list \"gg\"`.\n\
              - `response remove <id>` removes a response, like `response remove 3`.\n\
              \n\
-             A phrase matches whole words, in any case unless it was added with `exact`. I read the linked messages and topics each time I answer, so edits and new or deleted messages count right away; from a topic I read its newest 1000 messages. When a phrase has several responses, every message they link to is equally likely. Messages from me and from Zulip's notification bot are never answers. After I answer a phrase in a topic, I wait {} before I answer it there again.",
+             A phrase matches whole words, in any case unless it was added with `exact`. I read the linked messages and topics each time I answer, so edits and new or deleted messages count right away; from a topic I read its newest 1000 messages. When a phrase has several responses, every message they link to is equally likely. To follow a topic, I subscribe to its channel: when the whole topic is renamed, resolved or moved to a channel I am in, its responses follow it, and I say so in the topic `{}` of its new channel. A topic moved to a channel I am not in is lost, so add it again with its new link. Messages from me and from Zulip's notification bot are never answers. After I answer a phrase in a topic, I wait {} before I answer it there again.",
+            self.log_topic.as_str(),
             humantime::format_duration(self.cooldown)
         )
     }

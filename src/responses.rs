@@ -5,6 +5,7 @@ use crate::chat::{ChannelId, ChannelName, ChannelTopic, MessageId, MessageText, 
 mod commands;
 mod config;
 mod cooldown;
+mod follower;
 mod link;
 pub mod metrics;
 mod model;
@@ -17,11 +18,12 @@ mod testing;
 
 pub use commands::ResponseCommands;
 pub use config::Config;
+pub use follower::TopicFollower;
 pub use phrase::{Matching, Phrase, PhraseError};
 pub use postgres::PostgresResponses;
 pub use responder::Responder;
 
-use model::{NewResponse, Response, ResponseId};
+use model::{Followed, NewResponse, Response, ResponseId};
 
 #[derive(Debug, thiserror::Error)]
 #[error("responses query failed")]
@@ -39,6 +41,12 @@ pub trait Responses: Clone + Send + Sync + 'static {
     ) -> impl Future<Output = Result<Vec<Response>, ResponsesError>> + Send;
 
     fn remove(&self, id: ResponseId) -> impl Future<Output = Result<bool, ResponsesError>> + Send;
+
+    fn follow(
+        &self,
+        from: &ChannelTopic,
+        to: &ChannelTopic,
+    ) -> impl Future<Output = Result<Followed, ResponsesError>> + Send;
 }
 
 #[derive(Debug, thiserror::Error)]

@@ -48,3 +48,15 @@ pub struct Response {
     pub matching: Matching,
     pub source: Source,
 }
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Dropped {
+    pub id: ResponseId,
+    pub kept: ResponseId,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Followed {
+    pub moved: Vec<Response>,
+    pub dropped: Vec<Dropped>,
+}

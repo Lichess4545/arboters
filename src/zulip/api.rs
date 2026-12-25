@@ -8,8 +8,8 @@ use serde::{Deserialize, Deserializer};
 use url::Url;
 
 use crate::chat::{
-    ChannelId, ChannelName, ChatUserId, Conversation, Email, Emoji, FullName, MessageId,
-    MessageText, OutgoingMessage, Role, TopicName,
+    ChannelId, ChannelName, ChannelTopic, ChatUserId, Conversation, Email, Emoji, FullName,
+    MessageId, MessageText, OutgoingMessage, Role, TopicMoved, TopicName,
 };
 use crate::telemetry::cause_of;
 use crate::telemetry::metrics::measured;
@@ -191,7 +191,36 @@ pub struct Edit {
     pub rendering_only: bool,
     pub content: Option<String>,
     pub flags: Vec<Flag>,
-    pub stream_id: Option<u64>,
+    pub stream_id: Option<ChannelId>,
+    new_stream_id: Option<ChannelId>,
+    orig_subject: Option<TopicName>,
+    subject: Option<TopicName>,
+    propagate_mode: Option<PropagateMode>,
+}
+
+impl Edit {
+    pub fn topic_moved(&self) -> Option<TopicMoved> {
+        if self.propagate_mode != Some(PropagateMode::ChangeAll) {
+            return None;
+        }
+        let from = ChannelTopic {
+            channel: self.stream_id?,
+            name: self.orig_subject.clone()?,
+        };
+        let to = ChannelTopic {
+            channel: self.new_stream_id.unwrap_or(from.channel),
+            name: self.subject.clone().unwrap_or_else(|| from.name.clone()),
+        };
+        Some(TopicMoved { from, to })
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "snake_case")]
+enum PropagateMode {
+    ChangeAll,
+    #[serde(other)]
+    Other,
 }
 
 #[derive(Debug, Deserialize)]
