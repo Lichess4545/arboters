@@ -29,6 +29,9 @@ Use these names; add a row here before you log a new concept.
 | `scheduled_at` | When a game is scheduled |
 | `conversation` | Where a chat message goes |
 | `proposer` | The domain whose proposed command awaits a confirmation |
+| `response_id` | A saved response's id |
+| `response_bot` | The configured name of a bot that saved responses answer as |
+| `responses`, `dropped_responses` | How many saved responses moved with a topic, or were dropped as duplicates |
 | `zulip_message_id`, `zulip_event_id`, `zulip_queue_id` | Zulip's own ids |
 
 Never use `level`, `target`, `timestamp`, `message`, or `span` as a field name: they are the JSON line's own keys.

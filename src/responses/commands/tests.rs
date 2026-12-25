@@ -1,15 +1,16 @@
-use std::collections::BTreeMap;
 use std::sync::atomic::{AtomicU64, Ordering};
 
 use sqlx::PgPool;
 
 use super::*;
 use crate::chat::{
-    ChannelName, ChatUserId, CommandText, Conversation, FullName, MessageText, Revision, Role,
+    ChannelId, ChannelName, ChatUserId, CommandText, Conversation, FullName, Revision, Role,
     TopicName,
 };
 use crate::commands::UNRECOGNIZED;
 use crate::responses::PostgresResponses;
+use crate::responses::Tagged;
+use crate::responses::testing::{KnownBots, KnownChat};
 use crate::testing::{StartedCommands, commands};
 
 const MEMBER: ChatUserId = ChatUserId(10);
@@ -18,29 +19,28 @@ const SITE: &str = "https://chess.zulipchat.example.com";
 const GOOD_GAME: MessageId = MessageId(1234);
 const WELL_PLAYED: MessageId = MessageId(1235);
 const HIDDEN: MessageId = MessageId(999);
-
-#[derive(Debug)]
-struct KnownMessages(BTreeMap<MessageId, &'static str>);
-
-impl MessageReader for KnownMessages {
-    fn read(&self, id: MessageId) -> impl Future<Output = Result<MessageText, ReadError>> + Send {
-        std::future::ready(
-            self.0
-                .get(&id)
-                .map(|text| MessageText::new((*text).to_owned()))
-                .ok_or(ReadError::Unreadable),
-        )
-    }
-}
+const CHESS: ChannelId = ChannelId(7);
 
 struct Bot {
     commands: StartedCommands,
     responses: PostgresResponses,
+    chat: KnownChat,
     next_id: AtomicU64,
 }
 
 fn link_to(id: MessageId) -> String {
     format!("{SITE}/#narrow/channel/7-chess/topic/games/near/{}", id.0)
+}
+
+fn topic_link(name: &str) -> String {
+    format!("{SITE}/#narrow/channel/7-chess/topic/{name}/with/1240")
+}
+
+fn topic_in_chess(name: &str) -> Source {
+    Source::Topic(ChannelTopic {
+        channel: CHESS,
+        name: TopicName::try_new(name).unwrap(),
+    })
 }
 
 fn dm_to(user_id: ChatUserId) -> Conversation {
@@ -57,13 +57,27 @@ fn games_topic() -> Conversation {
 impl Bot {
     fn start(pool: PgPool) -> Self {
         let responses = PostgresResponses::new(pool.clone());
-        let messages = KnownMessages(BTreeMap::from([
-            (GOOD_GAME, "Good game!"),
-            (WELL_PLAYED, "Well played!\n\nSee you next round."),
-        ]));
+        let messages = KnownChat::default();
+        let bots = KnownBots::default()
+            .with_tagged(
+                ChatUserId(12),
+                Tagged::Bot(BotName::try_new("tips").unwrap()),
+            )
+            .with_tagged(ChatUserId(14), Tagged::SigningIn)
+            .with_named("Tips Bot", Tagged::Bot(BotName::try_new("tips").unwrap()));
+        messages.message(GOOD_GAME, "Good game!");
+        messages.message(WELL_PLAYED, "Well played!\n\nSee you next round.");
+        messages.channel("chess", CHESS);
+        messages.topic(
+            CHESS,
+            "rules",
+            &["Read the rules.", "The rules are pinned."],
+        );
+        messages.topic(CHESS, "empty", &[]);
         let (_, listener) = ResponseCommands::new(
             responses.clone(),
-            messages,
+            messages.clone(),
+            bots,
             Url::parse(SITE).unwrap(),
             &Config::default(),
         )
@@ -71,6 +85,7 @@ impl Bot {
         Self {
             commands: commands(vec![listener], pool),
             responses,
+            chat: messages,
             next_id: AtomicU64::new(1),
         }
     }
@@ -147,7 +162,7 @@ async fn a_moderator_adds_a_response_from_a_message_link(pool: PgPool) {
     assert_eq!(saved.len(), 1);
     assert_eq!(saved[0].phrase.as_str(), "GG");
     assert_eq!(saved[0].matching, Matching::AnyCase);
-    assert_eq!(saved[0].markdown.as_str(), "Good game!");
+    assert_eq!(saved[0].source, Source::Message(GOOD_GAME));
     assert_eq!(
         reply,
         format!("Response `{}` answers `GG` with `Good game!`.", saved[0].id)
@@ -160,7 +175,7 @@ async fn a_moderator_adds_a_response_to_a_phrase_in_its_exact_case(pool: PgPool)
 
     let reply = bot
         .moderator_says(&format!(
-            r#"response add exact "GG" {}"#,
+            r#"response add exact-case "GG" {}"#,
             link_to(GOOD_GAME)
         ))
         .await;
@@ -172,7 +187,7 @@ async fn a_moderator_adds_a_response_to_a_phrase_in_its_exact_case(pool: PgPool)
     assert_eq!(
         reply,
         format!(
-            "Response `{}` answers `GG` (exact case) with `Good game!`.",
+            "Response `{}` answers `GG` (exact-case) with `Good game!`.",
             saved[0].id
         )
     );
@@ -187,7 +202,7 @@ async fn an_add_edited_to_exact_keeps_its_response_and_makes_it_exact(pool: PgPo
 
     let reply = bot
         .moderator_edits_last(&format!(
-            r#"response add exact "GG" {}"#,
+            r#"response add exact-case "GG" {}"#,
             link_to(GOOD_GAME)
         ))
         .await;
@@ -198,7 +213,7 @@ async fn an_add_edited_to_exact_keeps_its_response_and_makes_it_exact(pool: PgPo
     assert_eq!(saved[0].matching, Matching::ExactCase);
     assert_eq!(
         reply,
-        format!("Response `{earlier}` answers `GG` (exact case) with `Good game!`.")
+        format!("Response `{earlier}` answers `GG` (exact-case) with `Good game!`.")
     );
 }
 
@@ -214,7 +229,7 @@ async fn a_moderator_adds_a_response_from_a_link_zulip_formatted_while_pasting(p
     )
     .await;
 
-    assert_eq!(bot.saved().await[0].markdown.as_str(), "Good game!");
+    assert_eq!(bot.saved().await[0].source, Source::Message(GOOD_GAME));
 }
 
 #[sqlx::test]
@@ -241,13 +256,69 @@ async fn an_edited_add_replaces_the_response_its_earlier_version_added(pool: PgP
 }
 
 #[sqlx::test]
-async fn a_moderator_lists_responses_with_their_ids_phrases_and_previews(pool: PgPool) {
+async fn a_moderator_adds_a_response_from_a_topic_link_and_i_subscribe_to_its_channel(
+    pool: PgPool,
+) {
+    let bot = Bot::start(pool);
+
+    let reply = bot
+        .moderator_says(&format!(r#"response add "rules" {}"#, topic_link("rules")))
+        .await;
+
+    let saved = bot.saved().await;
+    assert_eq!(saved.len(), 1);
+    assert_eq!(saved[0].source, topic_in_chess("rules"));
+    assert_eq!(bot.chat.subscribed(), [CHESS]);
+    assert_eq!(
+        reply,
+        format!(
+            "Response `{}` answers `rules` with any message in {SITE}/#narrow/channel/7/topic/rules.",
+            saved[0].id
+        )
+    );
+}
+
+#[sqlx::test]
+async fn a_topic_link_zulip_formatted_while_pasting_finds_its_channel_by_name(pool: PgPool) {
+    let bot = Bot::start(pool);
+
+    bot.moderator_says(r#"response add "rules" #**chess>rules**"#)
+        .await;
+
+    assert_eq!(bot.saved().await[0].source, topic_in_chess("rules"));
+}
+
+#[sqlx::test]
+async fn a_topic_the_bot_cannot_join_or_read_or_that_has_no_messages_is_refused(pool: PgPool) {
+    let bot = Bot::start(pool);
+
+    for link in [
+        topic_link("empty"),
+        topic_link("missing"),
+        "#**secret>rules**".to_owned(),
+        format!("{SITE}/#narrow/channel/99-secret/topic/rules"),
+    ] {
+        let reply = bot
+            .moderator_says(&format!(r#"response add "rules" {link}"#))
+            .await;
+
+        assert_eq!(
+            reply,
+            "I can't read any messages in that topic. It may be empty or renamed, or it may be in a private channel that I can't join.",
+            "{link}"
+        );
+    }
+    assert_eq!(bot.saved().await, []);
+}
+
+#[sqlx::test]
+async fn a_moderator_lists_responses_with_their_ids_phrases_and_links(pool: PgPool) {
     let bot = Bot::start(pool);
     bot.moderator_says(&format!(r#"response add "gg" {}"#, link_to(GOOD_GAME)))
         .await;
     bot.moderator_says(&format!(
-        r#"response add exact "GG" {}"#,
-        link_to(WELL_PLAYED)
+        r#"response add exact-case "GG" {}"#,
+        topic_link("rules")
     ))
     .await;
     bot.moderator_says(&format!(r#"response add "wp" {}"#, link_to(WELL_PLAYED)))
@@ -266,18 +337,151 @@ async fn a_moderator_lists_responses_with_their_ids_phrases_and_previews(pool: P
     assert_eq!(
         everything,
         format!(
-            "Saved responses:\n- `{}` `gg`: `Good game!`\n- `{}` `GG` (exact case): `Well played!\u{2026}`\n- `{}` `wp`: `Well played!\u{2026}`",
+            "Saved responses:\n- `{}` `gg`: {SITE}/#narrow/id/1234\n- `{}` `GG` (exact-case): {SITE}/#narrow/channel/7/topic/rules\n- `{}` `wp`: {SITE}/#narrow/id/1235",
             ids[0], ids[1], ids[2]
         )
     );
     assert_eq!(
         one_phrase,
         format!(
-            "Saved responses:\n- `{}` `gg`: `Good game!`\n- `{}` `GG` (exact case): `Well played!\u{2026}`",
+            "Saved responses:\n- `{}` `gg`: {SITE}/#narrow/id/1234\n- `{}` `GG` (exact-case): {SITE}/#narrow/channel/7/topic/rules",
             ids[0], ids[1]
         )
     );
     assert_eq!(nothing, "There are no saved responses to `rules`.");
+}
+
+#[sqlx::test]
+async fn a_response_a_moderator_tags_a_bot_in_is_answered_and_listed_as_that_bot(pool: PgPool) {
+    let bot = Bot::start(pool);
+
+    let reply = bot
+        .moderator_says(&format!(
+            r#"response add exact-case @**Tips Bot|12** "GG" {}"#,
+            link_to(GOOD_GAME)
+        ))
+        .await;
+    let listed = bot.moderator_says("response list").await;
+
+    let saved = bot.saved().await;
+    assert_eq!(saved[0].bot, Some(BotName::try_new("tips").unwrap()));
+    assert_eq!(
+        reply,
+        format!(
+            "Response `{}` answers `GG` (exact-case) with `Good game!` as puppet bot `tips`.",
+            saved[0].id
+        )
+    );
+    assert_eq!(
+        listed,
+        format!(
+            "Saved responses:\n- `{}` `GG` (exact-case) as puppet bot `tips`: {SITE}/#narrow/id/1234",
+            saved[0].id
+        )
+    );
+}
+
+#[sqlx::test]
+async fn a_bot_tagged_by_its_name_alone_answers(pool: PgPool) {
+    let bot = Bot::start(pool);
+
+    bot.moderator_says(&format!(
+        r#"response add @**Tips Bot** "GG" {}"#,
+        link_to(GOOD_GAME)
+    ))
+    .await;
+    let refused = bot
+        .moderator_says(&format!(
+            r#"response add @**Member** "gg" {}"#,
+            link_to(GOOD_GAME)
+        ))
+        .await;
+
+    let saved = bot.saved().await;
+    assert_eq!(saved.len(), 1);
+    assert_eq!(saved[0].bot, Some(BotName::try_new("tips").unwrap()));
+    assert_eq!(
+        refused,
+        "@_**Member** is not one of my puppet bots. Tag one of them, or leave the tag out and I respond myself."
+    );
+}
+
+#[sqlx::test]
+async fn a_response_kept_to_places_says_where_it_answers(pool: PgPool) {
+    let bot = Bot::start(pool);
+
+    let reply = bot
+        .moderator_says(&format!(
+            r#"response add "gg" {} in #**chess** {SITE}/#narrow/channel/7-chess/topic/the.20openings"#,
+            link_to(GOOD_GAME)
+        ))
+        .await;
+    let listed = bot.moderator_says("response list").await;
+
+    let saved = bot.saved().await;
+    let only_in = format!(
+        ", only in {SITE}/#narrow/channel/7, {SITE}/#narrow/channel/7/topic/the.20openings"
+    );
+    assert_eq!(
+        reply,
+        format!(
+            "Response `{}` answers `gg` with `Good game!`{only_in}.",
+            saved[0].id
+        )
+    );
+    assert_eq!(
+        listed,
+        format!(
+            "Saved responses:\n- `{}` `gg`: {SITE}/#narrow/id/1234{only_in}",
+            saved[0].id
+        )
+    );
+    assert_eq!(bot.chat.subscribed(), [CHESS, CHESS]);
+}
+
+#[sqlx::test]
+async fn a_place_in_a_channel_the_bot_cannot_find_or_join_is_refused(pool: PgPool) {
+    let bot = Bot::start(pool);
+
+    let reply = bot
+        .moderator_says(r#"response add "gg" #**chess>rules** in #**chess>openings** #**secret**"#)
+        .await;
+
+    assert_eq!(bot.saved().await, []);
+    assert_eq!(reply, UNKNOWN_PLACE);
+}
+
+#[sqlx::test]
+async fn a_tagged_user_who_is_not_a_response_bot_is_refused(pool: PgPool) {
+    let bot = Bot::start(pool);
+
+    let reply = bot
+        .moderator_says(&format!(
+            r#"response add @**Member|10** "gg" {}"#,
+            link_to(GOOD_GAME)
+        ))
+        .await;
+
+    assert_eq!(bot.saved().await, []);
+    assert_eq!(
+        reply,
+        "@_**|10** is not one of my puppet bots. Tag one of them, or leave the tag out and I respond myself."
+    );
+}
+
+#[sqlx::test]
+async fn a_tagged_bot_is_refused_for_now_while_response_bots_sign_in(pool: PgPool) {
+    let bot = Bot::start(pool);
+
+    let reply = bot
+        .moderator_says(&format!(
+            r#"response add @**Newer Bot|14** "gg" {}"#,
+            link_to(GOOD_GAME)
+        ))
+        .await;
+
+    assert_eq!(bot.saved().await, []);
+    assert_eq!(reply, SIGNING_IN);
 }
 
 #[sqlx::test]
@@ -331,6 +535,39 @@ async fn help_shows_the_response_commands_to_moderators_only(pool: PgPool) {
     assert!(contents.contains("- `response`: "), "{contents}");
     assert!(page.starts_with("**Responses**"), "{page}");
     assert!(page.contains("I wait 5s"), "{page}");
+    assert!(
+        page.contains(" My puppet bots: @_**Tips Bot**.\n"),
+        "{page}"
+    );
+}
+
+#[sqlx::test]
+async fn a_response_added_with_options_shows_them(pool: PgPool) {
+    let bot = Bot::start(pool);
+
+    let reply = bot
+        .moderator_says(&format!(
+            r#"response add whole-message exact-case "ELO" {}"#,
+            link_to(GOOD_GAME)
+        ))
+        .await;
+    let listed = bot.moderator_says("response list").await;
+
+    let saved = bot.saved().await;
+    assert_eq!(
+        reply,
+        format!(
+            "Response `{}` answers `ELO` (exact-case, whole-message) with `Good game!`.",
+            saved[0].id
+        )
+    );
+    assert_eq!(
+        listed,
+        format!(
+            "Saved responses:\n- `{}` `ELO` (exact-case, whole-message): {SITE}/#narrow/id/1234",
+            saved[0].id
+        )
+    );
 }
 
 #[sqlx::test]
@@ -347,7 +584,7 @@ async fn a_link_to_another_site_is_refused(pool: PgPool) {
     assert_eq!(bot.saved().await, []);
     assert_eq!(
         reply,
-        "That link is to another site. Link to a message on https://chess.zulipchat.example.com/."
+        "That link is to another site. Link to a message or a topic on https://chess.zulipchat.example.com/."
     );
 }
 

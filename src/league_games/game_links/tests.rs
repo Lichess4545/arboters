@@ -6,7 +6,7 @@ use wiremock::matchers::{method, path};
 use wiremock::{Mock, MockServer, ResponseTemplate};
 
 use super::*;
-use crate::chat::{ChannelName, ChatUserId, MessageText, TopicName};
+use crate::chat::{ChannelId, ChannelName, ChatUserId, MessageText, TopicName};
 use crate::game_monitor::{http_client, http_client_without_redirects};
 use crate::league_channels::{NewRegistration, Place, PostgresLeagueChannels};
 use crate::testing::{Collector, alice_beat_bob, tag};
@@ -80,6 +80,7 @@ impl Harness {
         self.game_links
             .ask(OverheardMessage {
                 sender: ChatUserId(10),
+                channel_id: ChannelId(1),
                 channel: ChannelName::try_new(channel).unwrap(),
                 topic: TopicName::try_new("round 3").unwrap(),
                 text: MessageText::new(text.to_owned()),

@@ -14,7 +14,10 @@ use tokio::net::TcpListener;
 use tokio::sync::{Mutex, mpsc};
 
 use super::*;
-use crate::chat::{ChannelName, ChatUser, Email, FullName, Proposal, Proposer, Role, TopicName};
+use crate::chat::{
+    ChannelId, ChannelName, ChannelTopic, ChatUser, Email, FullName, Proposal, Proposer, Role,
+    TopicName,
+};
 use crate::game_monitor::http_client;
 use crate::testing::Collector;
 use crate::zulip::BotEmail;
@@ -358,6 +361,16 @@ impl FakeZulip {
             .await
             .unwrap();
         announcements
+    }
+
+    async fn watch_topic_moves(&self) -> mpsc::UnboundedReceiver<TopicMoved> {
+        let (topic_moved, moves) = mpsc::unbounded_channel();
+        let watcher = Collector::spawn(Collector(topic_moved));
+        self.inbox
+            .ask(WatchTopicMoves(watcher.recipient()))
+            .await
+            .unwrap();
+        moves
     }
 
     async fn watch_joins(&self) -> mpsc::UnboundedReceiver<Joined> {
@@ -841,6 +854,49 @@ async fn topic_moves_unaddressed_edits_and_edits_of_unanswered_messages_are_igno
     assert!(zulip.edits.try_recv().is_err());
 }
 
+fn in_channel(channel: u64, name: &str) -> ChannelTopic {
+    ChannelTopic {
+        channel: ChannelId(channel),
+        name: TopicName::try_new(name).unwrap(),
+    }
+}
+
+#[tokio::test]
+async fn a_whole_topic_renamed_or_moved_is_passed_to_move_watchers_and_a_partial_move_is_not() {
+    let (zulip, _heard) = FakeZulip::start().await;
+    let mut moves = zulip.watch_topic_moves().await;
+    let mut partial = topic_move(2, 1002, MEMBER);
+    partial["propagate_mode"] = json!("change_later");
+    let mut to_another_channel = topic_move(3, 1003, MEMBER);
+    to_another_channel["new_stream_id"] = json!(2);
+    to_another_channel
+        .as_object_mut()
+        .unwrap()
+        .remove("subject");
+
+    zulip.deliver(json!([
+        topic_move(1, 1001, MEMBER),
+        partial,
+        to_another_channel
+    ]));
+
+    assert_eq!(
+        within_a_while(moves.recv()).await,
+        TopicMoved {
+            from: in_channel(1, "games"),
+            to: in_channel(1, "old games"),
+        }
+    );
+    assert_eq!(
+        within_a_while(moves.recv()).await,
+        TopicMoved {
+            from: in_channel(1, "games"),
+            to: in_channel(2, "games"),
+        }
+    );
+    assert!(moves.try_recv().is_err());
+}
+
 #[tokio::test]
 async fn a_mention_by_name_alone_gets_the_id_of_the_one_active_user_with_that_name() {
     let (zulip, mut heard) = FakeZulip::start().await;
@@ -889,6 +945,7 @@ async fn an_ordinary_channel_message_is_overheard_and_never_handed_out_as_a_comm
         within_a_while(overheard.recv()).await,
         OverheardMessage {
             sender: ChatUserId(MEMBER),
+            channel_id: ChannelId(1),
             channel: ChannelName::try_new("chess").unwrap(),
             topic: TopicName::try_new("games").unwrap(),
             text: MessageText::new("gg everyone".to_owned()),

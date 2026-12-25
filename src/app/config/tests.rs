@@ -171,3 +171,29 @@ fn a_response_waits_five_seconds_before_it_fires_again_unless_configured_otherwi
         );
     });
 }
+
+#[test]
+fn response_bots_are_one_variable_naming_each_account() {
+    in_clean_environment(|jail| {
+        jail.set_env(
+            "ARBOTERS_RESPONSE_BOTS",
+            r#"{tips={email="tips-bot@chess.zulipchat.example.com",api_key="key"},quiz-2={email="quiz@chess.zulipchat.example.com",api_key="key"}}"#,
+        );
+
+        assert!(load(jail).is_ok());
+    });
+}
+
+#[test]
+fn a_response_bot_with_a_bad_name_or_another_bot_s_email_stops_startup() {
+    for bots in [
+        r#"{Tips={email="tips@chess.zulipchat.example.com",api_key="k"}}"#,
+        r#"{"tips bot"={email="tips@chess.zulipchat.example.com",api_key="k"}}"#,
+        r#"{tips={email="tips@chess.zulipchat.example.com",api_key="k"},quiz={email="tips@chess.zulipchat.example.com",api_key="k"}}"#,
+    ] {
+        in_clean_environment(|jail| {
+            jail.set_env("ARBOTERS_RESPONSE_BOTS", bots);
+            assert!(load(jail).is_err(), "{bots} was accepted");
+        });
+    }
+}

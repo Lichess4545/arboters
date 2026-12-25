@@ -1,6 +1,7 @@
 use super::*;
-use crate::chat::MessageId;
+use crate::chat::{ChannelId, ChannelName, ChatUserId, FullName, MessageId, TopicName};
 use crate::commands::Help;
+use crate::responses::link::{Link, LinkedChannel};
 
 const LINK: &str =
     "https://chess.zulipchat.example.com/#narrow/channel/7-chess/topic/games/near/1234";
@@ -28,11 +29,14 @@ fn only_help_and_response_commands_are_recognized() {
 }
 
 fn add(phrase_text: &str, matching: Matching) -> Action {
-    Action::Add {
+    Action::Add(Draft {
         phrase: phrase(phrase_text),
         matching,
-        source: MessageId(1234),
-    }
+        extent: Extent::Anywhere,
+        bot: None,
+        link: Link::Message(MessageId(1234)),
+        places: Vec::new(),
+    })
 }
 
 #[test]
@@ -76,6 +80,140 @@ fn add_with_exact_before_the_phrase_matches_only_its_case() {
 }
 
 #[test]
+fn add_takes_its_options_in_any_order_each_once_before_the_tag() {
+    let both = Action::Add(Draft {
+        phrase: phrase("ELO"),
+        matching: Matching::ExactCase,
+        extent: Extent::WholeMessage,
+        bot: Some(BotTag::Named(FullName::try_new("Tips Bot").unwrap())),
+        link: Link::Message(MessageId(1234)),
+        places: Vec::new(),
+    });
+    for text in [
+        format!(r#"response add exact-case whole-message @**Tips Bot** "ELO" {LINK}"#),
+        format!(r#"response add Whole-Message EXACT-CASE @**Tips Bot** "ELO" {LINK}"#),
+        format!(r#"response add whole-message exact @**Tips Bot** "ELO" {LINK}"#),
+    ] {
+        assert_eq!(command(&text), both, "{text}");
+    }
+    for text in [
+        format!(r#"response add exact-case exact "ELO" {LINK}"#),
+        format!(r#"response add whole-message whole-message "ELO" {LINK}"#),
+        format!(r#"response add @**Tips Bot** exact-case "ELO" {LINK}"#),
+    ] {
+        assert_eq!(command(&text), Action::Mistake(Mistake::Add), "{text}");
+    }
+}
+
+#[test]
+fn add_with_a_tagged_bot_before_the_phrase_answers_as_that_bot() {
+    let as_bot = Action::Add(Draft {
+        phrase: phrase("GG"),
+        matching: Matching::ExactCase,
+        extent: Extent::Anywhere,
+        bot: Some(BotTag::User(ChatUserId(12))),
+        link: Link::Message(MessageId(1234)),
+        places: Vec::new(),
+    });
+    assert_eq!(
+        command(&format!(
+            r#"response add exact @**Tips Bot|12** "GG" {LINK}"#
+        )),
+        as_bot
+    );
+    assert_eq!(
+        command(&format!(
+            r#"response add exact @_**Tips Bot|12** "GG" {LINK}"#
+        )),
+        as_bot
+    );
+}
+
+#[test]
+fn add_with_a_bot_tagged_by_name_alone_answers_as_the_bot_of_that_name() {
+    let as_named = Action::Add(Draft {
+        phrase: phrase("GG"),
+        matching: Matching::AnyCase,
+        extent: Extent::Anywhere,
+        bot: Some(BotTag::Named(FullName::try_new("Tips Bot").unwrap())),
+        link: Link::Message(MessageId(1234)),
+        places: Vec::new(),
+    });
+    assert_eq!(
+        command(&format!(r#"response add @**Tips Bot** "GG" {LINK}"#)),
+        as_named
+    );
+    assert_eq!(
+        command(&format!(r#"response add @_**Tips Bot** "GG" {LINK}"#)),
+        as_named
+    );
+    assert_eq!(
+        command(&format!(r#"response add @**** "GG" {LINK}"#)),
+        Action::Mistake(Mistake::Bot)
+    );
+}
+
+#[test]
+fn add_takes_places_after_in_once_the_source_link_ends() {
+    let named = |name: &str| LinkedChannel::Named(ChannelName::try_new(name).unwrap());
+    let topic = |name: &str| TopicName::try_new(name).unwrap();
+    assert_eq!(
+        command(
+            r#"response add "gg" #**chess club>the rules** IN #**chess club** #**chess club>the openings** https://chess.zulipchat.example.com/#narrow/channel/9-lounge"#
+        ),
+        Action::Add(Draft {
+            phrase: phrase("gg"),
+            matching: Matching::AnyCase,
+            extent: Extent::Anywhere,
+            bot: None,
+            link: Link::Topic {
+                channel: named("chess club"),
+                topic: topic("the rules"),
+            },
+            places: vec![
+                Link::Channel(named("chess club")),
+                Link::Topic {
+                    channel: named("chess club"),
+                    topic: topic("the openings"),
+                },
+                Link::Channel(LinkedChannel::Id(ChannelId(9))),
+            ],
+        })
+    );
+    for text in [
+        format!(r#"response add "gg" {LINK} in"#),
+        format!(r#"response add "gg" {LINK} #**chess**"#),
+    ] {
+        assert_eq!(command(&text), Action::Mistake(Mistake::Add), "{text}");
+    }
+    assert_eq!(
+        command(&format!(r#"response add "gg" {LINK} in {LINK}"#)),
+        Action::Mistake(Mistake::Link(LinkMistake::NotAPlace))
+    );
+    assert_eq!(
+        command(r#"response add "gg" #**chess**"#),
+        Action::Mistake(Mistake::Link(LinkMistake::NotALink))
+    );
+}
+
+#[test]
+fn add_takes_markdown_links_whose_labels_have_spaces() {
+    assert_eq!(
+        command(
+            "response add \"gg\" [#chess > rules @ \u{1f4ac}](https://chess.zulipchat.example.com/#narrow/channel/7-chess/topic/rules/near/1234) in [#chess*club](https://chess.zulipchat.example.com/#narrow/channel/9-chess*club)"
+        ),
+        Action::Add(Draft {
+            phrase: phrase("gg"),
+            matching: Matching::AnyCase,
+            extent: Extent::Anywhere,
+            bot: None,
+            link: Link::Message(MessageId(1234)),
+            places: vec![Link::Channel(LinkedChannel::Id(ChannelId(9)))],
+        })
+    );
+}
+
+#[test]
 fn add_without_quotes_or_a_link_is_a_mistake() {
     assert_eq!(
         command(&format!("response add gg {LINK}")),
@@ -103,7 +241,7 @@ fn add_reports_what_is_wrong_with_the_link() {
     );
     assert_eq!(
         command(r#"response add "gg" lichess.org"#),
-        Action::Mistake(Mistake::Link(LinkMistake::NotAMessageLink))
+        Action::Mistake(Mistake::Link(LinkMistake::NotALink))
     );
 }
 

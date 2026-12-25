@@ -9,18 +9,24 @@ use kameo::actor::{ActorRef, Spawn};
 use kameo::message::{Context, Message};
 use url::Url;
 
-use crate::chat::{ChatUserId, IncomingMessage, MessageId};
+use crate::chat::{
+    ChannelId, ChannelTopic, ChatUserId, FullName, IncomingMessage, MessageId, MessageText,
+    TopicName,
+};
 use crate::commands::{Entry, Handling, Help, Listener, Section};
 use crate::telemetry::{actor_name, cause_of};
 
 use super::Config;
-use super::link::LinkMistake;
-use super::model::{NewResponse, Response, ResponseId};
-use super::phrase::{Matching, Phrase};
-use super::{MessageReader, ReadError, Responses, ResponsesError};
+use super::link::{Link, LinkMistake, LinkedChannel, link_to, place_link};
+use super::model::{BotName, NewResponse, Place, Response, ResponseId, Source};
+use super::phrase::{Extent, Matching, Phrase};
+use super::shown::{code, phrase_shown, response_shown};
+use super::{Chat, ReadError, ResponseBots, Responses, ResponsesError, Tagged};
 use parsing::{Mistake, parse};
 
 const PREVIEW_LENGTH: usize = 60;
+const SIGNING_IN: &str = "My puppet bots are still signing in to Zulip. Try again shortly.";
+const UNKNOWN_PLACE: &str = "I can't use one of the places after `in`. Its channel may not exist, or it may be a private channel that I can't join.";
 const REFUSAL: &str = "Only moderators can manage saved responses.";
 const FAILURE: &str = "Something went wrong on my side. Please try again later.";
 const CONTENTS: [Entry; 1] = [Entry {
@@ -33,15 +39,27 @@ const CONTENTS: [Entry; 1] = [Entry {
 pub enum Action {
     Help(Help<()>),
     ResponseHelp,
-    Add {
-        phrase: Phrase,
-        matching: Matching,
-        source: MessageId,
-    },
+    Add(Draft),
     List(Option<Phrase>),
     Remove(ResponseId),
     Mistake(Mistake),
     Refused,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Draft {
+    pub phrase: Phrase,
+    pub matching: Matching,
+    pub extent: Extent,
+    pub bot: Option<BotTag>,
+    pub link: Link,
+    pub places: Vec<Link>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum BotTag {
+    User(ChatUserId),
+    Named(FullName),
 }
 
 #[derive(Debug)]
@@ -67,22 +85,26 @@ impl ResponseCommand {
 }
 
 #[derive(Debug)]
-pub struct ResponseCommands<R, L> {
+pub struct ResponseCommands<R, L, B> {
     responses: R,
-    reader: L,
+    chat: L,
+    bots: B,
     site: Url,
     cooldown: Duration,
+    log_topic: TopicName,
     added_by: HashMap<MessageId, ResponseId>,
 }
 
-impl<R: Responses, L: MessageReader> ResponseCommands<R, L> {
+impl<R: Responses, L: Chat, B: ResponseBots> ResponseCommands<R, L, B> {
     #[must_use]
-    pub fn new(responses: R, reader: L, site: Url, config: &Config) -> Self {
+    pub fn new(responses: R, chat: L, bots: B, site: Url, config: &Config) -> Self {
         Self {
             responses,
-            reader,
+            chat,
+            bots,
             site,
             cooldown: config.cooldown,
+            log_topic: config.log_topic.clone(),
             added_by: HashMap::new(),
         }
     }
@@ -91,14 +113,7 @@ impl<R: Responses, L: MessageReader> ResponseCommands<R, L> {
         let outcome = match command.action {
             Action::Help(Help::Contents) => return Handling::Contents(&CONTENTS),
             Action::Help(Help::Page(())) | Action::ResponseHelp => Ok(self.help()),
-            Action::Add {
-                phrase,
-                matching,
-                source,
-            } => {
-                self.add(phrase, matching, source, command.sender, command.message)
-                    .await
-            }
+            Action::Add(draft) => self.add(draft, command.sender, command.message).await,
             Action::List(phrase) => self.list(phrase.as_ref()).await,
             Action::Remove(id) => self.remove(id).await,
             Action::Mistake(mistake) => Ok(self.explain(mistake)),
@@ -112,46 +127,143 @@ impl<R: Responses, L: MessageReader> ResponseCommands<R, L> {
 
     async fn add(
         &mut self,
-        phrase: Phrase,
-        matching: Matching,
-        source: MessageId,
+        draft: Draft,
         sender: ChatUserId,
         message: MessageId,
     ) -> Result<String, ResponsesError> {
-        let markdown = match self.reader.read(source).await {
-            Ok(markdown) => markdown,
-            Err(ReadError::Unreadable) => {
-                return Ok("I can't read that message. It may have been deleted, or it may be in a private channel that I am not subscribed to.".to_owned());
-            }
-            Err(ReadError::Failed(cause)) => {
-                tracing::warn!(error = %cause, error.cause = cause_of(&*cause), zulip_message_id = source.0, "could not read a linked message");
-                return Ok(FAILURE.to_owned());
-            }
+        let bot = match draft.bot.map(|tag| self.bot_tagged(&tag)).transpose() {
+            Ok(bot) => bot,
+            Err(refusal) => return Ok(refusal),
         };
-        let preview = preview(&markdown);
-        let id = self
-            .responses
-            .add(NewResponse {
-                phrase: phrase.clone(),
-                matching,
-                markdown,
-                source,
-                added_by: sender,
-            })
-            .await?;
-        let replaced = match self.added_by.insert(message, id) {
+        let (source, messages) = match self.read_source(&draft.link).await {
+            Ok(read) => read,
+            Err(error) => return Ok(refusal(error, unreadable(&draft.link))),
+        };
+        let places = match self.join_places(&draft.places).await {
+            Ok(places) => places,
+            Err(error) => return Ok(refusal(error, UNKNOWN_PLACE)),
+        };
+        let response = NewResponse {
+            phrase: draft.phrase,
+            matching: draft.matching,
+            extent: draft.extent,
+            source,
+            bot,
+            places,
+            added_by: sender,
+        };
+        let confirmation = self.confirmation(&response, &messages);
+        let id = self.responses.add(response).await?;
+        let replacement = self
+            .replace_earlier(message, id)
+            .await?
+            .map(|earlier| format!(" It replaces response `{earlier}`."))
+            .unwrap_or_default();
+        Ok(format!(
+            "Response `{id}` answers {confirmation}.{replacement}"
+        ))
+    }
+
+    fn confirmation(&self, response: &NewResponse, messages: &[MessageText]) -> String {
+        let answer = match &response.source {
+            Source::Message(_) => messages
+                .first()
+                .map(|markdown| preview(markdown))
+                .unwrap_or_default(),
+            Source::Topic(_) => format!("any message in {}", link_to(&response.source, &self.site)),
+        };
+        format!(
+            "{} with {answer}{}{}",
+            phrase_shown(&response.phrase, response.matching, response.extent),
+            as_bot(response.bot.as_ref()),
+            self.places_shown(&response.places)
+        )
+    }
+
+    fn bot_tagged(&self, tag: &BotTag) -> Result<BotName, String> {
+        let tagged = match tag {
+            BotTag::User(user) => self.bots.tagged(*user),
+            BotTag::Named(name) => self.bots.named(name),
+        };
+        match tagged {
+            Tagged::Bot(bot) => Ok(bot),
+            Tagged::SigningIn => Err(SIGNING_IN.to_owned()),
+            Tagged::NotABot => Err(format!(
+                "{} is not one of my puppet bots. Tag one of them, or leave the tag out and I respond myself.",
+                tag_shown(tag)
+            )),
+        }
+    }
+
+    async fn read_source(&self, link: &Link) -> Result<(Source, Vec<MessageText>), ReadError> {
+        let source = match link {
+            Link::Message(id) => Source::Message(*id),
+            Link::Topic { channel, topic } => {
+                Source::Topic(self.joined_topic(channel, topic).await?)
+            }
+            Link::Channel(_) => return Err(ReadError::Unreadable),
+        };
+        let messages = source.messages(&self.chat).await?;
+        Ok((source, messages))
+    }
+
+    async fn join_places(&self, places: &[Link]) -> Result<Vec<Place>, ReadError> {
+        let mut joined = Vec::new();
+        for place in places {
+            joined.push(match place {
+                Link::Channel(channel) => Place::Channel(self.joined(channel).await?),
+                Link::Topic { channel, topic } => {
+                    Place::Topic(self.joined_topic(channel, topic).await?)
+                }
+                Link::Message(_) => return Err(ReadError::Unreadable),
+            });
+        }
+        Ok(joined)
+    }
+
+    async fn joined_topic(
+        &self,
+        channel: &LinkedChannel,
+        topic: &TopicName,
+    ) -> Result<ChannelTopic, ReadError> {
+        Ok(ChannelTopic {
+            channel: self.joined(channel).await?,
+            name: topic.clone(),
+        })
+    }
+
+    async fn joined(&self, channel: &LinkedChannel) -> Result<ChannelId, ReadError> {
+        match channel {
+            LinkedChannel::Id(id) => {
+                self.chat.join(*id).await?;
+                Ok(*id)
+            }
+            LinkedChannel::Named(name) => self.chat.join_named(name).await,
+        }
+    }
+
+    fn places_shown(&self, places: &[Place]) -> String {
+        if places.is_empty() {
+            return String::new();
+        }
+        let links: Vec<String> = places
+            .iter()
+            .map(|place| place_link(place, &self.site).to_string())
+            .collect();
+        format!(", only in {}", links.join(", "))
+    }
+
+    async fn replace_earlier(
+        &mut self,
+        message: MessageId,
+        id: ResponseId,
+    ) -> Result<Option<ResponseId>, ResponsesError> {
+        Ok(match self.added_by.insert(message, id) {
             Some(earlier) if earlier != id => {
                 self.responses.remove(earlier).await?.then_some(earlier)
             }
             _ => None,
-        };
-        let replacement = replaced
-            .map(|earlier| format!(" It replaces response `{earlier}`."))
-            .unwrap_or_default();
-        Ok(format!(
-            "Response `{id}` answers {} with {preview}.{replacement}",
-            phrase_shown(&phrase, matching)
-        ))
+        })
     }
 
     async fn list(&self, phrase: Option<&Phrase>) -> Result<String, ResponsesError> {
@@ -162,7 +274,10 @@ impl<R: Responses, L: MessageReader> ResponseCommands<R, L> {
                 |phrase| format!("There are no saved responses to {}.", code(phrase)),
             ));
         }
-        let lines: Vec<String> = responses.iter().map(line).collect();
+        let lines: Vec<String> = responses
+            .iter()
+            .map(|response| self.line(response))
+            .collect();
         Ok(format!("Saved responses:\n{}", lines.join("\n")))
     }
 
@@ -175,50 +290,138 @@ impl<R: Responses, L: MessageReader> ResponseCommands<R, L> {
     }
 
     fn help(&self) -> String {
+        let commands: Vec<String> = self
+            .help_commands()
+            .iter()
+            .map(|(title, command, explanation)| {
+                format!("```spoiler {title}\n{command}\n{explanation}\n```")
+            })
+            .collect();
         format!(
             "**Responses**\n\
-             Save responses to phrases: when a saved phrase appears in a channel message, I answer in the same topic with one of its responses, chosen at random.\n\
-             - `response add \"<phrase>\" <message link>` saves a copy of the linked message as a response to the phrase, like `response add \"gg\" <message link>`.\n\
-             - `response add exact \"<phrase>\" <message link>` does the same, but the phrase matches only in exactly the case you type, like `response add exact \"GG\" <message link>`.\n\
-             - `response list` lists the saved responses and their ids. Add a phrase to list only its responses, like `response list \"gg\"`.\n\
-             - `response remove <id>` removes a response, like `response remove 3`.\n\
+             The `response` commands allow you to configure this bot and its puppet bots to respond to certain trigger phrases with saved responses. When one of the configured trigger phrases appears in a message in a channel, I, or one of my puppet bots, will respond in the same topic with one of the preconfigured responses. If multiple responses are configured for the same trigger phrase, then the response given is chosen at random.\n\
              \n\
-             A phrase matches whole words, in any case unless it was added with `exact`. Later edits to a linked message do not change its copy. After I answer a phrase in a topic, I wait {} before I answer it there again.",
-            humantime::format_duration(self.cooldown)
+             {commands}\n\
+             \n\
+             I read the linked message or topic every time I respond, so edits, new messages, and deleted messages take effect right away. From a topic, I only use its newest 1000 messages. If a trigger phrase has more than one response, I pick from all of their messages together, so each message has the same chance of being chosen.\n\
+             \n\
+             When you add a topic, I join its channel so I can keep track of it. If the topic is renamed, resolved, or moved to another channel I'm in, its responses move with it, and I post a note in `{log_topic}` in its new channel. If it's moved to a channel I'm not in, I lose track of it, and you'll need to add it again with its new link.\n\
+             \n\
+             I skip messages from me, my puppet bots, and Zulip's notification bot when picking a response. After I respond to a trigger phrase in a topic, I wait {cooldown} before responding to it in that topic again. This setting can be changed by my maintainers.",
+            commands = commands.join("\n\n"),
+            log_topic = self.log_topic.as_str(),
+            cooldown = humantime::format_duration(self.cooldown)
         )
+    }
+
+    fn help_commands(&self) -> [(&'static str, &'static str, String); 7] {
+        [
+            (
+                "Respond with a message",
+                "`response add \"<trigger-phrase>\" <message link>`",
+                "Configures me (and not one of my puppet bots) to respond to the trigger phrase with the contents of the linked message. For example, if you configure me with `response add \"gg\" <message link>`, I will respond to \"gg\". Note that I will respond to it when it shows up anywhere in the message, except if it's part of a word, like \"suggested\".".to_owned(),
+            ),
+            (
+                "Respond from a topic",
+                "`response add \"<trigger-phrase>\" <topic link>`",
+                "Configures me to respond to the trigger phrase with one of the messages in the linked topic, picked at random. For example, `response add \"magic 8 ball\" <topic link>`.".to_owned(),
+            ),
+            (
+                "Options",
+                "`response add <options> \"<trigger-phrase>\" <link>`",
+                "Changes when I respond. `exact-case` responds only when the trigger phrase appears in exactly the case you typed. `whole-message` responds only when the trigger phrase is the entire message. Use both if you like, like `response add whole-message exact-case \"ELO\" <message link>`.".to_owned(),
+            ),
+            (
+                "Respond as a puppet bot",
+                "`response add @**<puppet bot>** \"<trigger-phrase>\" <link>`",
+                format!(
+                    "Configures one of my puppet bots to respond instead of me. Tag it by picking it from the list Zulip shows when you type `@`. Options go before the tag, like `response add exact-case @**Tips Bot** \"GG\" <message link>`.{}",
+                    self.puppets_shown()
+                ),
+            ),
+            (
+                "Limit where",
+                "`response add \"<trigger-phrase>\" <link> in <channels or topics>`",
+                "Limits where I, or my puppet bots, will respond to the trigger phrase. For example, with `response add \"gg\" <message link> in #**chess** #**off-topic>memes**`, I only respond to \"gg\" in the #**chess** channel and in the #**off-topic>memes** topic.".to_owned(),
+            ),
+            (
+                "List",
+                "`response list`",
+                "Shows every saved response, with its id, its options, and a link to the message or topic it responds with. For example, `response list \"gg\"` shows only the responses to \"gg\".".to_owned(),
+            ),
+            (
+                "Remove",
+                "`response remove <id>`",
+                "Deletes a saved response. You can find its id with `response list`. For example, `response remove 3`.".to_owned(),
+            ),
+        ]
+    }
+
+    fn puppets_shown(&self) -> String {
+        let puppets = self.bots.signed_in();
+        if puppets.is_empty() {
+            return String::new();
+        }
+        let mentions: Vec<String> = puppets.iter().map(|name| format!("@_**{name}**")).collect();
+        format!(" My puppet bots: {}.", mentions.join(", "))
     }
 
     fn explain(&self, mistake: Mistake) -> String {
         match mistake {
             Mistake::Unknown => self.help(),
-            Mistake::Add => "Use `response add \"<phrase>\" <message link>`, with the phrase in double quotes, or `response add exact \"<phrase>\" <message link>` to match only that case.".to_owned(),
-            Mistake::List => "Use `response list`, or `response list \"<phrase>\"` for the responses to one phrase.".to_owned(),
+            Mistake::Add => "Use `response add \"<trigger-phrase>\" <message or topic link>`, with the trigger phrase in double quotes. Options such as `exact-case` and `whole-message` go first, each at most once, then the tag of a puppet bot if you want one to respond instead of me.".to_owned(),
+            Mistake::List => "Use `response list`, or `response list \"<trigger-phrase>\"` for the responses to one trigger phrase.".to_owned(),
             Mistake::Remove => "Use `response remove <id>`. `response list` shows the ids.".to_owned(),
-            Mistake::EmptyPhrase => "The phrase between the quotes is empty.".to_owned(),
-            Mistake::Link(LinkMistake::NotAMessageLink) => "That is not a link to a message. To copy one, open the message's menu and choose **Copy link to message**.".to_owned(),
-            Mistake::Link(LinkMistake::OtherSite) => format!("That link is to another site. Link to a message on {}.", self.site),
+            Mistake::EmptyPhrase => "The trigger phrase between the quotes is empty.".to_owned(),
+            Mistake::Bot => "I can't tell which user that tag names. Tag the puppet bot by choosing it from the list Zulip shows as you type its name.".to_owned(),
+            Mistake::Link(LinkMistake::NotALink) => "That is not a link to a message or a topic. To copy one, open the message's menu and choose **Copy link to message**, or the topic's menu and choose **Copy link to topic**.".to_owned(),
+            Mistake::Link(LinkMistake::NotAPlace) => "The places after `in` are channels or topics, like `#**chess**` or `#**chess>openings**`, not messages.".to_owned(),
+            Mistake::Link(LinkMistake::OtherSite) => format!("That link is to another site. Link to a message or a topic on {}.", self.site),
+        }
+    }
+
+    fn line(&self, response: &Response) -> String {
+        format!(
+            "- {}{}: {}{}",
+            response_shown(response),
+            as_bot(response.bot.as_ref()),
+            link_to(&response.source, &self.site),
+            self.places_shown(&response.places)
+        )
+    }
+}
+
+const fn unreadable(link: &Link) -> &'static str {
+    match link {
+        Link::Message(_) => {
+            "I can't read that message. It may have been deleted, or it may be in a private channel that I am not subscribed to."
+        }
+        Link::Topic { .. } | Link::Channel(_) => {
+            "I can't read any messages in that topic. It may be empty or renamed, or it may be in a private channel that I can't join."
         }
     }
 }
 
-fn line(response: &Response) -> String {
-    format!(
-        "- `{}` {}: {}",
-        response.id,
-        phrase_shown(&response.phrase, response.matching),
-        preview(&response.markdown)
-    )
-}
-
-fn phrase_shown(phrase: &Phrase, matching: Matching) -> String {
-    match matching {
-        Matching::AnyCase => code(phrase),
-        Matching::ExactCase => format!("{} (exact case)", code(phrase)),
+fn tag_shown(tag: &BotTag) -> String {
+    match tag {
+        BotTag::User(user) => format!("@_**|{}**", user.0),
+        BotTag::Named(name) => format!("@_**{name}**"),
     }
 }
 
-fn code(text: &str) -> String {
-    format!("`{}`", text.replace('`', "'"))
+fn as_bot(bot: Option<&BotName>) -> String {
+    bot.map(|bot| format!(" as puppet bot `{bot}`"))
+        .unwrap_or_default()
+}
+
+fn refusal(error: ReadError, unreadable: &str) -> String {
+    match error {
+        ReadError::Unreadable => unreadable.to_owned(),
+        ReadError::Failed(cause) => {
+            tracing::warn!(error = %cause, error.cause = cause_of(&*cause), "could not read a linked message, topic or channel");
+            FAILURE.to_owned()
+        }
+    }
 }
 
 fn preview(markdown: &str) -> String {
@@ -234,7 +437,7 @@ fn preview(markdown: &str) -> String {
     code(&shown)
 }
 
-impl<R: Responses, L: MessageReader> ResponseCommands<R, L> {
+impl<R: Responses, L: Chat, B: ResponseBots> ResponseCommands<R, L, B> {
     pub fn listen(self) -> (ActorRef<Self>, Listener) {
         let site = self.site.clone();
         let response_commands = Self::spawn(self);
@@ -250,7 +453,7 @@ impl<R: Responses, L: MessageReader> ResponseCommands<R, L> {
     }
 }
 
-impl<R: Responses, L: MessageReader> Actor for ResponseCommands<R, L> {
+impl<R: Responses, L: Chat, B: ResponseBots> Actor for ResponseCommands<R, L, B> {
     type Args = Self;
     type Error = Infallible;
 
@@ -266,7 +469,9 @@ impl<R: Responses, L: MessageReader> Actor for ResponseCommands<R, L> {
     }
 }
 
-impl<R: Responses, L: MessageReader> Message<ResponseCommand> for ResponseCommands<R, L> {
+impl<R: Responses, L: Chat, B: ResponseBots> Message<ResponseCommand>
+    for ResponseCommands<R, L, B>
+{
     type Reply = Handling;
 
     async fn handle(

@@ -30,13 +30,15 @@ use crate::heltour::{self, ActiveLeagues, Heltour};
 use crate::league_channels::{LeagueChannelCommands, PostgresLeagueChannels};
 use crate::league_games::{GameLinks, GameReport, Reporter};
 use crate::lichess;
-use crate::responses::{PostgresResponses, Responder, ResponseCommands};
+use crate::responses::{PostgresResponses, Responder, ResponseCommands, TopicFollower};
 use crate::scheduling::Scheduler;
 use crate::signups::{PostgresSignUps, Reactor};
 use crate::status::{Shutdown, Signal, Status};
 use crate::subscriptions::{Notifier, PostgresSubscriptions, SubscriptionCommands};
 use crate::telemetry::cause_of;
-use crate::zulip::{self, Inbox, ZulipMessageReader, ZulipMessenger};
+use crate::zulip::{
+    self, Inbox, ResponseBotSignIn, ZulipMessageReader, ZulipMessenger, ZulipResponseBots,
+};
 use config::Config;
 use prometheus::Sampler;
 
@@ -58,7 +60,7 @@ pub async fn run(config: Config) -> anyhow::Result<()> {
         start_subscription_commands(&config, &subscriptions, &active_leagues);
     let (scheduler, scheduling_listener) = Scheduling::prepare();
     let (registering, registrations_listener) = Registering::start(&pool, &active_leagues);
-    let (response_commands, responses_listener) = start_response_commands(&config, &http, &pool);
+    let (responding, responses_listener) = Responding::prepare(&config, &http, &pool);
     let (link_commands, link_listener) = start_link_commands(&config, &pool);
     let (ruling, rules_listener) = Ruling::start(&pool, &active_leagues);
     let (health_check, health) = start_health(&config, &http, &pool, heltour.clone(), &lichess_api);
@@ -76,13 +78,7 @@ pub async fn run(config: Config) -> anyhow::Result<()> {
             rules_listener,
         ],
     );
-    let responding = Responding::start(
-        response_commands,
-        &conversations,
-        &config,
-        &pool,
-        &messenger,
-    );
+    let responding = Responding::start(responding, &conversations, &config, &messenger);
     let accounts = accounts::Linking::new(PostgresAccounts::new(pool.clone()), heltour.clone());
     let joins = (&heltour, &pool, &active_leagues);
     let linking = Linking::start(link_commands, &accounts, joins, &messenger, &conversations);
@@ -197,23 +193,6 @@ fn start_subscription_commands(
         subscriptions.clone(),
         config.lichess.base_url.clone(),
         active_leagues.subscribe(),
-    )
-    .listen()
-}
-
-fn start_response_commands(
-    config: &Config,
-    http: &reqwest::Client,
-    pool: &PgPool,
-) -> (
-    ActorRef<ResponseCommands<PostgresResponses, ZulipMessageReader>>,
-    Listener,
-) {
-    ResponseCommands::new(
-        PostgresResponses::new(pool.clone()),
-        ZulipMessageReader::new(http.clone(), &config.zulip),
-        config.zulip.site.clone(),
-        &config.responses,
     )
     .listen()
 }
@@ -573,23 +552,85 @@ impl Scheduling {
     }
 }
 
+type ResponseCommandsActor =
+    ResponseCommands<PostgresResponses, ZulipMessageReader, ZulipResponseBots>;
+
 struct Responding {
-    commands: ActorRef<ResponseCommands<PostgresResponses, ZulipMessageReader>>,
-    responder: ActorRef<Responder<PostgresResponses, ZulipMessenger>>,
+    commands: ActorRef<ResponseCommandsActor>,
+    sign_in: ActorRef<ResponseBotSignIn>,
+    responder: ActorRef<
+        Responder<PostgresResponses, ZulipMessenger, ZulipResponseBots, ZulipMessageReader>,
+    >,
+    follower: ActorRef<TopicFollower<PostgresResponses, ZulipMessenger, ZulipMessageReader>>,
+}
+
+struct PreparedResponding {
+    commands: ActorRef<ResponseCommandsActor>,
+    sign_in: ActorRef<ResponseBotSignIn>,
+    responses: PostgresResponses,
+    chat: ZulipMessageReader,
+    bots: ZulipResponseBots,
 }
 
 impl Responding {
+    fn prepare(
+        config: &Config,
+        http: &reqwest::Client,
+        pool: &PgPool,
+    ) -> (PreparedResponding, Listener) {
+        let responses = PostgresResponses::new(pool.clone());
+        let chat =
+            ZulipMessageReader::new(http.clone(), &config.zulip).ignoring(&config.response_bots);
+        let (bots, sign_in) =
+            ZulipResponseBots::new(http.clone(), &config.zulip, &config.response_bots);
+        let (commands, listener) = ResponseCommands::new(
+            responses.clone(),
+            chat.clone(),
+            bots.clone(),
+            config.zulip.site.clone(),
+            &config.responses,
+        )
+        .listen();
+        let prepared = PreparedResponding {
+            commands,
+            sign_in: ResponseBotSignIn::spawn(sign_in),
+            responses,
+            chat,
+            bots,
+        };
+        (prepared, listener)
+    }
+
     fn start(
-        commands: ActorRef<ResponseCommands<PostgresResponses, ZulipMessageReader>>,
+        prepared: PreparedResponding,
         conversations: &Conversations,
         config: &Config,
-        pool: &PgPool,
         messenger: &ZulipMessenger,
     ) -> Self {
+        let PreparedResponding {
+            commands,
+            sign_in,
+            responses,
+            chat,
+            bots,
+        } = prepared;
+        let follower = TopicFollower::spawn((
+            TopicFollower::new(
+                responses.clone(),
+                messenger.clone(),
+                chat.clone(),
+                config.zulip.site.clone(),
+                &config.responses,
+            ),
+            conversations.inbox.clone().recipient(),
+        ));
         let responder = Responder::spawn((
             Responder::new(
-                PostgresResponses::new(pool.clone()),
+                responses,
                 messenger.clone(),
+                bots,
+                chat,
+                config.zulip.site.clone(),
                 &config.responses,
                 StdRng::from_os_rng(),
             ),
@@ -597,7 +638,9 @@ impl Responding {
         ));
         Self {
             commands,
+            sign_in,
             responder,
+            follower,
         }
     }
 
@@ -605,11 +648,15 @@ impl Responding {
         tokio::select! {
             () = self.commands.wait_for_shutdown() => anyhow::anyhow!("response commands stopped unexpectedly"),
             () = self.responder.wait_for_shutdown() => anyhow::anyhow!("responder stopped unexpectedly"),
+            () = self.follower.wait_for_shutdown() => anyhow::anyhow!("topic follower stopped unexpectedly"),
+            () = self.sign_in.wait_for_shutdown() => anyhow::anyhow!("response bot sign-in stopped unexpectedly"),
         }
     }
 
     async fn stop(&self) {
         stop(&self.responder).await;
+        stop(&self.follower).await;
+        stop(&self.sign_in).await;
         stop(&self.commands).await;
     }
 }

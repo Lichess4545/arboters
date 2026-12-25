@@ -1,0 +1,137 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "\n        SELECT id, phrase, matching AS \"matching: StoredMatching\", whole_message,\n            source_message_id, source_channel_id, source_topic, bot_name,\n            ARRAY(\n                SELECT channel_id FROM response_places AS place\n                WHERE place.response_id = responses.id\n                ORDER BY channel_id, topic NULLS FIRST\n            ) AS \"place_channels!\",\n            ARRAY(\n                SELECT topic FROM response_places AS place\n                WHERE place.response_id = responses.id\n                ORDER BY channel_id, topic NULLS FIRST\n            ) AS \"place_topics!: Vec<Option<String>>\"\n        FROM responses\n        WHERE ($1::TEXT IS NULL OR lower(phrase) = lower($1))\n            AND ($2::BIGINT[] IS NULL OR id = ANY($2))\n        ORDER BY lower(phrase), id\n        ",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "id",
+        "type_info": "Int8",
+        "origin": {
+          "Table": {
+            "table": "responses",
+            "name": "id"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "phrase",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "responses",
+            "name": "phrase"
+          }
+        }
+      },
+      {
+        "ordinal": 2,
+        "name": "matching: StoredMatching",
+        "type_info": {
+          "Custom": {
+            "name": "response_matching",
+            "kind": {
+              "Enum": [
+                "any_case",
+                "exact_case"
+              ]
+            }
+          }
+        },
+        "origin": {
+          "Table": {
+            "table": "responses",
+            "name": "matching"
+          }
+        }
+      },
+      {
+        "ordinal": 3,
+        "name": "whole_message",
+        "type_info": "Bool",
+        "origin": {
+          "Table": {
+            "table": "responses",
+            "name": "whole_message"
+          }
+        }
+      },
+      {
+        "ordinal": 4,
+        "name": "source_message_id",
+        "type_info": "Int8",
+        "origin": {
+          "Table": {
+            "table": "responses",
+            "name": "source_message_id"
+          }
+        }
+      },
+      {
+        "ordinal": 5,
+        "name": "source_channel_id",
+        "type_info": "Int8",
+        "origin": {
+          "Table": {
+            "table": "responses",
+            "name": "source_channel_id"
+          }
+        }
+      },
+      {
+        "ordinal": 6,
+        "name": "source_topic",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "responses",
+            "name": "source_topic"
+          }
+        }
+      },
+      {
+        "ordinal": 7,
+        "name": "bot_name",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "responses",
+            "name": "bot_name"
+          }
+        }
+      },
+      {
+        "ordinal": 8,
+        "name": "place_channels!",
+        "type_info": "Int8Array",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 9,
+        "name": "place_topics!: Vec<Option<String>>",
+        "type_info": "TextArray",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Text",
+        "Int8Array"
+      ]
+    },
+    "nullable": [
+      false,
+      false,
+      false,
+      false,
+      true,
+      true,
+      true,
+      true,
+      null,
+      null
+    ]
+  },
+  "hash": "0e19f8e06874a1a9e867301ce065d675f88e228aa738947059e0730c8a275e25"
+}

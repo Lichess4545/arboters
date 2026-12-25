@@ -1,10 +1,11 @@
 use url::Url;
 
-use super::Action;
+use super::{Action, BotTag, Draft};
+use crate::chat::{ChatUserId, FullName};
 use crate::commands::asked_for_help;
 use crate::responses::ResponseId;
-use crate::responses::link::{LinkMistake, linked_message};
-use crate::responses::phrase::{Matching, Phrase};
+use crate::responses::link::{Link, LinkMistake, linked};
+use crate::responses::phrase::{Extent, Matching, Phrase};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Mistake {
@@ -13,6 +14,7 @@ pub enum Mistake {
     List,
     Remove,
     EmptyPhrase,
+    Bot,
     Link(LinkMistake),
 }
 
@@ -59,20 +61,120 @@ fn response(text: &str, site: &Url) -> Action {
 }
 
 fn add(text: &str, site: &Url) -> Result<Action, Mistake> {
-    let (matching, text) = match first_word(text) {
-        (word, rest) if word.eq_ignore_ascii_case("exact") => (Matching::ExactCase, rest),
-        _ => (Matching::AnyCase, text),
-    };
-    let (inside, link) = quoted(text).ok_or(Mistake::Add)?;
+    let (Options { matching, extent }, text) = options(text)?;
+    let (bot, text) = tagged_bot(text)?;
+    let (inside, rest) = quoted(text).ok_or(Mistake::Add)?;
     let phrase = phrase(inside)?;
-    if link.is_empty() {
-        return Err(Mistake::Add);
-    }
-    Ok(Action::Add {
+    let (link, rest) = next_link(rest).ok_or(Mistake::Add)?;
+    Ok(Action::Add(Draft {
         phrase,
         matching,
-        source: linked_message(link, site).map_err(Mistake::Link)?,
-    })
+        extent,
+        bot,
+        link: source(link, site)?,
+        places: places(rest, site)?,
+    }))
+}
+
+struct Options {
+    matching: Matching,
+    extent: Extent,
+}
+
+fn options(mut text: &str) -> Result<(Options, &str), Mistake> {
+    let (mut matching, mut extent) = (None, None);
+    loop {
+        let (word, rest) = first_word(text);
+        match word.to_lowercase().as_str() {
+            "exact-case" | "exact" => chosen_once(&mut matching, Matching::ExactCase)?,
+            "whole-message" => chosen_once(&mut extent, Extent::WholeMessage)?,
+            _ => {
+                let options = Options {
+                    matching: matching.unwrap_or(Matching::AnyCase),
+                    extent: extent.unwrap_or(Extent::Anywhere),
+                };
+                return Ok((options, text));
+            }
+        }
+        text = rest;
+    }
+}
+
+fn chosen_once<T>(option: &mut Option<T>, value: T) -> Result<(), Mistake> {
+    option.replace(value).map_or(Ok(()), |_| Err(Mistake::Add))
+}
+
+fn source(text: &str, site: &Url) -> Result<Link, Mistake> {
+    match linked(text, site).map_err(Mistake::Link)? {
+        Link::Channel(_) => Err(Mistake::Link(LinkMistake::NotALink)),
+        link => Ok(link),
+    }
+}
+
+fn place(text: &str, site: &Url) -> Result<Link, Mistake> {
+    match linked(text, site).map_err(Mistake::Link)? {
+        Link::Message(_) => Err(Mistake::Link(LinkMistake::NotAPlace)),
+        link => Ok(link),
+    }
+}
+
+fn places(text: &str, site: &Url) -> Result<Vec<Link>, Mistake> {
+    let mut places = Vec::new();
+    let mut rest = match first_word(text) {
+        ("", _) => return Ok(places),
+        (word, rest) if word.eq_ignore_ascii_case("in") && !rest.is_empty() => rest,
+        _ => return Err(Mistake::Add),
+    };
+    while let Some((link, after)) = next_link(rest) {
+        places.push(place(link, site)?);
+        rest = after;
+    }
+    Ok(places)
+}
+
+fn next_link(text: &str) -> Option<(&str, &str)> {
+    let text = text.trim_start();
+    let (link, rest) = text.split_at_checked(link_end(text)?)?;
+    (!link.is_empty()).then(|| (link, rest.trim_start()))
+}
+
+fn link_end(text: &str) -> Option<usize> {
+    if let Some(reference) = text.strip_prefix("#**") {
+        return Some(reference.find("**")? + "#****".len());
+    }
+    let (label, target) = text.split_at_checked(label_end(text)?)?;
+    Some(label.len() + target.find(char::is_whitespace).unwrap_or(target.len()))
+}
+
+fn label_end(text: &str) -> Option<usize> {
+    if text.starts_with('[') {
+        text.find("](")
+    } else {
+        Some(0)
+    }
+}
+
+fn tagged_bot(text: &str) -> Result<(Option<BotTag>, &str), Mistake> {
+    let Some(mention) = text
+        .strip_prefix("@_**")
+        .or_else(|| text.strip_prefix("@**"))
+    else {
+        return Ok((None, text));
+    };
+    let (inside, rest) = mention.split_once("**").ok_or(Mistake::Bot)?;
+    Ok((Some(bot_tag(inside)?), rest.trim_start()))
+}
+
+fn bot_tag(inside: &str) -> Result<BotTag, Mistake> {
+    match inside.rsplit_once('|') {
+        Some((_, id)) => id
+            .parse()
+            .map(|id| BotTag::User(ChatUserId(id)))
+            .map_err(|_| Mistake::Bot),
+        None => FullName::try_new(inside)
+            .map(BotTag::Named)
+            .map_err(|_| Mistake::Bot),
+    }
 }
 
 fn quoted(text: &str) -> Option<(&str, &str)> {

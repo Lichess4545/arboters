@@ -1,8 +1,11 @@
 use std::fmt;
 
-use crate::chat::{ChatUserId, MessageId, MessageText};
+use nutype::nutype;
 
-use super::phrase::{Matching, Phrase};
+use crate::chat::{ChannelId, ChannelTopic, ChatUserId, MessageId, MessageText, TopicName};
+
+use super::phrase::{Extent, Matching, Phrase};
+use super::{Chat, ReadError};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct ResponseId(pub i64);
@@ -13,12 +16,63 @@ impl fmt::Display for ResponseId {
     }
 }
 
+#[nutype(
+    validate(predicate = is_bot_name),
+    derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash, Deref, Display)
+)]
+pub struct BotName(String);
+
+fn is_bot_name(candidate: &str) -> bool {
+    !candidate.is_empty()
+        && candidate.chars().all(|character| {
+            character.is_ascii_lowercase() || character.is_ascii_digit() || character == '-'
+        })
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Source {
+    Message(MessageId),
+    Topic(ChannelTopic),
+}
+
+impl Source {
+    pub async fn messages(&self, chat: &impl Chat) -> Result<Vec<MessageText>, ReadError> {
+        let messages = match self {
+            Self::Message(id) => vec![chat.read(*id).await?],
+            Self::Topic(topic) => chat.read_topic(topic).await?,
+        };
+        if messages.is_empty() {
+            return Err(ReadError::Unreadable);
+        }
+        Ok(messages)
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Place {
+    Channel(ChannelId),
+    Topic(ChannelTopic),
+}
+
+impl Place {
+    fn holds(&self, channel: ChannelId, topic: &TopicName) -> bool {
+        match self {
+            Self::Channel(id) => *id == channel,
+            Self::Topic(place) => {
+                place.channel == channel && place.name.to_lowercase() == topic.to_lowercase()
+            }
+        }
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct NewResponse {
     pub phrase: Phrase,
     pub matching: Matching,
-    pub markdown: MessageText,
-    pub source: MessageId,
+    pub extent: Extent,
+    pub source: Source,
+    pub bot: Option<BotName>,
+    pub places: Vec<Place>,
     pub added_by: ChatUserId,
 }
 
@@ -27,5 +81,35 @@ pub struct Response {
     pub id: ResponseId,
     pub phrase: Phrase,
     pub matching: Matching,
-    pub markdown: MessageText,
+    pub extent: Extent,
+    pub source: Source,
+    pub bot: Option<BotName>,
+    pub places: Vec<Place>,
+}
+
+impl Response {
+    #[must_use]
+    pub fn heard_in(&self, text: &str) -> bool {
+        match self.extent {
+            Extent::Anywhere => self.phrase.appears_in(text, self.matching),
+            Extent::WholeMessage => self.phrase.is_all_of(text, self.matching),
+        }
+    }
+
+    #[must_use]
+    pub fn answers_in(&self, channel: ChannelId, topic: &TopicName) -> bool {
+        self.places.is_empty() || self.places.iter().any(|place| place.holds(channel, topic))
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Dropped {
+    pub id: ResponseId,
+    pub kept: ResponseId,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Followed {
+    pub moved: Vec<Response>,
+    pub dropped: Vec<Dropped>,
 }

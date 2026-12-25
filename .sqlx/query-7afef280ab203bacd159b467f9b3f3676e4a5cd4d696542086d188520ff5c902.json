@@ -1,0 +1,16 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "\n        INSERT INTO response_places (response_id, channel_id, topic)\n        SELECT $1, channel_id, topic FROM UNNEST($2::BIGINT[], $3::TEXT[]) AS place (channel_id, topic)\n        ON CONFLICT DO NOTHING\n        ",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Int8",
+        "Int8Array",
+        "TextArray"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "7afef280ab203bacd159b467f9b3f3676e4a5cd4d696542086d188520ff5c902"
+}

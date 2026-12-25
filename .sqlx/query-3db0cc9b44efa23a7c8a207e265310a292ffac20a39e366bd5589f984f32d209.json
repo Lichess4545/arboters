@@ -1,0 +1,44 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "\n        INSERT INTO responses (\n            phrase, matching, whole_message, source_channel_id, source_topic, bot_name,\n            added_by_user_id\n        )\n        VALUES ($1, $2, $3, $4, $5, $6, $7)\n        ON CONFLICT (lower(phrase), source_channel_id, lower(source_topic))\n        DO UPDATE SET\n            phrase = EXCLUDED.phrase,\n            matching = EXCLUDED.matching,\n            whole_message = EXCLUDED.whole_message,\n            source_topic = EXCLUDED.source_topic,\n            bot_name = EXCLUDED.bot_name,\n            added_by_user_id = EXCLUDED.added_by_user_id\n        RETURNING id\n        ",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "id",
+        "type_info": "Int8",
+        "origin": {
+          "Table": {
+            "table": "responses",
+            "name": "id"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Text",
+        {
+          "Custom": {
+            "name": "response_matching",
+            "kind": {
+              "Enum": [
+                "any_case",
+                "exact_case"
+              ]
+            }
+          }
+        },
+        "Bool",
+        "Int8",
+        "Text",
+        "Text",
+        "Int8"
+      ]
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "3db0cc9b44efa23a7c8a207e265310a292ffac20a39e366bd5589f984f32d209"
+}

@@ -17,7 +17,7 @@ jobs:
       - uses: cachix/install-nix-action@v31
 
       - name: Install devenv
-        run: nix profile install nixpkgs#devenv
+        run: nix profile install --accept-flake-config github:cachix/devenv/v2.4.0
 
       - name: Check nixpkgs and rust-overlay pins match
         run: nix run --inputs-from . nixpkgs#nushell -- ci/nixpkgs-pin.nu

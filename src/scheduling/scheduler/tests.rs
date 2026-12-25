@@ -12,7 +12,8 @@ use wiremock::{Mock, MockServer, ResponseTemplate};
 use super::*;
 use crate::accounts::{PostgresAccounts, Rule, Sharing, Slot};
 use crate::chat::{
-    ChannelName, CommandText, DeliveryError, FullName, MessageId, MessageText, Revision, Role,
+    ChannelId, ChannelName, CommandText, DeliveryError, FullName, MessageId, MessageText, Revision,
+    Role,
 };
 use crate::commands::UNRECOGNIZED;
 use crate::heltour::{Heltour, league};
@@ -240,6 +241,7 @@ impl Chat {
         self.scheduler
             .ask(OverheardMessage {
                 sender: PLAYER,
+                channel_id: ChannelId(1),
                 channel: ChannelName::try_new(channel).unwrap(),
                 topic: TopicName::try_new(topic).unwrap(),
                 text: MessageText::new(text.to_owned()),

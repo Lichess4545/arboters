@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "\n            INSERT INTO responses (phrase, matching, markdown, source_message_id, added_by_user_id)\n            VALUES ($1, $2, $3, $4, $5)\n            ON CONFLICT (lower(phrase), source_message_id)\n            DO UPDATE SET\n                phrase = EXCLUDED.phrase,\n                matching = EXCLUDED.matching,\n                markdown = EXCLUDED.markdown,\n                added_by_user_id = EXCLUDED.added_by_user_id\n            RETURNING id\n            ",
+  "query": "\n        INSERT INTO responses\n            (phrase, matching, whole_message, source_message_id, bot_name, added_by_user_id)\n        VALUES ($1, $2, $3, $4, $5, $6)\n        ON CONFLICT (lower(phrase), source_message_id)\n        DO UPDATE SET\n            phrase = EXCLUDED.phrase,\n            matching = EXCLUDED.matching,\n            whole_message = EXCLUDED.whole_message,\n            bot_name = EXCLUDED.bot_name,\n            added_by_user_id = EXCLUDED.added_by_user_id\n        RETURNING id\n        ",
   "describe": {
     "columns": [
       {
@@ -29,8 +29,9 @@
             }
           }
         },
-        "Text",
+        "Bool",
         "Int8",
+        "Text",
         "Int8"
       ]
     },
@@ -38,5 +39,5 @@
       false
     ]
   },
-  "hash": "a5fc7e7925b7f47700de16afff93ee7264f51dda329af48d427c94dc7ddccd10"
+  "hash": "568a2ba6380cfcae763d6622e979918c1ef1f6f05385d04ce73354ea8ee338f9"
 }

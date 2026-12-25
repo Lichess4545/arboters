@@ -81,3 +81,14 @@ fn a_phrase_may_be_found_after_an_earlier_partial_match() {
 fn a_blank_phrase_is_not_a_phrase() {
     assert!(Phrase::try_new("   ").is_err());
 }
+
+#[test]
+fn a_whole_message_is_the_phrase_once_its_spacing_is_tidied() {
+    let phrase = phrase("Good Game");
+
+    assert!(phrase.is_all_of("  good \n game ", Matching::AnyCase));
+    assert!(phrase.is_all_of("Good Game", Matching::ExactCase));
+    assert!(!phrase.is_all_of("good game", Matching::ExactCase));
+    assert!(!phrase.is_all_of("good game!", Matching::AnyCase));
+    assert!(!phrase.is_all_of("a good game", Matching::AnyCase));
+}
