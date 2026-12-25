@@ -19,13 +19,13 @@ use crate::telemetry::{actor_name, cause_of};
 use super::Config;
 use super::link::{Link, LinkMistake, LinkedChannel, link_to, place_link};
 use super::model::{BotName, NewResponse, Place, Response, ResponseId, Source};
-use super::phrase::{Matching, Phrase};
+use super::phrase::{Extent, Matching, Phrase};
 use super::shown::{code, phrase_shown, response_shown};
 use super::{Chat, ReadError, ResponseBots, Responses, ResponsesError, Tagged};
 use parsing::{Mistake, parse};
 
 const PREVIEW_LENGTH: usize = 60;
-const SIGNING_IN: &str = "My response bots are still signing in to Zulip. Try again shortly.";
+const SIGNING_IN: &str = "My puppet bots are still signing in to Zulip. Try again shortly.";
 const UNKNOWN_PLACE: &str = "I can't use one of the places after `in`. Its channel may not exist, or it may be a private channel that I can't join.";
 const REFUSAL: &str = "Only moderators can manage saved responses.";
 const FAILURE: &str = "Something went wrong on my side. Please try again later.";
@@ -50,6 +50,7 @@ pub enum Action {
 pub struct Draft {
     pub phrase: Phrase,
     pub matching: Matching,
+    pub extent: Extent,
     pub bot: Option<BotTag>,
     pub link: Link,
     pub places: Vec<Link>,
@@ -145,6 +146,7 @@ impl<R: Responses, L: Chat, B: ResponseBots> ResponseCommands<R, L, B> {
         let response = NewResponse {
             phrase: draft.phrase,
             matching: draft.matching,
+            extent: draft.extent,
             source,
             bot,
             places,
@@ -172,7 +174,7 @@ impl<R: Responses, L: Chat, B: ResponseBots> ResponseCommands<R, L, B> {
         };
         format!(
             "{} with {answer}{}{}",
-            phrase_shown(&response.phrase, response.matching),
+            phrase_shown(&response.phrase, response.matching, response.extent),
             as_bot(response.bot.as_ref()),
             self.places_shown(&response.places)
         )
@@ -187,7 +189,7 @@ impl<R: Responses, L: Chat, B: ResponseBots> ResponseCommands<R, L, B> {
             Tagged::Bot(bot) => Ok(bot),
             Tagged::SigningIn => Err(SIGNING_IN.to_owned()),
             Tagged::NotABot => Err(format!(
-                "{} is not one of my response bots. Tag one of them, or leave the tag out and I answer myself.",
+                "{} is not one of my puppet bots. Tag one of them, or leave the tag out and I respond myself.",
                 tag_shown(tag)
             )),
         }
@@ -288,31 +290,90 @@ impl<R: Responses, L: Chat, B: ResponseBots> ResponseCommands<R, L, B> {
     }
 
     fn help(&self) -> String {
+        let commands: Vec<String> = self
+            .help_commands()
+            .iter()
+            .map(|(title, command, explanation)| {
+                format!("```spoiler {title}\n{command}\n{explanation}\n```")
+            })
+            .collect();
         format!(
             "**Responses**\n\
-             Save responses to phrases: when a saved phrase appears in a channel message, I answer in the same topic with one of its responses, chosen at random.\n\
-             - `response add \"<phrase>\" <message link>` answers the phrase with the linked message, like `response add \"gg\" <message link>`.\n\
-             - `response add \"<phrase>\" <topic link>` answers the phrase with any one of the messages in the linked topic, like `response add \"rules\" <topic link>`.\n\
-             - `response add exact \"<phrase>\" <link>` does the same, but the phrase matches only in exactly the case you type, like `response add exact \"GG\" <message link>`.\n\
-             - `response add @**<bot>** \"<phrase>\" <link>` answers as one of my response bots instead of me. With `exact`, the tag goes after it.\n\
-             - `response add \"<phrase>\" <link> in <channel or topic> ...` answers only in those channels and topics, like `response add \"gg\" <message link> in #**chess** #**chess>openings**`.\n\
-             - `response list` lists the saved responses, their ids, and links to their messages and topics. Add a phrase to list only its responses, like `response list \"gg\"`.\n\
-             - `response remove <id>` removes a response, like `response remove 3`.\n\
+             The `response` commands allow you to configure this bot and its puppet bots to respond to certain trigger phrases with saved responses. When one of the configured trigger phrases appears in a message in a channel, I, or one of my puppet bots, will respond in the same topic with one of the preconfigured responses. If multiple responses are configured for the same trigger phrase, then the response given is chosen at random.\n\
              \n\
-             A phrase matches whole words, in any case unless it was added with `exact`. I read the linked messages and topics each time I answer, so edits and new or deleted messages count right away; from a topic I read its newest 1000 messages. When a phrase has several responses, every message they link to is equally likely. To follow a topic, I subscribe to its channel: when the whole topic is renamed, resolved or moved to a channel I am in, its responses follow it, and I say so in the topic `{}` of its new channel. A topic moved to a channel I am not in is lost, so add it again with its new link. Messages from me and from Zulip's notification bot are never answers. After I answer a phrase in a topic, I wait {} before I answer it there again.",
-            self.log_topic.as_str(),
-            humantime::format_duration(self.cooldown)
+             {commands}\n\
+             \n\
+             I read the linked message or topic every time I respond, so edits, new messages, and deleted messages take effect right away. From a topic, I only use its newest 1000 messages. If a trigger phrase has more than one response, I pick from all of their messages together, so each message has the same chance of being chosen.\n\
+             \n\
+             When you add a topic, I join its channel so I can keep track of it. If the topic is renamed, resolved, or moved to another channel I'm in, its responses move with it, and I post a note in `{log_topic}` in its new channel. If it's moved to a channel I'm not in, I lose track of it, and you'll need to add it again with its new link.\n\
+             \n\
+             I skip messages from me, my puppet bots, and Zulip's notification bot when picking a response. After I respond to a trigger phrase in a topic, I wait {cooldown} before responding to it in that topic again. This setting can be changed by my maintainers.",
+            commands = commands.join("\n\n"),
+            log_topic = self.log_topic.as_str(),
+            cooldown = humantime::format_duration(self.cooldown)
         )
+    }
+
+    fn help_commands(&self) -> [(&'static str, &'static str, String); 7] {
+        [
+            (
+                "Respond with a message",
+                "`response add \"<trigger-phrase>\" <message link>`",
+                "Configures me (and not one of my puppet bots) to respond to the trigger phrase with the contents of the linked message. For example, if you configure me with `response add \"gg\" <message link>`, I will respond to \"gg\". Note that I will respond to it when it shows up anywhere in the message, except if it's part of a word, like \"suggested\".".to_owned(),
+            ),
+            (
+                "Respond from a topic",
+                "`response add \"<trigger-phrase>\" <topic link>`",
+                "Configures me to respond to the trigger phrase with one of the messages in the linked topic, picked at random. For example, `response add \"magic 8 ball\" <topic link>`.".to_owned(),
+            ),
+            (
+                "Options",
+                "`response add <options> \"<trigger-phrase>\" <link>`",
+                "Changes when I respond. `exact-case` responds only when the trigger phrase appears in exactly the case you typed. `whole-message` responds only when the trigger phrase is the entire message. Use both if you like, like `response add whole-message exact-case \"ELO\" <message link>`.".to_owned(),
+            ),
+            (
+                "Respond as a puppet bot",
+                "`response add @**<puppet bot>** \"<trigger-phrase>\" <link>`",
+                format!(
+                    "Configures one of my puppet bots to respond instead of me. Tag it by picking it from the list Zulip shows when you type `@`. Options go before the tag, like `response add exact-case @**Tips Bot** \"GG\" <message link>`.{}",
+                    self.puppets_shown()
+                ),
+            ),
+            (
+                "Limit where",
+                "`response add \"<trigger-phrase>\" <link> in <channels or topics>`",
+                "Limits where I, or my puppet bots, will respond to the trigger phrase. For example, with `response add \"gg\" <message link> in #**chess** #**off-topic>memes**`, I only respond to \"gg\" in the #**chess** channel and in the #**off-topic>memes** topic.".to_owned(),
+            ),
+            (
+                "List",
+                "`response list`",
+                "Shows every saved response, with its id, its options, and a link to the message or topic it responds with. For example, `response list \"gg\"` shows only the responses to \"gg\".".to_owned(),
+            ),
+            (
+                "Remove",
+                "`response remove <id>`",
+                "Deletes a saved response. You can find its id with `response list`. For example, `response remove 3`.".to_owned(),
+            ),
+        ]
+    }
+
+    fn puppets_shown(&self) -> String {
+        let puppets = self.bots.signed_in();
+        if puppets.is_empty() {
+            return String::new();
+        }
+        let mentions: Vec<String> = puppets.iter().map(|name| format!("@_**{name}**")).collect();
+        format!(" My puppet bots: {}.", mentions.join(", "))
     }
 
     fn explain(&self, mistake: Mistake) -> String {
         match mistake {
             Mistake::Unknown => self.help(),
-            Mistake::Add => "Use `response add \"<phrase>\" <message or topic link>`, with the phrase in double quotes, or `response add exact \"<phrase>\" <message or topic link>` to match only that case. To answer as a response bot, tag it just before the phrase.".to_owned(),
-            Mistake::List => "Use `response list`, or `response list \"<phrase>\"` for the responses to one phrase.".to_owned(),
+            Mistake::Add => "Use `response add \"<trigger-phrase>\" <message or topic link>`, with the trigger phrase in double quotes. Options such as `exact-case` and `whole-message` go first, each at most once, then the tag of a puppet bot if you want one to respond instead of me.".to_owned(),
+            Mistake::List => "Use `response list`, or `response list \"<trigger-phrase>\"` for the responses to one trigger phrase.".to_owned(),
             Mistake::Remove => "Use `response remove <id>`. `response list` shows the ids.".to_owned(),
-            Mistake::EmptyPhrase => "The phrase between the quotes is empty.".to_owned(),
-            Mistake::Bot => "I can't tell which user that tag names. Tag the bot by choosing it from the list Zulip shows as you type its name.".to_owned(),
+            Mistake::EmptyPhrase => "The trigger phrase between the quotes is empty.".to_owned(),
+            Mistake::Bot => "I can't tell which user that tag names. Tag the puppet bot by choosing it from the list Zulip shows as you type its name.".to_owned(),
             Mistake::Link(LinkMistake::NotALink) => "That is not a link to a message or a topic. To copy one, open the message's menu and choose **Copy link to message**, or the topic's menu and choose **Copy link to topic**.".to_owned(),
             Mistake::Link(LinkMistake::NotAPlace) => "The places after `in` are channels or topics, like `#**chess**` or `#**chess>openings**`, not messages.".to_owned(),
             Mistake::Link(LinkMistake::OtherSite) => format!("That link is to another site. Link to a message or a topic on {}.", self.site),
@@ -349,7 +410,7 @@ fn tag_shown(tag: &BotTag) -> String {
 }
 
 fn as_bot(bot: Option<&BotName>) -> String {
-    bot.map(|bot| format!(" as response bot `{bot}`"))
+    bot.map(|bot| format!(" as puppet bot `{bot}`"))
         .unwrap_or_default()
 }
 

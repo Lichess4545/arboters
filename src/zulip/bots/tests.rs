@@ -130,6 +130,7 @@ async fn a_response_bot_signs_in_as_its_own_user_and_posts_with_its_own_key() {
     assert_eq!(bots.tagged(ChatUserId(13)), Tagged::NotABot);
     assert_eq!(bots.named(&full_name("tIPS")), Tagged::Bot(name("tips")));
     assert_eq!(bots.named(&full_name("Arboters")), Tagged::NotABot);
+    assert_eq!(bots.signed_in(), [full_name("Tips")]);
     assert_eq!(bots.standing(&name("tips")), BotStanding::SignedIn);
     assert_eq!(bots.standing(&name("gone")), BotStanding::NotConfigured);
 }

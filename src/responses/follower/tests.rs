@@ -7,7 +7,7 @@ use super::*;
 use crate::chat::{ChannelName, ChatUserId, DeliveryError, MessageId};
 use crate::responses::PostgresResponses;
 use crate::responses::model::{NewResponse, Place, ResponseId, Source};
-use crate::responses::phrase::{Matching, Phrase};
+use crate::responses::phrase::{Extent, Matching, Phrase};
 use crate::responses::testing::KnownChat;
 use crate::testing::Collected;
 
@@ -80,6 +80,7 @@ impl Chat {
             .add(NewResponse {
                 phrase: Phrase::try_new(phrase).unwrap(),
                 matching: Matching::AnyCase,
+                extent: Extent::Anywhere,
                 source: Source::Topic(topic),
                 bot: None,
                 places: Vec::new(),
@@ -94,6 +95,7 @@ impl Chat {
             .add(NewResponse {
                 phrase: Phrase::try_new(phrase).unwrap(),
                 matching: Matching::AnyCase,
+                extent: Extent::Anywhere,
                 source: Source::Message(MessageId(1)),
                 bot: None,
                 places: vec![Place::Topic(topic)],

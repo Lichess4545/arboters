@@ -4,7 +4,7 @@ use nutype::nutype;
 
 use crate::chat::{ChannelId, ChannelTopic, ChatUserId, MessageId, MessageText, TopicName};
 
-use super::phrase::{Matching, Phrase};
+use super::phrase::{Extent, Matching, Phrase};
 use super::{Chat, ReadError};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -69,6 +69,7 @@ impl Place {
 pub struct NewResponse {
     pub phrase: Phrase,
     pub matching: Matching,
+    pub extent: Extent,
     pub source: Source,
     pub bot: Option<BotName>,
     pub places: Vec<Place>,
@@ -80,12 +81,21 @@ pub struct Response {
     pub id: ResponseId,
     pub phrase: Phrase,
     pub matching: Matching,
+    pub extent: Extent,
     pub source: Source,
     pub bot: Option<BotName>,
     pub places: Vec<Place>,
 }
 
 impl Response {
+    #[must_use]
+    pub fn heard_in(&self, text: &str) -> bool {
+        match self.extent {
+            Extent::Anywhere => self.phrase.appears_in(text, self.matching),
+            Extent::WholeMessage => self.phrase.is_all_of(text, self.matching),
+        }
+    }
+
     #[must_use]
     pub fn answers_in(&self, channel: ChannelId, topic: &TopicName) -> bool {
         self.places.is_empty() || self.places.iter().any(|place| place.holds(channel, topic))

@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "\n        SELECT id, phrase, matching AS \"matching: StoredMatching\",\n            source_message_id, source_channel_id, source_topic, bot_name,\n            ARRAY(\n                SELECT channel_id FROM response_places AS place\n                WHERE place.response_id = responses.id\n                ORDER BY channel_id, topic NULLS FIRST\n            ) AS \"place_channels!\",\n            ARRAY(\n                SELECT topic FROM response_places AS place\n                WHERE place.response_id = responses.id\n                ORDER BY channel_id, topic NULLS FIRST\n            ) AS \"place_topics!: Vec<Option<String>>\"\n        FROM responses\n        WHERE ($1::TEXT IS NULL OR lower(phrase) = lower($1))\n            AND ($2::BIGINT[] IS NULL OR id = ANY($2))\n        ORDER BY lower(phrase), id\n        ",
+  "query": "\n        SELECT id, phrase, matching AS \"matching: StoredMatching\", whole_message,\n            source_message_id, source_channel_id, source_topic, bot_name,\n            ARRAY(\n                SELECT channel_id FROM response_places AS place\n                WHERE place.response_id = responses.id\n                ORDER BY channel_id, topic NULLS FIRST\n            ) AS \"place_channels!\",\n            ARRAY(\n                SELECT topic FROM response_places AS place\n                WHERE place.response_id = responses.id\n                ORDER BY channel_id, topic NULLS FIRST\n            ) AS \"place_topics!: Vec<Option<String>>\"\n        FROM responses\n        WHERE ($1::TEXT IS NULL OR lower(phrase) = lower($1))\n            AND ($2::BIGINT[] IS NULL OR id = ANY($2))\n        ORDER BY lower(phrase), id\n        ",
   "describe": {
     "columns": [
       {
@@ -48,6 +48,17 @@
       },
       {
         "ordinal": 3,
+        "name": "whole_message",
+        "type_info": "Bool",
+        "origin": {
+          "Table": {
+            "table": "responses",
+            "name": "whole_message"
+          }
+        }
+      },
+      {
+        "ordinal": 4,
         "name": "source_message_id",
         "type_info": "Int8",
         "origin": {
@@ -58,7 +69,7 @@
         }
       },
       {
-        "ordinal": 4,
+        "ordinal": 5,
         "name": "source_channel_id",
         "type_info": "Int8",
         "origin": {
@@ -69,7 +80,7 @@
         }
       },
       {
-        "ordinal": 5,
+        "ordinal": 6,
         "name": "source_topic",
         "type_info": "Text",
         "origin": {
@@ -80,7 +91,7 @@
         }
       },
       {
-        "ordinal": 6,
+        "ordinal": 7,
         "name": "bot_name",
         "type_info": "Text",
         "origin": {
@@ -91,13 +102,13 @@
         }
       },
       {
-        "ordinal": 7,
+        "ordinal": 8,
         "name": "place_channels!",
         "type_info": "Int8Array",
         "origin": "Expression"
       },
       {
-        "ordinal": 8,
+        "ordinal": 9,
         "name": "place_topics!: Vec<Option<String>>",
         "type_info": "TextArray",
         "origin": "Expression"
@@ -113,6 +124,7 @@
       false,
       false,
       false,
+      false,
       true,
       true,
       true,
@@ -121,5 +133,5 @@
       null
     ]
   },
-  "hash": "c384b862dabd7173aa3407f9f2b95321d3e13727b92322f9912f1d7e64a3ae39"
+  "hash": "0e19f8e06874a1a9e867301ce065d675f88e228aa738947059e0730c8a275e25"
 }

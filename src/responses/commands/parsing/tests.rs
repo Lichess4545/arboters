@@ -32,6 +32,7 @@ fn add(phrase_text: &str, matching: Matching) -> Action {
     Action::Add(Draft {
         phrase: phrase(phrase_text),
         matching,
+        extent: Extent::Anywhere,
         bot: None,
         link: Link::Message(MessageId(1234)),
         places: Vec::new(),
@@ -79,10 +80,37 @@ fn add_with_exact_before_the_phrase_matches_only_its_case() {
 }
 
 #[test]
+fn add_takes_its_options_in_any_order_each_once_before_the_tag() {
+    let both = Action::Add(Draft {
+        phrase: phrase("ELO"),
+        matching: Matching::ExactCase,
+        extent: Extent::WholeMessage,
+        bot: Some(BotTag::Named(FullName::try_new("Tips Bot").unwrap())),
+        link: Link::Message(MessageId(1234)),
+        places: Vec::new(),
+    });
+    for text in [
+        format!(r#"response add exact-case whole-message @**Tips Bot** "ELO" {LINK}"#),
+        format!(r#"response add Whole-Message EXACT-CASE @**Tips Bot** "ELO" {LINK}"#),
+        format!(r#"response add whole-message exact @**Tips Bot** "ELO" {LINK}"#),
+    ] {
+        assert_eq!(command(&text), both, "{text}");
+    }
+    for text in [
+        format!(r#"response add exact-case exact "ELO" {LINK}"#),
+        format!(r#"response add whole-message whole-message "ELO" {LINK}"#),
+        format!(r#"response add @**Tips Bot** exact-case "ELO" {LINK}"#),
+    ] {
+        assert_eq!(command(&text), Action::Mistake(Mistake::Add), "{text}");
+    }
+}
+
+#[test]
 fn add_with_a_tagged_bot_before_the_phrase_answers_as_that_bot() {
     let as_bot = Action::Add(Draft {
         phrase: phrase("GG"),
         matching: Matching::ExactCase,
+        extent: Extent::Anywhere,
         bot: Some(BotTag::User(ChatUserId(12))),
         link: Link::Message(MessageId(1234)),
         places: Vec::new(),
@@ -106,6 +134,7 @@ fn add_with_a_bot_tagged_by_name_alone_answers_as_the_bot_of_that_name() {
     let as_named = Action::Add(Draft {
         phrase: phrase("GG"),
         matching: Matching::AnyCase,
+        extent: Extent::Anywhere,
         bot: Some(BotTag::Named(FullName::try_new("Tips Bot").unwrap())),
         link: Link::Message(MessageId(1234)),
         places: Vec::new(),
@@ -135,6 +164,7 @@ fn add_takes_places_after_in_once_the_source_link_ends() {
         Action::Add(Draft {
             phrase: phrase("gg"),
             matching: Matching::AnyCase,
+            extent: Extent::Anywhere,
             bot: None,
             link: Link::Topic {
                 channel: named("chess club"),
@@ -175,6 +205,7 @@ fn add_takes_markdown_links_whose_labels_have_spaces() {
         Action::Add(Draft {
             phrase: phrase("gg"),
             matching: Matching::AnyCase,
+            extent: Extent::Anywhere,
             bot: None,
             link: Link::Message(MessageId(1234)),
             places: vec![Link::Channel(LinkedChannel::Id(ChannelId(9)))],

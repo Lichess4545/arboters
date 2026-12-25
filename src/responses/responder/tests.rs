@@ -14,7 +14,7 @@ use crate::chat::{
 };
 use crate::responses::PostgresResponses;
 use crate::responses::model::{NewResponse, Place, Source};
-use crate::responses::phrase::{Matching, Phrase};
+use crate::responses::phrase::{Extent, Matching, Phrase};
 use crate::responses::testing::{KnownBots, KnownChat};
 use crate::responses::{BotName, BotStanding, Tagged};
 
@@ -127,6 +127,7 @@ impl Chat {
             .add(NewResponse {
                 phrase: Phrase::try_new(phrase).unwrap(),
                 matching: Matching::AnyCase,
+                extent: Extent::Anywhere,
                 source: Source::Message(MessageId(message)),
                 bot: None,
                 places,
@@ -142,6 +143,7 @@ impl Chat {
             .add(NewResponse {
                 phrase: Phrase::try_new(phrase).unwrap(),
                 matching: Matching::AnyCase,
+                extent: Extent::Anywhere,
                 source: Source::Message(MessageId(message)),
                 bot: Some(BotName::try_new(bot).unwrap()),
                 places: Vec::new(),
@@ -164,6 +166,22 @@ impl Chat {
             Source::Message(MessageId(message)),
         )
         .await;
+    }
+
+    async fn save_whole_message(&self, phrase: &str, message: u64, markdown: &str) {
+        self.known.message(MessageId(message), markdown);
+        self.responses
+            .add(NewResponse {
+                phrase: Phrase::try_new(phrase).unwrap(),
+                matching: Matching::AnyCase,
+                extent: Extent::WholeMessage,
+                source: Source::Message(MessageId(message)),
+                bot: None,
+                places: Vec::new(),
+                added_by: MODERATOR,
+            })
+            .await
+            .unwrap();
     }
 
     async fn save_linked(&self, phrase: &str, message: u64) {
@@ -193,6 +211,7 @@ impl Chat {
             .add(NewResponse {
                 phrase: Phrase::try_new(phrase).unwrap(),
                 matching,
+                extent: Extent::Anywhere,
                 source,
                 bot: None,
                 places: Vec::new(),
@@ -428,7 +447,7 @@ async fn a_response_whose_bot_is_not_configured_is_left_out_and_reported_once(po
         [(
             topic("chess", "chessters - log"),
             format!(
-                "Response `{gone}` `gg` is left out: its response bot `gone` is not configured, or could not sign in. Add it again with a configured bot, or without one."
+                "Response `{gone}` `gg` is left out: its puppet bot `gone` is not configured, or could not sign in. Add it again with a configured puppet bot, or without one."
             )
         )]
     );
@@ -478,6 +497,24 @@ async fn an_exact_phrase_is_answered_only_in_its_own_case(pool: PgPool) {
     assert_eq!(
         chat.replies(),
         [(topic("chess", "games"), "GG WP!".to_owned())]
+    );
+}
+
+#[sqlx::test]
+async fn a_whole_message_response_answers_only_a_message_that_is_its_phrase(pool: PgPool) {
+    let chat = Chat::start(pool, Duration::ZERO);
+    chat.save_whole_message("elo", 1, "Ratings are just numbers.")
+        .await;
+
+    chat.say("chess", "games", "what is my elo?").await;
+    chat.say("chess", "games", " ELO ").await;
+
+    assert_eq!(
+        chat.replies(),
+        [(
+            topic("chess", "games"),
+            "Ratings are just numbers.".to_owned()
+        )]
     );
 }
 

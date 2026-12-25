@@ -160,6 +160,14 @@ impl ResponseBots for KnownBots {
             .map_or(Tagged::NotABot, |(_, tagged)| tagged.clone())
     }
 
+    fn signed_in(&self) -> Vec<FullName> {
+        self.named
+            .iter()
+            .filter(|(_, tagged)| matches!(tagged, Tagged::Bot(_)))
+            .map(|(name, _)| name.clone())
+            .collect()
+    }
+
     fn standing(&self, bot: &BotName) -> BotStanding {
         self.standing
             .get(bot)

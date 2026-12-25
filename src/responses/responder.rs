@@ -203,7 +203,7 @@ impl<R: Responses, M: Messenger, B: ResponseBots, L: Chat> Responder<R, M, B, L>
                 link_to(&response.source, &self.site)
             ),
             LeftOut::BotNotConfigured(bot) => format!(
-                "Response {shown} is left out: its response bot `{bot}` is not configured, or could not sign in. Add it again with a configured bot, or without one."
+                "Response {shown} is left out: its puppet bot `{bot}` is not configured, or could not sign in. Add it again with a configured puppet bot, or without one."
             ),
         }
     }
@@ -228,7 +228,7 @@ fn by_phrase(
 ) -> BTreeMap<String, Vec<Response>> {
     let mut by_phrase: BTreeMap<String, Vec<Response>> = BTreeMap::new();
     for response in responses {
-        if response.phrase.appears_in(text, response.matching) {
+        if response.heard_in(text) {
             by_phrase
                 .entry(response.phrase.ignoring_case())
                 .or_default()

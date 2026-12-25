@@ -33,6 +33,7 @@ fn new_response(phrase_text: &str, source: Source) -> NewResponse {
     NewResponse {
         phrase: phrase(phrase_text),
         matching: Matching::AnyCase,
+        extent: Extent::Anywhere,
         source,
         bot: None,
         places: Vec::new(),
@@ -351,4 +352,20 @@ async fn migrating_keeps_each_saved_copy_as_a_response_to_its_message(pool: PgPo
             (ResponseId(5), message(1235))
         ]
     );
+}
+
+#[sqlx::test]
+async fn a_response_keeps_whether_it_answers_only_a_whole_message(pool: PgPool) {
+    let responses = PostgresResponses::new(pool);
+    responses
+        .add(NewResponse {
+            extent: Extent::WholeMessage,
+            ..new_response("elo", message(2))
+        })
+        .await
+        .unwrap();
+
+    let listed = responses.list(None).await.unwrap();
+
+    assert_eq!(listed[0].extent, Extent::WholeMessage);
 }

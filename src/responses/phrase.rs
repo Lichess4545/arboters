@@ -25,6 +25,12 @@ pub enum Matching {
     ExactCase,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum Extent {
+    Anywhere,
+    WholeMessage,
+}
+
 impl Matching {
     fn compared(self, text: &str) -> Cow<'_, str> {
         match self {
@@ -43,6 +49,11 @@ impl Phrase {
             .map(|word| matching.compared(word).chars().collect())
             .collect();
         (0..text.len()).any(|start| starts_at(&text, start, &words))
+    }
+
+    #[must_use]
+    pub fn is_all_of(&self, text: &str, matching: Matching) -> bool {
+        Self::try_new(text).is_ok_and(|whole| matching.compared(&whole) == matching.compared(self))
     }
 
     #[must_use]

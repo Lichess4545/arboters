@@ -228,6 +228,15 @@ impl ResponseBots for ZulipResponseBots {
             .map_or_else(|| signed_in.unknown(), |bot| Tagged::Bot(bot.clone()))
     }
 
+    fn signed_in(&self) -> Vec<FullName> {
+        self.signed_in
+            .borrow()
+            .full_names
+            .values()
+            .cloned()
+            .collect()
+    }
+
     fn standing(&self, bot: &BotName) -> BotStanding {
         let signed_in = self.signed_in.borrow();
         if signed_in.messengers.contains_key(bot) {

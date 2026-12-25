@@ -175,7 +175,7 @@ async fn a_moderator_adds_a_response_to_a_phrase_in_its_exact_case(pool: PgPool)
 
     let reply = bot
         .moderator_says(&format!(
-            r#"response add exact "GG" {}"#,
+            r#"response add exact-case "GG" {}"#,
             link_to(GOOD_GAME)
         ))
         .await;
@@ -187,7 +187,7 @@ async fn a_moderator_adds_a_response_to_a_phrase_in_its_exact_case(pool: PgPool)
     assert_eq!(
         reply,
         format!(
-            "Response `{}` answers `GG` (exact case) with `Good game!`.",
+            "Response `{}` answers `GG` (exact-case) with `Good game!`.",
             saved[0].id
         )
     );
@@ -202,7 +202,7 @@ async fn an_add_edited_to_exact_keeps_its_response_and_makes_it_exact(pool: PgPo
 
     let reply = bot
         .moderator_edits_last(&format!(
-            r#"response add exact "GG" {}"#,
+            r#"response add exact-case "GG" {}"#,
             link_to(GOOD_GAME)
         ))
         .await;
@@ -213,7 +213,7 @@ async fn an_add_edited_to_exact_keeps_its_response_and_makes_it_exact(pool: PgPo
     assert_eq!(saved[0].matching, Matching::ExactCase);
     assert_eq!(
         reply,
-        format!("Response `{earlier}` answers `GG` (exact case) with `Good game!`.")
+        format!("Response `{earlier}` answers `GG` (exact-case) with `Good game!`.")
     );
 }
 
@@ -317,7 +317,7 @@ async fn a_moderator_lists_responses_with_their_ids_phrases_and_links(pool: PgPo
     bot.moderator_says(&format!(r#"response add "gg" {}"#, link_to(GOOD_GAME)))
         .await;
     bot.moderator_says(&format!(
-        r#"response add exact "GG" {}"#,
+        r#"response add exact-case "GG" {}"#,
         topic_link("rules")
     ))
     .await;
@@ -337,14 +337,14 @@ async fn a_moderator_lists_responses_with_their_ids_phrases_and_links(pool: PgPo
     assert_eq!(
         everything,
         format!(
-            "Saved responses:\n- `{}` `gg`: {SITE}/#narrow/id/1234\n- `{}` `GG` (exact case): {SITE}/#narrow/channel/7/topic/rules\n- `{}` `wp`: {SITE}/#narrow/id/1235",
+            "Saved responses:\n- `{}` `gg`: {SITE}/#narrow/id/1234\n- `{}` `GG` (exact-case): {SITE}/#narrow/channel/7/topic/rules\n- `{}` `wp`: {SITE}/#narrow/id/1235",
             ids[0], ids[1], ids[2]
         )
     );
     assert_eq!(
         one_phrase,
         format!(
-            "Saved responses:\n- `{}` `gg`: {SITE}/#narrow/id/1234\n- `{}` `GG` (exact case): {SITE}/#narrow/channel/7/topic/rules",
+            "Saved responses:\n- `{}` `gg`: {SITE}/#narrow/id/1234\n- `{}` `GG` (exact-case): {SITE}/#narrow/channel/7/topic/rules",
             ids[0], ids[1]
         )
     );
@@ -357,7 +357,7 @@ async fn a_response_a_moderator_tags_a_bot_in_is_answered_and_listed_as_that_bot
 
     let reply = bot
         .moderator_says(&format!(
-            r#"response add exact @**Tips Bot|12** "GG" {}"#,
+            r#"response add exact-case @**Tips Bot|12** "GG" {}"#,
             link_to(GOOD_GAME)
         ))
         .await;
@@ -368,14 +368,14 @@ async fn a_response_a_moderator_tags_a_bot_in_is_answered_and_listed_as_that_bot
     assert_eq!(
         reply,
         format!(
-            "Response `{}` answers `GG` (exact case) with `Good game!` as response bot `tips`.",
+            "Response `{}` answers `GG` (exact-case) with `Good game!` as puppet bot `tips`.",
             saved[0].id
         )
     );
     assert_eq!(
         listed,
         format!(
-            "Saved responses:\n- `{}` `GG` (exact case) as response bot `tips`: {SITE}/#narrow/id/1234",
+            "Saved responses:\n- `{}` `GG` (exact-case) as puppet bot `tips`: {SITE}/#narrow/id/1234",
             saved[0].id
         )
     );
@@ -402,7 +402,7 @@ async fn a_bot_tagged_by_its_name_alone_answers(pool: PgPool) {
     assert_eq!(saved[0].bot, Some(BotName::try_new("tips").unwrap()));
     assert_eq!(
         refused,
-        "@_**Member** is not one of my response bots. Tag one of them, or leave the tag out and I answer myself."
+        "@_**Member** is not one of my puppet bots. Tag one of them, or leave the tag out and I respond myself."
     );
 }
 
@@ -465,7 +465,7 @@ async fn a_tagged_user_who_is_not_a_response_bot_is_refused(pool: PgPool) {
     assert_eq!(bot.saved().await, []);
     assert_eq!(
         reply,
-        "@_**|10** is not one of my response bots. Tag one of them, or leave the tag out and I answer myself."
+        "@_**|10** is not one of my puppet bots. Tag one of them, or leave the tag out and I respond myself."
     );
 }
 
@@ -535,6 +535,39 @@ async fn help_shows_the_response_commands_to_moderators_only(pool: PgPool) {
     assert!(contents.contains("- `response`: "), "{contents}");
     assert!(page.starts_with("**Responses**"), "{page}");
     assert!(page.contains("I wait 5s"), "{page}");
+    assert!(
+        page.contains(" My puppet bots: @_**Tips Bot**.\n"),
+        "{page}"
+    );
+}
+
+#[sqlx::test]
+async fn a_response_added_with_options_shows_them(pool: PgPool) {
+    let bot = Bot::start(pool);
+
+    let reply = bot
+        .moderator_says(&format!(
+            r#"response add whole-message exact-case "ELO" {}"#,
+            link_to(GOOD_GAME)
+        ))
+        .await;
+    let listed = bot.moderator_says("response list").await;
+
+    let saved = bot.saved().await;
+    assert_eq!(
+        reply,
+        format!(
+            "Response `{}` answers `ELO` (exact-case, whole-message) with `Good game!`.",
+            saved[0].id
+        )
+    );
+    assert_eq!(
+        listed,
+        format!(
+            "Saved responses:\n- `{}` `ELO` (exact-case, whole-message): {SITE}/#narrow/id/1234",
+            saved[0].id
+        )
+    );
 }
 
 #[sqlx::test]

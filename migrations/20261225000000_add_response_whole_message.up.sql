@@ -1,0 +1,1 @@
+ALTER TABLE responses ADD COLUMN whole_message BOOLEAN NOT NULL DEFAULT false;

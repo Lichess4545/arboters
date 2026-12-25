@@ -5,7 +5,7 @@ use crate::chat::{ChatUserId, FullName};
 use crate::commands::asked_for_help;
 use crate::responses::ResponseId;
 use crate::responses::link::{Link, LinkMistake, linked};
-use crate::responses::phrase::{Matching, Phrase};
+use crate::responses::phrase::{Extent, Matching, Phrase};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Mistake {
@@ -61,10 +61,7 @@ fn response(text: &str, site: &Url) -> Action {
 }
 
 fn add(text: &str, site: &Url) -> Result<Action, Mistake> {
-    let (matching, text) = match first_word(text) {
-        (word, rest) if word.eq_ignore_ascii_case("exact") => (Matching::ExactCase, rest),
-        _ => (Matching::AnyCase, text),
-    };
+    let (Options { matching, extent }, text) = options(text)?;
     let (bot, text) = tagged_bot(text)?;
     let (inside, rest) = quoted(text).ok_or(Mistake::Add)?;
     let phrase = phrase(inside)?;
@@ -72,10 +69,39 @@ fn add(text: &str, site: &Url) -> Result<Action, Mistake> {
     Ok(Action::Add(Draft {
         phrase,
         matching,
+        extent,
         bot,
         link: source(link, site)?,
         places: places(rest, site)?,
     }))
+}
+
+struct Options {
+    matching: Matching,
+    extent: Extent,
+}
+
+fn options(mut text: &str) -> Result<(Options, &str), Mistake> {
+    let (mut matching, mut extent) = (None, None);
+    loop {
+        let (word, rest) = first_word(text);
+        match word.to_lowercase().as_str() {
+            "exact-case" | "exact" => chosen_once(&mut matching, Matching::ExactCase)?,
+            "whole-message" => chosen_once(&mut extent, Extent::WholeMessage)?,
+            _ => {
+                let options = Options {
+                    matching: matching.unwrap_or(Matching::AnyCase),
+                    extent: extent.unwrap_or(Extent::Anywhere),
+                };
+                return Ok((options, text));
+            }
+        }
+        text = rest;
+    }
+}
+
+fn chosen_once<T>(option: &mut Option<T>, value: T) -> Result<(), Mistake> {
+    option.replace(value).map_or(Ok(()), |_| Err(Mistake::Add))
 }
 
 fn source(text: &str, site: &Url) -> Result<Link, Mistake> {

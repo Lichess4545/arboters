@@ -101,6 +101,8 @@ pub trait ResponseBots: Send + Sync + 'static {
 
     fn named(&self, name: &FullName) -> Tagged;
 
+    fn signed_in(&self) -> Vec<FullName>;
+
     fn standing(&self, bot: &BotName) -> BotStanding;
 
     fn send_as(
