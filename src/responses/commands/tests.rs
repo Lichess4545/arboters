@@ -4,7 +4,8 @@ use sqlx::PgPool;
 
 use super::*;
 use crate::chat::{
-    ChannelName, ChatUserId, CommandText, Conversation, FullName, Revision, Role, TopicName,
+    ChannelId, ChannelName, ChatUserId, CommandText, Conversation, FullName, Revision, Role,
+    TopicName,
 };
 use crate::commands::UNRECOGNIZED;
 use crate::responses::PostgresResponses;
@@ -17,15 +18,28 @@ const SITE: &str = "https://chess.zulipchat.example.com";
 const GOOD_GAME: MessageId = MessageId(1234);
 const WELL_PLAYED: MessageId = MessageId(1235);
 const HIDDEN: MessageId = MessageId(999);
+const CHESS: ChannelId = ChannelId(7);
 
 struct Bot {
     commands: StartedCommands,
     responses: PostgresResponses,
+    chat: KnownChat,
     next_id: AtomicU64,
 }
 
 fn link_to(id: MessageId) -> String {
     format!("{SITE}/#narrow/channel/7-chess/topic/games/near/{}", id.0)
+}
+
+fn topic_link(name: &str) -> String {
+    format!("{SITE}/#narrow/channel/7-chess/topic/{name}/with/1240")
+}
+
+fn topic_in_chess(name: &str) -> Source {
+    Source::Topic(ChannelTopic {
+        channel: CHESS,
+        name: TopicName::try_new(name).unwrap(),
+    })
 }
 
 fn dm_to(user_id: ChatUserId) -> Conversation {
@@ -45,9 +59,16 @@ impl Bot {
         let messages = KnownChat::default();
         messages.message(GOOD_GAME, "Good game!");
         messages.message(WELL_PLAYED, "Well played!\n\nSee you next round.");
+        messages.channel("chess", CHESS);
+        messages.topic(
+            CHESS,
+            "rules",
+            &["Read the rules.", "The rules are pinned."],
+        );
+        messages.topic(CHESS, "empty", &[]);
         let (_, listener) = ResponseCommands::new(
             responses.clone(),
-            messages,
+            messages.clone(),
             Url::parse(SITE).unwrap(),
             &Config::default(),
         )
@@ -55,6 +76,7 @@ impl Bot {
         Self {
             commands: commands(vec![listener], pool),
             responses,
+            chat: messages,
             next_id: AtomicU64::new(1),
         }
     }
@@ -225,13 +247,69 @@ async fn an_edited_add_replaces_the_response_its_earlier_version_added(pool: PgP
 }
 
 #[sqlx::test]
+async fn a_moderator_adds_a_response_from_a_topic_link_and_i_subscribe_to_its_channel(
+    pool: PgPool,
+) {
+    let bot = Bot::start(pool);
+
+    let reply = bot
+        .moderator_says(&format!(r#"response add "rules" {}"#, topic_link("rules")))
+        .await;
+
+    let saved = bot.saved().await;
+    assert_eq!(saved.len(), 1);
+    assert_eq!(saved[0].source, topic_in_chess("rules"));
+    assert_eq!(bot.chat.subscribed(), [CHESS]);
+    assert_eq!(
+        reply,
+        format!(
+            "Response `{}` answers `rules` with any message in {SITE}/#narrow/channel/7/topic/rules.",
+            saved[0].id
+        )
+    );
+}
+
+#[sqlx::test]
+async fn a_topic_link_zulip_formatted_while_pasting_finds_its_channel_by_name(pool: PgPool) {
+    let bot = Bot::start(pool);
+
+    bot.moderator_says(r#"response add "rules" #**chess>rules**"#)
+        .await;
+
+    assert_eq!(bot.saved().await[0].source, topic_in_chess("rules"));
+}
+
+#[sqlx::test]
+async fn a_topic_the_bot_cannot_join_or_read_or_that_has_no_messages_is_refused(pool: PgPool) {
+    let bot = Bot::start(pool);
+
+    for link in [
+        topic_link("empty"),
+        topic_link("missing"),
+        "#**secret>rules**".to_owned(),
+        format!("{SITE}/#narrow/channel/99-secret/topic/rules"),
+    ] {
+        let reply = bot
+            .moderator_says(&format!(r#"response add "rules" {link}"#))
+            .await;
+
+        assert_eq!(
+            reply,
+            "I can't read any messages in that topic. It may be empty or renamed, or it may be in a private channel that I can't join.",
+            "{link}"
+        );
+    }
+    assert_eq!(bot.saved().await, []);
+}
+
+#[sqlx::test]
 async fn a_moderator_lists_responses_with_their_ids_phrases_and_links(pool: PgPool) {
     let bot = Bot::start(pool);
     bot.moderator_says(&format!(r#"response add "gg" {}"#, link_to(GOOD_GAME)))
         .await;
     bot.moderator_says(&format!(
         r#"response add exact "GG" {}"#,
-        link_to(WELL_PLAYED)
+        topic_link("rules")
     ))
     .await;
     bot.moderator_says(&format!(r#"response add "wp" {}"#, link_to(WELL_PLAYED)))
@@ -250,14 +328,14 @@ async fn a_moderator_lists_responses_with_their_ids_phrases_and_links(pool: PgPo
     assert_eq!(
         everything,
         format!(
-            "Saved responses:\n- `{}` `gg`: {SITE}/#narrow/id/1234\n- `{}` `GG` (exact case): {SITE}/#narrow/id/1235\n- `{}` `wp`: {SITE}/#narrow/id/1235",
+            "Saved responses:\n- `{}` `gg`: {SITE}/#narrow/id/1234\n- `{}` `GG` (exact case): {SITE}/#narrow/channel/7/topic/rules\n- `{}` `wp`: {SITE}/#narrow/id/1235",
             ids[0], ids[1], ids[2]
         )
     );
     assert_eq!(
         one_phrase,
         format!(
-            "Saved responses:\n- `{}` `gg`: {SITE}/#narrow/id/1234\n- `{}` `GG` (exact case): {SITE}/#narrow/id/1235",
+            "Saved responses:\n- `{}` `gg`: {SITE}/#narrow/id/1234\n- `{}` `GG` (exact case): {SITE}/#narrow/channel/7/topic/rules",
             ids[0], ids[1]
         )
     );
@@ -331,7 +409,7 @@ async fn a_link_to_another_site_is_refused(pool: PgPool) {
     assert_eq!(bot.saved().await, []);
     assert_eq!(
         reply,
-        "That link is to another site. Link to a message on https://chess.zulipchat.example.com/."
+        "That link is to another site. Link to a message or a topic on https://chess.zulipchat.example.com/."
     );
 }
 

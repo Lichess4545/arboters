@@ -1,6 +1,6 @@
 use std::fmt;
 
-use crate::chat::{ChatUserId, MessageId, MessageText};
+use crate::chat::{ChannelTopic, ChatUserId, MessageId, MessageText};
 
 use super::phrase::{Matching, Phrase};
 use super::{Chat, ReadError};
@@ -17,13 +17,18 @@ impl fmt::Display for ResponseId {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Source {
     Message(MessageId),
+    Topic(ChannelTopic),
 }
 
 impl Source {
     pub async fn messages(&self, chat: &impl Chat) -> Result<Vec<MessageText>, ReadError> {
         let messages = match self {
             Self::Message(id) => vec![chat.read(*id).await?],
+            Self::Topic(topic) => chat.read_topic(topic).await?,
         };
+        if messages.is_empty() {
+            return Err(ReadError::Unreadable);
+        }
         Ok(messages)
     }
 }

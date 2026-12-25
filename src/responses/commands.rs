@@ -9,12 +9,12 @@ use kameo::actor::{ActorRef, Spawn};
 use kameo::message::{Context, Message};
 use url::Url;
 
-use crate::chat::{ChatUserId, IncomingMessage, MessageId, MessageText};
+use crate::chat::{ChannelTopic, ChatUserId, IncomingMessage, MessageId, MessageText, TopicName};
 use crate::commands::{Entry, Handling, Help, Listener, Section};
 use crate::telemetry::{actor_name, cause_of};
 
 use super::Config;
-use super::link::{LinkMistake, Linked, link_to};
+use super::link::{LinkMistake, Linked, LinkedChannel, link_to};
 use super::model::{NewResponse, Response, ResponseId, Source};
 use super::phrase::{Matching, Phrase};
 use super::shown::{code, phrase_shown, response_shown};
@@ -123,7 +123,7 @@ impl<R: Responses, L: Chat> ResponseCommands<R, L> {
             source,
             added_by: sender,
         };
-        let confirmation = confirmation(&response, &messages);
+        let confirmation = self.confirmation(&response, &messages);
         let id = self.responses.add(response).await?;
         let replacement = self
             .replace_earlier(message, id)
@@ -135,12 +135,47 @@ impl<R: Responses, L: Chat> ResponseCommands<R, L> {
         ))
     }
 
+    fn confirmation(&self, response: &NewResponse, messages: &[MessageText]) -> String {
+        let answer = match &response.source {
+            Source::Message(_) => messages
+                .first()
+                .map(|markdown| preview(markdown))
+                .unwrap_or_default(),
+            Source::Topic(_) => format!("any message in {}", link_to(&response.source, &self.site)),
+        };
+        format!(
+            "{} with {answer}",
+            phrase_shown(&response.phrase, response.matching)
+        )
+    }
+
     async fn read_source(&self, link: &Linked) -> Result<(Source, Vec<MessageText>), ReadError> {
         let source = match link {
             Linked::Message(id) => Source::Message(*id),
+            Linked::Topic { channel, topic } => {
+                Source::Topic(self.joined_topic(channel, topic).await?)
+            }
         };
         let messages = source.messages(&self.chat).await?;
         Ok((source, messages))
+    }
+
+    async fn joined_topic(
+        &self,
+        channel: &LinkedChannel,
+        topic: &TopicName,
+    ) -> Result<ChannelTopic, ReadError> {
+        let channel = match channel {
+            LinkedChannel::Id(id) => {
+                self.chat.join(*id).await?;
+                *id
+            }
+            LinkedChannel::Named(name) => self.chat.join_named(name).await?,
+        };
+        Ok(ChannelTopic {
+            channel,
+            name: topic.clone(),
+        })
     }
 
     async fn replace_earlier(
@@ -184,11 +219,12 @@ impl<R: Responses, L: Chat> ResponseCommands<R, L> {
             "**Responses**\n\
              Save responses to phrases: when a saved phrase appears in a channel message, I answer in the same topic with one of its responses, chosen at random.\n\
              - `response add \"<phrase>\" <message link>` answers the phrase with the linked message, like `response add \"gg\" <message link>`.\n\
-             - `response add exact \"<phrase>\" <message link>` does the same, but the phrase matches only in exactly the case you type, like `response add exact \"GG\" <message link>`.\n\
-             - `response list` lists the saved responses, their ids, and links to their messages. Add a phrase to list only its responses, like `response list \"gg\"`.\n\
+             - `response add \"<phrase>\" <topic link>` answers the phrase with any one of the messages in the linked topic, like `response add \"rules\" <topic link>`.\n\
+             - `response add exact \"<phrase>\" <link>` does the same, but the phrase matches only in exactly the case you type, like `response add exact \"GG\" <message link>`.\n\
+             - `response list` lists the saved responses, their ids, and links to their messages and topics. Add a phrase to list only its responses, like `response list \"gg\"`.\n\
              - `response remove <id>` removes a response, like `response remove 3`.\n\
              \n\
-             A phrase matches whole words, in any case unless it was added with `exact`. I read the linked messages each time I answer, so edits and deletions count right away. After I answer a phrase in a topic, I wait {} before I answer it there again.",
+             A phrase matches whole words, in any case unless it was added with `exact`. I read the linked messages and topics each time I answer, so edits and new or deleted messages count right away; from a topic I read its newest 1000 messages. When a phrase has several responses, every message they link to is equally likely. Messages from me and from Zulip's notification bot are never answers. After I answer a phrase in a topic, I wait {} before I answer it there again.",
             humantime::format_duration(self.cooldown)
         )
     }
@@ -196,12 +232,12 @@ impl<R: Responses, L: Chat> ResponseCommands<R, L> {
     fn explain(&self, mistake: Mistake) -> String {
         match mistake {
             Mistake::Unknown => self.help(),
-            Mistake::Add => "Use `response add \"<phrase>\" <message link>`, with the phrase in double quotes, or `response add exact \"<phrase>\" <message link>` to match only that case.".to_owned(),
+            Mistake::Add => "Use `response add \"<phrase>\" <message or topic link>`, with the phrase in double quotes, or `response add exact \"<phrase>\" <message or topic link>` to match only that case.".to_owned(),
             Mistake::List => "Use `response list`, or `response list \"<phrase>\"` for the responses to one phrase.".to_owned(),
             Mistake::Remove => "Use `response remove <id>`. `response list` shows the ids.".to_owned(),
             Mistake::EmptyPhrase => "The phrase between the quotes is empty.".to_owned(),
-            Mistake::Link(LinkMistake::NotALink) => "That is not a link to a message. To copy one, open the message's menu and choose **Copy link to message**.".to_owned(),
-            Mistake::Link(LinkMistake::OtherSite) => format!("That link is to another site. Link to a message on {}.", self.site),
+            Mistake::Link(LinkMistake::NotALink) => "That is not a link to a message or a topic. To copy one, open the message's menu and choose **Copy link to message**, or the topic's menu and choose **Copy link to topic**.".to_owned(),
+            Mistake::Link(LinkMistake::OtherSite) => format!("That link is to another site. Link to a message or a topic on {}.", self.site),
         }
     }
 
@@ -214,23 +250,13 @@ impl<R: Responses, L: Chat> ResponseCommands<R, L> {
     }
 }
 
-fn confirmation(response: &NewResponse, messages: &[MessageText]) -> String {
-    let answer = match &response.source {
-        Source::Message(_) => messages
-            .first()
-            .map(|markdown| preview(markdown))
-            .unwrap_or_default(),
-    };
-    format!(
-        "{} with {answer}",
-        phrase_shown(&response.phrase, response.matching)
-    )
-}
-
 const fn unreadable(link: &Linked) -> &'static str {
     match link {
         Linked::Message(_) => {
             "I can't read that message. It may have been deleted, or it may be in a private channel that I am not subscribed to."
+        }
+        Linked::Topic { .. } => {
+            "I can't read any messages in that topic. It may be empty or renamed, or it may be in a private channel that I can't join."
         }
     }
 }
@@ -239,7 +265,7 @@ fn refusal(error: ReadError, unreadable: &str) -> String {
     match error {
         ReadError::Unreadable => unreadable.to_owned(),
         ReadError::Failed(cause) => {
-            tracing::warn!(error = %cause, error.cause = cause_of(&*cause), "could not read a linked message");
+            tracing::warn!(error = %cause, error.cause = cause_of(&*cause), "could not read a linked message, topic or channel");
             FAILURE.to_owned()
         }
     }

@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "\n        SELECT id, phrase, matching AS \"matching: StoredMatching\",\n            source_message_id\n        FROM responses\n        WHERE $1::TEXT IS NULL OR lower(phrase) = lower($1)\n        ORDER BY lower(phrase), id\n        ",
+  "query": "\n        SELECT id, phrase, matching AS \"matching: StoredMatching\",\n            source_message_id, source_channel_id, source_topic\n        FROM responses\n        WHERE $1::TEXT IS NULL OR lower(phrase) = lower($1)\n        ORDER BY lower(phrase), id\n        ",
   "describe": {
     "columns": [
       {
@@ -56,6 +56,28 @@
             "name": "source_message_id"
           }
         }
+      },
+      {
+        "ordinal": 4,
+        "name": "source_channel_id",
+        "type_info": "Int8",
+        "origin": {
+          "Table": {
+            "table": "responses",
+            "name": "source_channel_id"
+          }
+        }
+      },
+      {
+        "ordinal": 5,
+        "name": "source_topic",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "responses",
+            "name": "source_topic"
+          }
+        }
       }
     ],
     "parameters": {
@@ -67,8 +89,10 @@
       false,
       false,
       false,
-      false
+      true,
+      true,
+      true
     ]
   },
-  "hash": "a8710041681ef761435a67baa6edcfc1806ac6a9038003b861bb10250aa0f73c"
+  "hash": "6f6499583f48a6b8bf115e3d8b62b86c033fc4bdd231f98a230f974b45e703fd"
 }

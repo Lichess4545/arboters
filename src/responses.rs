@@ -1,6 +1,6 @@
 use kameo::error::SendError;
 
-use crate::chat::{MessageId, MessageText, Overhear};
+use crate::chat::{ChannelId, ChannelName, ChannelTopic, MessageId, MessageText, Overhear};
 
 mod commands;
 mod config;
@@ -51,6 +51,23 @@ pub enum ReadError {
 
 pub trait Chat: Send + Sync + 'static {
     fn read(&self, id: MessageId) -> impl Future<Output = Result<MessageText, ReadError>> + Send;
+
+    fn read_topic(
+        &self,
+        topic: &ChannelTopic,
+    ) -> impl Future<Output = Result<Vec<MessageText>, ReadError>> + Send;
+
+    fn join_named(
+        &self,
+        name: &ChannelName,
+    ) -> impl Future<Output = Result<ChannelId, ReadError>> + Send;
+
+    fn join(&self, channel: ChannelId) -> impl Future<Output = Result<(), ReadError>> + Send;
+
+    fn channel_name(
+        &self,
+        channel: ChannelId,
+    ) -> impl Future<Output = Result<ChannelName, ReadError>> + Send;
 }
 
 #[derive(Debug, thiserror::Error)]

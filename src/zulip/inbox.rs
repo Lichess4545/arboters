@@ -20,7 +20,7 @@ use super::messenger::ZulipMessenger;
 use super::{Config, InboxConfig, metrics};
 
 // https://github.com/zulip/zulip/blob/main/zproject/default_settings.py
-const NOTIFICATION_BOT: &str = "notification-bot@zulip.com";
+pub const NOTIFICATION_BOT: &str = "notification-bot@zulip.com";
 
 #[derive(Debug)]
 pub struct Inbox {

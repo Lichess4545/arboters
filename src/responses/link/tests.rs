@@ -14,6 +14,17 @@ const fn message(id: u64) -> Linked {
     Linked::Message(MessageId(id))
 }
 
+fn topic_in(channel: LinkedChannel, topic: &str) -> Linked {
+    Linked::Topic {
+        channel,
+        topic: TopicName::try_new(topic).unwrap(),
+    }
+}
+
+fn channel_named(name: &str) -> LinkedChannel {
+    LinkedChannel::Named(ChannelName::try_new(name).unwrap())
+}
+
 #[test]
 fn a_near_link_names_its_message() {
     assert_eq!(
@@ -41,6 +52,55 @@ fn a_message_link_that_zulip_formatted_while_pasting_names_its_message() {
 }
 
 #[test]
+fn a_topic_link_names_its_channel_by_id_and_its_topic() {
+    let games = Ok(topic_in(LinkedChannel::Id(ChannelId(7)), "games"));
+    assert_eq!(
+        read("https://chess.zulipchat.example.com/#narrow/channel/7-chess/topic/games/with/1234"),
+        games
+    );
+    assert_eq!(
+        read("https://chess.zulipchat.example.com/#narrow/channel/7-chess/topic/games"),
+        games
+    );
+    assert_eq!(
+        read("https://chess.zulipchat.example.com/#narrow/channel/7/topic/games"),
+        games
+    );
+}
+
+#[test]
+fn a_topic_link_decodes_the_topic_name() {
+    assert_eq!(
+        read(
+            "https://chess.zulipchat.example.com/#narrow/channel/7-chess/topic/round.201.2E5.20.28open.29.20.E2.99.9F"
+        ),
+        Ok(topic_in(
+            LinkedChannel::Id(ChannelId(7)),
+            "round 1.5 (open) \u{265f}"
+        ))
+    );
+}
+
+#[test]
+fn a_topic_link_from_an_older_zulip_version_may_name_its_channel() {
+    assert_eq!(
+        read("https://chess.zulipchat.example.com/#narrow/stream/chess.20club/topic/games"),
+        Ok(topic_in(channel_named("chess club"), "games"))
+    );
+}
+
+#[test]
+fn a_topic_link_that_zulip_formatted_while_pasting_names_its_channel() {
+    assert_eq!(
+        read("#**chess club>meet at 5pm @ the hall**"),
+        Ok(topic_in(
+            channel_named("chess club"),
+            "meet at 5pm @ the hall"
+        ))
+    );
+}
+
+#[test]
 fn a_link_to_another_site_is_refused() {
     assert_eq!(
         read("https://other.zulipchat.example.com/#narrow/channel/7-chess/topic/games/near/1234"),
@@ -53,7 +113,7 @@ fn a_link_to_another_site_is_refused() {
 }
 
 #[test]
-fn links_that_name_no_message_are_refused() {
+fn links_that_name_neither_a_message_nor_a_topic_are_refused() {
     for text in [
         "gg",
         "https://chess.zulipchat.example.com/",
@@ -64,6 +124,28 @@ fn links_that_name_no_message_are_refused() {
     ] {
         assert_eq!(read(text), Err(LinkMistake::NotALink), "{text}");
     }
+}
+
+#[test]
+fn a_link_to_a_topic_encodes_its_name_so_it_reads_back_as_the_same_topic() {
+    let topic = ChannelTopic {
+        channel: ChannelId(7),
+        name: TopicName::try_new("round 1.5 (open) \u{265f}").unwrap(),
+    };
+
+    let link = topic_link(&topic, &site());
+
+    assert_eq!(
+        link.as_str(),
+        "https://chess.zulipchat.example.com/#narrow/channel/7/topic/round.201.2E5.20.28open.29.20.E2.99.9F"
+    );
+    assert_eq!(
+        read(link.as_str()),
+        Ok(topic_in(
+            LinkedChannel::Id(ChannelId(7)),
+            "round 1.5 (open) \u{265f}"
+        ))
+    );
 }
 
 #[test]

@@ -48,6 +48,14 @@ const RAISING_HAND: UnicodeEmoji = UnicodeEmoji {
 // https://zulip.com/api/add-reaction
 const UNICODE_EMOJI: &str = "unicode_emoji";
 
+// https://zulip.com/api/get-messages
+const NEWEST: &str = "newest";
+const RECOMMENDED_BATCH_SIZE: &str = "1000";
+
+// https://zulip.com/api/construct-narrow
+const CHANNEL_OPERATOR: &str = "channel";
+const TOPIC_OPERATOR: &str = "topic";
+
 #[derive(Clone, Debug)]
 pub struct Api {
     http: reqwest::Client,
@@ -310,6 +318,32 @@ struct LinkedMessage {
 }
 
 #[derive(Deserialize)]
+struct TopicMessages {
+    messages: Vec<TopicMessage>,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct TopicMessage {
+    pub sender_email: String,
+    pub content: MessageText,
+}
+
+#[derive(Deserialize)]
+struct FoundChannel {
+    stream_id: ChannelId,
+}
+
+#[derive(Deserialize)]
+struct ChannelEnvelope {
+    stream: NamedChannel,
+}
+
+#[derive(Deserialize)]
+struct NamedChannel {
+    name: ChannelName,
+}
+
+#[derive(Deserialize)]
 struct SentMessage {
     id: MessageId,
 }
@@ -374,6 +408,50 @@ impl Api {
             .query(&[("apply_markdown", "false")]);
         let found: LinkedMessageEnvelope = answer("markdown_of", request).await?;
         Ok(found.message.content)
+    }
+
+    pub async fn messages_in(
+        &self,
+        channel: ChannelId,
+        topic: &TopicName,
+    ) -> Result<Vec<TopicMessage>, ApiError> {
+        let narrow = serde_json::json!([
+            { "operator": CHANNEL_OPERATOR, "operand": channel.0 },
+            { "operator": TOPIC_OPERATOR, "operand": topic.as_str() },
+        ])
+        .to_string();
+        let request = self.request(Method::GET, "messages").query(&[
+            ("anchor", NEWEST),
+            ("num_before", RECOMMENDED_BATCH_SIZE),
+            ("num_after", "0"),
+            ("narrow", narrow.as_str()),
+            ("apply_markdown", "false"),
+        ]);
+        let TopicMessages { messages } = answer("messages_in", request).await?;
+        Ok(messages)
+    }
+
+    pub async fn subscribe(&self, channel: &ChannelName) -> Result<(), ApiError> {
+        let subscriptions = serde_json::json!([{ "name": channel.as_str() }]).to_string();
+        let request = self
+            .request(Method::POST, "users/me/subscriptions")
+            .form(&[("subscriptions", subscriptions)]);
+        answer::<IgnoredAny>("subscribe", request).await?;
+        Ok(())
+    }
+
+    pub async fn channel_name(&self, id: ChannelId) -> Result<ChannelName, ApiError> {
+        let request = self.request(Method::GET, &format!("streams/{}", id.0));
+        let ChannelEnvelope { stream } = answer("channel_name", request).await?;
+        Ok(stream.name)
+    }
+
+    pub async fn channel_named(&self, name: &ChannelName) -> Result<ChannelId, ApiError> {
+        let request = self
+            .request(Method::GET, "get_stream_id")
+            .query(&[("stream", name.as_str())]);
+        let FoundChannel { stream_id } = answer("channel_named", request).await?;
+        Ok(stream_id)
     }
 
     pub async fn register(&self) -> Result<Queue, ApiError> {

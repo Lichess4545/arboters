@@ -21,6 +21,12 @@ pub struct ChannelName(String);
 )]
 pub struct TopicName(String);
 
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ChannelTopic {
+    pub channel: ChannelId,
+    pub name: TopicName,
+}
+
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum Conversation {
     Direct {

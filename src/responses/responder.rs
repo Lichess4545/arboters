@@ -158,7 +158,7 @@ impl<R: Responses, M: Messenger, L: Chat> Responder<R, M, L> {
         let shown = response_shown(response);
         match why {
             LeftOut::Unreadable => format!(
-                "Response {shown} has nothing I can read at {}, so it is left out. Its message may have been deleted. Add it again with a new link.",
+                "Response {shown} has nothing I can read at {}, so it is left out. Its message may have been deleted, or its topic emptied or moved to a channel I am not in. Add it again with a new link.",
                 link_to(&response.source, &self.site)
             ),
         }

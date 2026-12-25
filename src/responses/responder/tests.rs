@@ -8,7 +8,10 @@ use rand::SeedableRng;
 use sqlx::PgPool;
 
 use super::*;
-use crate::chat::{ChannelName, ChatUserId, DeliveryError, MessageId, MessageText, TopicName};
+use crate::chat::{
+    ChannelId, ChannelName, ChannelTopic, ChatUserId, DeliveryError, MessageId, MessageText,
+    TopicName,
+};
 use crate::responses::PostgresResponses;
 use crate::responses::model::{NewResponse, Source};
 use crate::responses::phrase::{Matching, Phrase};
@@ -17,6 +20,7 @@ use crate::responses::testing::KnownChat;
 const SITE: &str = "https://chess.zulipchat.example.com";
 const MEMBER: ChatUserId = ChatUserId(10);
 const MODERATOR: ChatUserId = ChatUserId(11);
+const RESPONSES_CHANNEL: ChannelId = ChannelId(9);
 
 #[derive(Clone, Debug, Default)]
 struct RecordingMessenger {
@@ -130,6 +134,19 @@ impl Chat {
         .await;
     }
 
+    async fn save_topic(&self, phrase: &str, topic: &str, messages: &[&str]) {
+        self.known.topic(RESPONSES_CHANNEL, topic, messages);
+        self.register(
+            phrase,
+            Matching::AnyCase,
+            Source::Topic(ChannelTopic {
+                channel: RESPONSES_CHANNEL,
+                name: TopicName::try_new(topic).unwrap(),
+            }),
+        )
+        .await;
+    }
+
     async fn register(&self, phrase: &str, matching: Matching, source: Source) {
         self.responses
             .add(NewResponse {
@@ -205,42 +222,56 @@ async fn each_phrase_in_a_message_is_answered(pool: PgPool) {
 }
 
 #[sqlx::test]
-async fn a_phrase_with_several_responses_is_answered_with_any_of_them(pool: PgPool) {
+async fn every_message_of_a_phrase_s_topics_and_messages_is_an_option(pool: PgPool) {
     let chat = Chat::start(pool, Duration::ZERO);
     chat.save("gg", 1, "Good game!").await;
-    chat.save("gg", 2, "Well played!").await;
-    chat.save("rules", 3, "Read the rules.").await;
+    chat.save_topic("gg", "good games", &["Well played!", "GG WP!"])
+        .await;
 
-    for _ in 0..20 {
+    for _ in 0..30 {
         chat.say("chess", "games", "gg").await;
     }
 
-    let replies = chat.replies();
-    let answers: BTreeSet<&str> = replies.iter().map(|(_, text)| text.as_str()).collect();
-    assert_eq!(replies.len(), 20);
-    assert_eq!(answers, BTreeSet::from(["Good game!", "Well played!"]));
+    let answers: BTreeSet<String> = chat.replies().into_iter().map(|(_, text)| text).collect();
+    assert_eq!(
+        answers,
+        BTreeSet::from([
+            "Good game!".to_owned(),
+            "Well played!".to_owned(),
+            "GG WP!".to_owned()
+        ])
+    );
 }
 
 #[sqlx::test]
 async fn a_response_is_read_when_its_phrase_fires(pool: PgPool) {
     let chat = Chat::start(pool, Duration::ZERO);
     chat.save("gg", 1, "Good game!").await;
+    chat.save_topic("rules", "rules", &["Read the rules."])
+        .await;
 
     chat.known.message(MessageId(1), "Good game, everyone!");
-    chat.say("chess", "games", "gg").await;
+    chat.known
+        .topic(RESPONSES_CHANNEL, "rules", &["The rules are pinned."]);
+    chat.say("chess", "games", "gg, and what are the rules")
+        .await;
 
+    let answers: BTreeSet<String> = chat.replies().into_iter().map(|(_, text)| text).collect();
     assert_eq!(
-        chat.replies(),
-        [(topic("chess", "games"), "Good game, everyone!".to_owned())]
+        answers,
+        BTreeSet::from([
+            "Good game, everyone!".to_owned(),
+            "The rules are pinned.".to_owned()
+        ])
     );
 }
 
 #[sqlx::test]
-async fn a_message_that_cannot_be_read_is_left_out_and_reported_once(pool: PgPool) {
+async fn a_message_or_topic_that_cannot_be_read_is_left_out_and_reported_once(pool: PgPool) {
     let chat = Chat::start(pool, Duration::ZERO);
-    chat.save_linked("gg", 404).await;
+    chat.save_topic("gg", "emptied", &[]).await;
     chat.save("gg", 1, "Good game!").await;
-    let deleted = chat.responses.list(None).await.unwrap()[0].id;
+    let emptied = chat.responses.list(None).await.unwrap()[0].id;
 
     for _ in 0..3 {
         chat.say("chess", "games", "gg").await;
@@ -253,7 +284,7 @@ async fn a_message_that_cannot_be_read_is_left_out_and_reported_once(pool: PgPoo
             (
                 topic("chess", "chessters - log"),
                 format!(
-                    "Response `{deleted}` `gg` has nothing I can read at {SITE}/#narrow/id/404, so it is left out. Its message may have been deleted. Add it again with a new link."
+                    "Response `{emptied}` `gg` has nothing I can read at {SITE}/#narrow/channel/9/topic/emptied, so it is left out. Its message may have been deleted, or its topic emptied or moved to a channel I am not in. Add it again with a new link."
                 )
             ),
             good_game.clone(),

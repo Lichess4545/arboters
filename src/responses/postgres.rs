@@ -1,6 +1,6 @@
 use sqlx::{PgConnection, PgPool};
 
-use crate::chat::MessageId;
+use crate::chat::{ChannelId, ChannelTopic, MessageId, TopicName};
 
 use super::model::{NewResponse, Response, ResponseId, Source};
 use super::phrase::{Matching, Phrase};
@@ -51,25 +51,52 @@ fn undecodable(error: impl std::error::Error + Send + Sync + 'static) -> sqlx::E
     sqlx::Error::Decode(Box::new(error))
 }
 
+#[derive(Debug, thiserror::Error)]
+#[error("a response has neither one message nor one topic as its source")]
+struct NoSource;
+
 struct StoredResponse {
     id: i64,
     phrase: String,
     matching: StoredMatching,
-    source_message_id: i64,
+    source_message_id: Option<i64>,
+    source_channel_id: Option<i64>,
+    source_topic: Option<String>,
+}
+
+fn channel_from(id: i64) -> Result<ChannelId, sqlx::Error> {
+    u64::try_from(id).map(ChannelId).map_err(undecodable)
+}
+
+fn topic_from(channel: i64, name: String) -> Result<ChannelTopic, sqlx::Error> {
+    Ok(ChannelTopic {
+        channel: channel_from(channel)?,
+        name: TopicName::try_new(name).map_err(undecodable)?,
+    })
 }
 
 impl StoredResponse {
-    fn source(&self) -> Result<Source, sqlx::Error> {
-        Ok(Source::Message(MessageId(
-            u64::try_from(self.source_message_id).map_err(undecodable)?,
-        )))
+    fn source(&mut self) -> Result<Source, sqlx::Error> {
+        match (
+            self.source_message_id,
+            self.source_channel_id,
+            self.source_topic.take(),
+        ) {
+            (Some(message_id), None, None) => Ok(Source::Message(MessageId(
+                u64::try_from(message_id).map_err(undecodable)?,
+            ))),
+            (None, Some(channel_id), Some(topic)) => {
+                Ok(Source::Topic(topic_from(channel_id, topic)?))
+            }
+            _ => Err(undecodable(NoSource)),
+        }
     }
 }
 
 impl TryFrom<StoredResponse> for Response {
     type Error = sqlx::Error;
 
-    fn try_from(stored: StoredResponse) -> Result<Self, Self::Error> {
+    fn try_from(mut stored: StoredResponse) -> Result<Self, Self::Error> {
         Ok(Self {
             source: stored.source()?,
             id: ResponseId(stored.id),
@@ -104,6 +131,34 @@ async fn add_message(
     .await
 }
 
+async fn add_topic(
+    connection: &mut PgConnection,
+    response: &NewResponse,
+    topic: &ChannelTopic,
+) -> Result<i64, sqlx::Error> {
+    sqlx::query_scalar!(
+        r#"
+        INSERT INTO responses
+            (phrase, matching, source_channel_id, source_topic, added_by_user_id)
+        VALUES ($1, $2, $3, $4, $5)
+        ON CONFLICT (lower(phrase), source_channel_id, lower(source_topic))
+        DO UPDATE SET
+            phrase = EXCLUDED.phrase,
+            matching = EXCLUDED.matching,
+            source_topic = EXCLUDED.source_topic,
+            added_by_user_id = EXCLUDED.added_by_user_id
+        RETURNING id
+        "#,
+        response.phrase.as_str(),
+        StoredMatching::from(response.matching) as StoredMatching,
+        stored_id(topic.channel.0)?,
+        topic.name.as_str(),
+        stored_id(response.added_by.0)?,
+    )
+    .fetch_one(connection)
+    .await
+}
+
 async fn select(
     connection: &mut PgConnection,
     phrase: Option<&Phrase>,
@@ -112,7 +167,7 @@ async fn select(
         StoredResponse,
         r#"
         SELECT id, phrase, matching AS "matching: StoredMatching",
-            source_message_id
+            source_message_id, source_channel_id, source_topic
         FROM responses
         WHERE $1::TEXT IS NULL OR lower(phrase) = lower($1)
         ORDER BY lower(phrase), id
@@ -132,6 +187,7 @@ impl Responses for PostgresResponses {
         let mut connection = self.pool.acquire().await?;
         let id = match &response.source {
             Source::Message(message) => add_message(&mut connection, &response, *message).await?,
+            Source::Topic(topic) => add_topic(&mut connection, &response, topic).await?,
         };
         Ok(ResponseId(id))
     }

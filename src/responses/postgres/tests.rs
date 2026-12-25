@@ -18,6 +18,17 @@ fn message(id: u64) -> Source {
     Source::Message(MessageId(id))
 }
 
+fn place(channel: u64, name: &str) -> ChannelTopic {
+    ChannelTopic {
+        channel: ChannelId(channel),
+        name: TopicName::try_new(name).unwrap(),
+    }
+}
+
+fn topic(channel: u64, name: &str) -> Source {
+    Source::Topic(place(channel, name))
+}
+
 fn new_response(phrase_text: &str, source: Source) -> NewResponse {
     NewResponse {
         phrase: phrase(phrase_text),
@@ -53,10 +64,10 @@ async fn responses_are_listed_by_phrase_in_any_case_then_in_the_order_they_were_
 ) {
     let responses = PostgresResponses::new(pool);
     for response in [
-        new_response("rules", message(1)),
+        new_response("rules", topic(7, "rules")),
         new_response("gg", message(2)),
         exact_response("GG", message(3)),
-        new_response("gg", message(4)),
+        new_response("gg", topic(7, "good games")),
     ] {
         responses.add(response).await.unwrap();
     }
@@ -68,8 +79,8 @@ async fn responses_are_listed_by_phrase_in_any_case_then_in_the_order_they_were_
         [
             ("gg", Matching::AnyCase, message(2)),
             ("GG", Matching::ExactCase, message(3)),
-            ("gg", Matching::AnyCase, message(4)),
-            ("rules", Matching::AnyCase, message(1)),
+            ("gg", Matching::AnyCase, topic(7, "good games")),
+            ("rules", Matching::AnyCase, topic(7, "rules")),
         ]
     );
 }
@@ -80,7 +91,7 @@ async fn listing_a_phrase_lists_its_responses_in_any_case(pool: PgPool) {
     for response in [
         new_response("rules", message(1)),
         new_response("gg", message(2)),
-        exact_response("GG", message(3)),
+        exact_response("GG", topic(7, "games")),
     ] {
         responses.add(response).await.unwrap();
     }
@@ -91,7 +102,7 @@ async fn listing_a_phrase_lists_its_responses_in_any_case(pool: PgPool) {
         summary(&listed),
         [
             ("gg", Matching::AnyCase, message(2)),
-            ("GG", Matching::ExactCase, message(3)),
+            ("GG", Matching::ExactCase, topic(7, "games")),
         ]
     );
 }
@@ -117,13 +128,44 @@ async fn adding_the_same_message_to_the_phrase_in_another_case_keeps_its_respons
 }
 
 #[sqlx::test]
-async fn the_same_message_can_answer_different_phrases(pool: PgPool) {
+async fn adding_the_same_topic_in_another_case_keeps_its_response_and_takes_the_new_case(
+    pool: PgPool,
+) {
+    let responses = PostgresResponses::new(pool);
+    let first = responses
+        .add(new_response("gg", topic(7, "games")))
+        .await
+        .unwrap();
+
+    let again = responses
+        .add(exact_response("GG", topic(7, "Games")))
+        .await
+        .unwrap();
+
+    assert_eq!(again, first);
+    assert_eq!(
+        summary(&responses.list(None).await.unwrap()),
+        [("GG", Matching::ExactCase, topic(7, "Games"))]
+    );
+}
+
+#[sqlx::test]
+async fn the_same_message_or_topic_can_answer_different_phrases(pool: PgPool) {
     let responses = PostgresResponses::new(pool);
 
     let gg = responses.add(new_response("gg", message(2))).await.unwrap();
     let wp = responses.add(new_response("wp", message(2))).await.unwrap();
+    let rules = responses
+        .add(new_response("rules", topic(7, "rules")))
+        .await
+        .unwrap();
+    let help = responses
+        .add(new_response("help", topic(7, "rules")))
+        .await
+        .unwrap();
 
     assert_ne!(gg, wp);
+    assert_ne!(rules, help);
 }
 
 #[sqlx::test]
