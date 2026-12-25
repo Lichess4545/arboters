@@ -53,7 +53,8 @@ pub fn linked(text: &str, site: &Url) -> Result<Link, LinkMistake> {
     {
         return linked_reference(reference);
     }
-    let link = Url::parse(text).map_err(|_| LinkMistake::NotALink)?;
+    let link =
+        Url::parse(markdown_target(text).unwrap_or(text)).map_err(|_| LinkMistake::NotALink)?;
     if link.origin() != site.origin() {
         return Err(LinkMistake::OtherSite);
     }
@@ -93,6 +94,11 @@ fn narrow_link(terms: &str, site: &Url) -> Url {
     let mut link = site.clone();
     link.set_fragment(Some(&format!("{NARROW}{terms}")));
     link
+}
+
+fn markdown_target(text: &str) -> Option<&str> {
+    let (_, target) = text.strip_prefix('[')?.split_once("](")?;
+    target.strip_suffix(')')
 }
 
 fn linked_reference(reference: &str) -> Result<Link, LinkMistake> {

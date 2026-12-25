@@ -108,12 +108,24 @@ fn places(text: &str, site: &Url) -> Result<Vec<Link>, Mistake> {
 
 fn next_link(text: &str) -> Option<(&str, &str)> {
     let text = text.trim_start();
-    let end = match text.strip_prefix("#**") {
-        Some(reference) => reference.find("**")? + "#****".len(),
-        None => text.find(char::is_whitespace).unwrap_or(text.len()),
-    };
-    let (link, rest) = text.split_at_checked(end)?;
+    let (link, rest) = text.split_at_checked(link_end(text)?)?;
     (!link.is_empty()).then(|| (link, rest.trim_start()))
+}
+
+fn link_end(text: &str) -> Option<usize> {
+    if let Some(reference) = text.strip_prefix("#**") {
+        return Some(reference.find("**")? + "#****".len());
+    }
+    let (label, target) = text.split_at_checked(label_end(text)?)?;
+    Some(label.len() + target.find(char::is_whitespace).unwrap_or(target.len()))
+}
+
+fn label_end(text: &str) -> Option<usize> {
+    if text.starts_with('[') {
+        text.find("](")
+    } else {
+        Some(0)
+    }
 }
 
 fn tagged_bot(text: &str) -> Result<(Option<BotTag>, &str), Mistake> {

@@ -167,6 +167,22 @@ fn add_takes_places_after_in_once_the_source_link_ends() {
 }
 
 #[test]
+fn add_takes_markdown_links_whose_labels_have_spaces() {
+    assert_eq!(
+        command(
+            "response add \"gg\" [#chess > rules @ \u{1f4ac}](https://chess.zulipchat.example.com/#narrow/channel/7-chess/topic/rules/near/1234) in [#chess*club](https://chess.zulipchat.example.com/#narrow/channel/9-chess*club)"
+        ),
+        Action::Add(Draft {
+            phrase: phrase("gg"),
+            matching: Matching::AnyCase,
+            bot: None,
+            link: Link::Message(MessageId(1234)),
+            places: vec![Link::Channel(LinkedChannel::Id(ChannelId(9)))],
+        })
+    );
+}
+
+#[test]
 fn add_without_quotes_or_a_link_is_a_mistake() {
     assert_eq!(
         command(&format!("response add gg {LINK}")),

@@ -101,6 +101,26 @@ fn a_topic_link_that_zulip_formatted_while_pasting_names_its_channel() {
 }
 
 #[test]
+fn a_markdown_link_that_zulip_wrote_for_a_name_it_cannot_reference_reads_as_its_target() {
+    assert_eq!(
+        read("[#chess*club](https://chess.zulipchat.example.com/#narrow/channel/7-chess*club)"),
+        Ok(Link::Channel(LinkedChannel::Id(ChannelId(7))))
+    );
+    assert_eq!(
+        read(
+            "[#chess > rules &#91;draft&#93;](https://chess.zulipchat.example.com/#narrow/channel/7-chess/topic/rules.20.5Bdraft.5D)"
+        ),
+        Ok(topic_in(LinkedChannel::Id(ChannelId(7)), "rules [draft]"))
+    );
+    assert_eq!(
+        read(
+            "[#chess > rules &#91;draft&#93; @ \u{1f4ac}](https://chess.zulipchat.example.com/#narrow/channel/7-chess/topic/rules.20.5Bdraft.5D/near/1234)"
+        ),
+        Ok(message(1234))
+    );
+}
+
+#[test]
 fn a_link_to_another_site_is_refused() {
     assert_eq!(
         read("https://other.zulipchat.example.com/#narrow/channel/7-chess/topic/games/near/1234"),
