@@ -4,6 +4,7 @@ use crate::chat::{ChannelId, ChannelTopic, MessageId, TopicName};
 
 use super::model::{BotName, Dropped, Followed, NewResponse, Place, Response, ResponseId, Source};
 use super::phrase::{Extent, Matching, Phrase};
+use super::tag::Tagging;
 use super::{Responses, ResponsesError};
 
 #[derive(Clone, Debug)]
@@ -55,6 +56,18 @@ const fn extent_from(whole_message: bool) -> Extent {
     }
 }
 
+const fn is_when_tagged(tagging: Tagging) -> bool {
+    matches!(tagging, Tagging::Required)
+}
+
+const fn tagging_from(when_tagged: bool) -> Tagging {
+    if when_tagged {
+        Tagging::Required
+    } else {
+        Tagging::Optional
+    }
+}
+
 fn stored_id(id: u64) -> Result<i64, sqlx::Error> {
     i64::try_from(id).map_err(|error| sqlx::Error::Encode(Box::new(error)))
 }
@@ -72,6 +85,7 @@ struct StoredResponse {
     phrase: String,
     matching: StoredMatching,
     whole_message: bool,
+    when_tagged: bool,
     source_message_id: Option<i64>,
     source_channel_id: Option<i64>,
     source_topic: Option<String>,
@@ -137,6 +151,7 @@ impl TryFrom<StoredResponse> for Response {
             phrase: Phrase::try_new(stored.phrase).map_err(undecodable)?,
             matching: stored.matching.into(),
             extent: extent_from(stored.whole_message),
+            tagging: tagging_from(stored.when_tagged),
         })
     }
 }
@@ -158,14 +173,17 @@ async fn add_message(
 ) -> Result<i64, sqlx::Error> {
     sqlx::query_scalar!(
         r#"
-        INSERT INTO responses
-            (phrase, matching, whole_message, source_message_id, bot_name, added_by_user_id)
-        VALUES ($1, $2, $3, $4, $5, $6)
+        INSERT INTO responses (
+            phrase, matching, whole_message, when_tagged, source_message_id, bot_name,
+            added_by_user_id
+        )
+        VALUES ($1, $2, $3, $4, $5, $6, $7)
         ON CONFLICT (lower(phrase), source_message_id)
         DO UPDATE SET
             phrase = EXCLUDED.phrase,
             matching = EXCLUDED.matching,
             whole_message = EXCLUDED.whole_message,
+            when_tagged = EXCLUDED.when_tagged,
             bot_name = EXCLUDED.bot_name,
             added_by_user_id = EXCLUDED.added_by_user_id
         RETURNING id
@@ -173,6 +191,7 @@ async fn add_message(
         response.phrase.as_str(),
         StoredMatching::from(response.matching) as StoredMatching,
         is_whole_message(response.extent),
+        is_when_tagged(response.tagging),
         stored_id(message.0)?,
         response.bot.as_deref().map(String::as_str),
         stored_id(response.added_by.0)?,
@@ -189,15 +208,16 @@ async fn add_topic(
     sqlx::query_scalar!(
         r#"
         INSERT INTO responses (
-            phrase, matching, whole_message, source_channel_id, source_topic, bot_name,
-            added_by_user_id
+            phrase, matching, whole_message, when_tagged, source_channel_id, source_topic,
+            bot_name, added_by_user_id
         )
-        VALUES ($1, $2, $3, $4, $5, $6, $7)
+        VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
         ON CONFLICT (lower(phrase), source_channel_id, lower(source_topic))
         DO UPDATE SET
             phrase = EXCLUDED.phrase,
             matching = EXCLUDED.matching,
             whole_message = EXCLUDED.whole_message,
+            when_tagged = EXCLUDED.when_tagged,
             source_topic = EXCLUDED.source_topic,
             bot_name = EXCLUDED.bot_name,
             added_by_user_id = EXCLUDED.added_by_user_id
@@ -206,6 +226,7 @@ async fn add_topic(
         response.phrase.as_str(),
         StoredMatching::from(response.matching) as StoredMatching,
         is_whole_message(response.extent),
+        is_when_tagged(response.tagging),
         stored_id(topic.channel.0)?,
         topic.name.as_str(),
         response.bot.as_deref().map(String::as_str),
@@ -335,7 +356,7 @@ async fn select(
     let stored = sqlx::query_as!(
         StoredResponse,
         r#"
-        SELECT id, phrase, matching AS "matching: StoredMatching", whole_message,
+        SELECT id, phrase, matching AS "matching: StoredMatching", whole_message, when_tagged,
             source_message_id, source_channel_id, source_topic, bot_name,
             ARRAY(
                 SELECT channel_id FROM response_places AS place

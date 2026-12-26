@@ -1,11 +1,11 @@
 use url::Url;
 
-use super::{Action, BotTag, Draft};
-use crate::chat::{ChatUserId, FullName};
+use super::{Action, Draft};
 use crate::commands::asked_for_help;
 use crate::responses::ResponseId;
 use crate::responses::link::{Link, LinkMistake, linked};
 use crate::responses::phrase::{Extent, Matching, Phrase};
+use crate::responses::tag::{BotTag, Tagging, leading_tag};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Mistake {
@@ -61,7 +61,14 @@ fn response(text: &str, site: &Url) -> Action {
 }
 
 fn add(text: &str, site: &Url) -> Result<Action, Mistake> {
-    let (Options { matching, extent }, text) = options(text)?;
+    let (
+        Options {
+            matching,
+            extent,
+            tagging,
+        },
+        text,
+    ) = options(text)?;
     let (bot, text) = tagged_bot(text)?;
     let (inside, rest) = quoted(text).ok_or(Mistake::Add)?;
     let phrase = phrase(inside)?;
@@ -70,6 +77,7 @@ fn add(text: &str, site: &Url) -> Result<Action, Mistake> {
         phrase,
         matching,
         extent,
+        tagging,
         bot,
         link: source(link, site)?,
         places: places(rest, site)?,
@@ -79,19 +87,22 @@ fn add(text: &str, site: &Url) -> Result<Action, Mistake> {
 struct Options {
     matching: Matching,
     extent: Extent,
+    tagging: Tagging,
 }
 
 fn options(mut text: &str) -> Result<(Options, &str), Mistake> {
-    let (mut matching, mut extent) = (None, None);
+    let (mut matching, mut extent, mut tagging) = (None, None, None);
     loop {
         let (word, rest) = first_word(text);
         match word.to_lowercase().as_str() {
             "exact-case" | "exact" => chosen_once(&mut matching, Matching::ExactCase)?,
             "whole-message" => chosen_once(&mut extent, Extent::WholeMessage)?,
+            "when-tagged" => chosen_once(&mut tagging, Tagging::Required)?,
             _ => {
                 let options = Options {
                     matching: matching.unwrap_or(Matching::AnyCase),
                     extent: extent.unwrap_or(Extent::Anywhere),
+                    tagging: tagging.unwrap_or(Tagging::Optional),
                 };
                 return Ok((options, text));
             }
@@ -155,26 +166,10 @@ fn label_end(text: &str) -> Option<usize> {
 }
 
 fn tagged_bot(text: &str) -> Result<(Option<BotTag>, &str), Mistake> {
-    let Some(mention) = text
-        .strip_prefix("@_**")
-        .or_else(|| text.strip_prefix("@**"))
-    else {
-        return Ok((None, text));
-    };
-    let (inside, rest) = mention.split_once("**").ok_or(Mistake::Bot)?;
-    Ok((Some(bot_tag(inside)?), rest.trim_start()))
-}
-
-fn bot_tag(inside: &str) -> Result<BotTag, Mistake> {
-    match inside.rsplit_once('|') {
-        Some((_, id)) => id
-            .parse()
-            .map(|id| BotTag::User(ChatUserId(id)))
-            .map_err(|_| Mistake::Bot),
-        None => FullName::try_new(inside)
-            .map(BotTag::Named)
-            .map_err(|_| Mistake::Bot),
-    }
+    Ok(match leading_tag(text).map_err(|_| Mistake::Bot)? {
+        Some((tag, rest)) => (Some(tag), rest.trim_start()),
+        None => (None, text),
+    })
 }
 
 fn quoted(text: &str) -> Option<(&str, &str)> {

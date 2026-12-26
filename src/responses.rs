@@ -16,6 +16,7 @@ mod phrase;
 mod postgres;
 mod responder;
 mod shown;
+mod tag;
 #[cfg(test)]
 mod testing;
 
@@ -85,6 +86,7 @@ pub trait Chat: Send + Sync + 'static {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Tagged {
     Bot(BotName),
+    MainBot,
     SigningIn,
     NotABot,
 }

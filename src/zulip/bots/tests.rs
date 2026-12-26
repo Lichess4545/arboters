@@ -129,7 +129,8 @@ async fn a_response_bot_signs_in_as_its_own_user_and_posts_with_its_own_key() {
     assert_eq!(bots.tagged(TIPS_ID), Tagged::Bot(name("tips")));
     assert_eq!(bots.tagged(ChatUserId(13)), Tagged::NotABot);
     assert_eq!(bots.named(&full_name("tIPS")), Tagged::Bot(name("tips")));
-    assert_eq!(bots.named(&full_name("Arboters")), Tagged::NotABot);
+    assert_eq!(bots.tagged(ChatUserId(1)), Tagged::MainBot);
+    assert_eq!(bots.named(&full_name("arboters")), Tagged::MainBot);
     assert_eq!(bots.signed_in(), [full_name("Tips")]);
     assert_eq!(bots.standing(&name("tips")), BotStanding::SignedIn);
     assert_eq!(bots.standing(&name("gone")), BotStanding::NotConfigured);
@@ -145,7 +146,7 @@ async fn a_response_bot_that_is_the_main_bot_or_whose_key_is_refused_is_not_conf
 
     signed_in(&bots).await;
 
-    assert_eq!(bots.tagged(ChatUserId(1)), Tagged::NotABot);
+    assert_eq!(bots.tagged(ChatUserId(1)), Tagged::MainBot);
     assert_eq!(bots.standing(&name("main")), BotStanding::NotConfigured);
     assert_eq!(bots.standing(&name("tips")), BotStanding::NotConfigured);
 }
