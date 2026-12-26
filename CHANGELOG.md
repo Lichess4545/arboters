@@ -4,7 +4,7 @@ Rendered by [git-cliff](https://git-cliff.org) from the conventional commits
 behind each tag. `release` rewrites this file in full on every release, so an
 edit made here is lost — edit the commit messages instead.
 
-## v0.9.0 — 2026-12-25
+## v0.9.0 — 2026-12-26
 
 ### Features
 
