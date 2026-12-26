@@ -287,7 +287,7 @@ fn whole(channel: &str) -> Place {
 
 fn scheduled_reply(white: &str, black: &str, league: &str, date: &str, text: &str) -> String {
     format!(
-        "{white} (_white pieces_) vs {black} (_black pieces_) in **{league}** is scheduled for <time:{date}T18:00:00+00:00>. I read the time from:\n> {text}"
+        "{white} (_white pieces_) vs {black} (_black pieces_) in **{league}** is scheduled for <time:{date}T18:00:00+00:00>. The time was parsed from:\n> {text}"
     )
 }
 

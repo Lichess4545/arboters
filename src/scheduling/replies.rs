@@ -66,7 +66,7 @@ fn tries(asked: Asked, rest: &[String], leagues: &[&League]) -> String {
 
 pub fn scheduled(pairing: &Pairing, league: &League, at: OffsetDateTime, text: &str) -> String {
     format!(
-        "{} (_white pieces_) vs {} (_black pieces_) in **{}** is scheduled for {}. I read the time from:\n{}",
+        "{} (_white pieces_) vs {} (_black pieces_) in **{}** is scheduled for {}. The time was parsed from:\n{}",
         pairing.white,
         pairing.black,
         league.name,
@@ -77,7 +77,7 @@ pub fn scheduled(pairing: &Pairing, league: &League, at: OffsetDateTime, text: &
 
 pub fn outside_round(found: Match<'_>, window: Window, at: OffsetDateTime, text: &str) -> String {
     format!(
-        "{} in **{}** is to be played between {} and {}, and {} is outside the round, so I did not schedule it. I read the time from:\n{}",
+        "{} in **{}** is to be played between {} and {}, and {} is outside the round, so I did not schedule it. The time was parsed from:\n{}",
         game(found.pairing),
         found.league.name,
         global_time(window.starts),
