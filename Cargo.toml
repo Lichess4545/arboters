@@ -45,7 +45,7 @@ sha2 = "0.11"
 strsim = "0.11"
 sqlx = { version = "0.9", features = ["runtime-tokio", "tls-rustls", "postgres", "macros", "migrate", "time", "json"] }
 thiserror = "2"
-time = { version = "0.3", features = ["serde"] }
+time = { version = "0.3", features = ["parsing", "serde"] }
 tokio = { version = "1", features = ["macros", "rt-multi-thread", "signal", "time", "net"] }
 tokio-metrics = { version = "0.5", features = ["metrics-rs-integration"] }
 tokio-stream = { version = "0.1", features = ["sync", "time"] }
@@ -60,7 +60,7 @@ uuid = { version = "1", features = ["v4"] }
 figment = { version = "0.10", features = ["env", "test"] }
 proc-macro2 = { version = "1", features = ["span-locations"] }
 syn = { version = "3", features = ["full", "visit"] }
-time = { version = "0.3", features = ["macros", "serde"] }
+time = { version = "0.3", features = ["macros", "parsing", "serde"] }
 tokio = { version = "1", features = ["macros", "rt-multi-thread", "test-util"] }
 tower = { version = "0.5", features = ["util"] }
 wiremock = "0.6"

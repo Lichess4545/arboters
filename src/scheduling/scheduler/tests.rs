@@ -638,6 +638,29 @@ async fn a_time_alone_in_a_registered_channel_schedules_the_pairing_of_the_sende
 }
 
 #[sqlx::test]
+async fn a_zulip_global_time_alone_in_a_registered_channel_schedules_the_pairing_of_the_senders_account(
+    pool: PgPool,
+) {
+    let chat = Chat::start(pool, &[("lonewolf", LONEWOLF)]).await;
+    chat.heltour_answers(SCHEDULED).await;
+    chat.register("lonewolf", whole("lonewolf")).await;
+    chat.link_shared("bob").await;
+    let date = chat.round.tomorrow();
+    let text = format!("<time:{date}T19:00:00+01:00>");
+
+    chat.overhear("lonewolf", "round 7", &text).await;
+
+    assert_eq!(
+        chat.delivered(),
+        [(
+            topic("lonewolf", "round 7"),
+            scheduled_reply("alice", "bob", "Lone Wolf", &date, &text)
+        )]
+    );
+    assert_eq!(chat.schedules_sent().await.len(), 1);
+}
+
+#[sqlx::test]
 async fn a_time_alone_naming_a_league_schedules_the_pairing_of_the_senders_account(pool: PgPool) {
     let chat = Chat::start(pool, &[("lonewolf", LONEWOLF)]).await;
     chat.heltour_answers(SCHEDULED).await;

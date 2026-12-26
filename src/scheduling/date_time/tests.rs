@@ -510,6 +510,45 @@ fn a_named_month_and_day_outside_the_round_is_read_as_outside_it() {
 }
 
 #[test]
+fn a_zulip_global_time_is_read_at_its_offset() {
+    let wednesday = datetime!(2026-11-11 18:00 UTC);
+    within(
+        NOVEMBER,
+        NOVEMBER_10,
+        &[
+            (
+                "alice v bob <time:2026-11-11T19:00:00+01:00>",
+                ["alice", "bob"],
+                wednesday,
+            ),
+            (
+                "alice v bob <time:2026-11-11T18:00:00Z>",
+                ["alice", "bob"],
+                wednesday,
+            ),
+            (
+                "<time:2026-11-11T13:00:00-05:00>",
+                ["alice", "bob"],
+                wednesday,
+            ),
+        ],
+    );
+}
+
+#[test]
+fn a_zulip_global_time_outside_the_round_is_read_as_outside_it() {
+    assert_eq!(
+        reading(
+            "alice v bob <time:2026-11-20T10:00:00+01:00>",
+            ["alice", "bob"],
+            NOVEMBER,
+            NOVEMBER_10
+        ),
+        Some(Reading::Outside(datetime!(2026-11-20 09:00 UTC)))
+    );
+}
+
+#[test]
 fn schedule_scheduled_and_reschedule_wording_only_sets_the_time() {
     let wednesday = datetime!(2026-11-11 18:00 UTC);
     within(
@@ -550,6 +589,9 @@ fn messages_without_a_date_and_a_time_or_with_other_words_are_not_read() {
         "alice v bob wed 13pm",
         "alice v bob wed thu 18:00",
         "alice v bob 18:00 UTC+2 wed",
+        "alice v bob I can't do <time:2026-11-11T18:00:00Z>",
+        "alice v bob <time:2026-11-11T18:00:00Z> <time:2026-11-12T18:00:00Z>",
+        "alice v bob <time:tomorrow>",
     ] {
         assert_eq!(
             reading(message, ["alice", "bob"], NOVEMBER, NOVEMBER_10),

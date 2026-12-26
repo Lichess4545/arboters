@@ -205,7 +205,7 @@ pub fn help(league: &str, role: Role) -> String {
          - `schedule <date> <time> in <league>` schedules your own game, played with the Lichess account you linked with `link`, like `schedule wed 18:00 in {league}`.\n\
          - `<white> v <black> <date> <time>`, or `<date> <time>` for your own game, written in a channel or topic registered for a league's scheduling, schedules it without mentioning me, like `alice v bob wed 18:00` or `wed 18:00`.\n\
          \n\
-         Write the players' Lichess usernames, and the time in UTC. Scheduling a game again moves it to the new time, and `reschedule` works like `schedule`. In a registered channel or topic, or one whose name names the league, you can leave out `in <league>`.\n\
+         Write the players' Lichess usernames, and the time in UTC or as a Zulip global time. Scheduling a game again moves it to the new time, and `reschedule` works like `schedule`. In a registered channel or topic, or one whose name names the league, you can leave out `in <league>`.\n\
          {registering}"
     )
 }

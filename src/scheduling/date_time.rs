@@ -1,4 +1,8 @@
-use time::{Date, Month, OffsetDateTime, Time, Weekday};
+use time::format_description::well_known::Rfc3339;
+use time::{Date, Month, OffsetDateTime, Time, UtcOffset, Weekday};
+
+// https://zulip.com/help/global-times
+const GLOBAL_TIME: &str = "time:";
 
 const IGNORED: [&str; 24] = [
     "-",
@@ -138,6 +142,39 @@ enum Element {
 }
 
 pub fn read(words: &[&str], window: Window, now: OffsetDateTime) -> Option<Reading> {
+    let words = meaningful(words);
+    global_time(&words).map_or_else(
+        || written_time(&words, window, now),
+        |at| Some(placed(at, window)),
+    )
+}
+
+fn meaningful<'a>(words: &[&'a str]) -> Vec<&'a str> {
+    words
+        .iter()
+        .copied()
+        .filter(|word| !IGNORED.contains(&word.to_lowercase().as_str()))
+        .collect()
+}
+
+fn global_time(words: &[&str]) -> Option<OffsetDateTime> {
+    let [word] = words else {
+        return None;
+    };
+    let at = word.strip_prefix(GLOBAL_TIME)?;
+    let at = OffsetDateTime::parse(at, &Rfc3339).ok()?;
+    Some(at.to_offset(UtcOffset::UTC))
+}
+
+fn placed(at: OffsetDateTime, window: Window) -> Reading {
+    if window.contains(at) {
+        Reading::Within(at)
+    } else {
+        Reading::Outside(at)
+    }
+}
+
+fn written_time(words: &[&str], window: Window, now: OffsetDateTime) -> Option<Reading> {
     let pieces = pieces_of(words)?;
     let candidates = candidates(&pieces, window, now);
     let mut within = candidates.iter().copied().filter(|at| window.contains(*at));
@@ -152,9 +189,6 @@ pub fn read(words: &[&str], window: Window, now: OffsetDateTime) -> Option<Readi
 fn pieces_of(words: &[&str]) -> Option<Vec<Piece>> {
     let mut pieces = Vec::new();
     for word in words {
-        if IGNORED.contains(&word.to_lowercase().as_str()) {
-            continue;
-        }
         pieces.extend(pieces_of_word(&normalized(word))?);
     }
     (!pieces.is_empty()).then_some(pieces)
