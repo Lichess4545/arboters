@@ -4,6 +4,12 @@ Rendered by [git-cliff](https://git-cliff.org) from the conventional commits
 behind each tag. `release` rewrites this file in full on every release, so an
 edit made here is lost — edit the commit messages instead.
 
+## v0.9.1 — 2026-12-26
+
+### Fixes
+
+- **zulip**: log why a saved response's message or topic cannot be read ([#86](https://github.com/Lichess4545/arboters/pull/86)) ([13e2ff0](https://github.com/Lichess4545/arboters/commit/13e2ff00ad4cb46c882fb618ec532cb041e820be))
+
 ## v0.9.0 — 2026-12-26
 
 ### Features
