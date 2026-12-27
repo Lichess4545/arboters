@@ -19,6 +19,7 @@ use super::cooldown::Cooldown;
 use super::link::link_to;
 use super::model::{BotName, Response, ResponseId};
 use super::shown::response_shown;
+use super::tag::Heard;
 use super::{
     BotStanding, Chat, InboxUnavailable, ReadError, ResponseBots, Responses, Tagged, metrics,
 };
@@ -78,7 +79,8 @@ impl<R: Responses, M: Messenger, B: ResponseBots, L: Chat> Responder<R, M, B, L>
         let allowed = responses
             .into_iter()
             .filter(|response| response.answers_in(message.channel_id, &message.topic));
-        for responses in by_phrase(allowed, &message.text).values() {
+        let heard = Heard::new(&message.text, &self.bots);
+        for responses in by_phrase(allowed, &heard).values() {
             self.answer_phrase(responses, &message, &topic).await;
         }
     }
@@ -224,11 +226,11 @@ struct Read<'a> {
 
 fn by_phrase(
     responses: impl Iterator<Item = Response>,
-    text: &MessageText,
+    heard: &Heard<'_>,
 ) -> BTreeMap<String, Vec<Response>> {
     let mut by_phrase: BTreeMap<String, Vec<Response>> = BTreeMap::new();
     for response in responses {
-        if response.heard_in(text) {
+        if response.heard_in(heard) {
             by_phrase
                 .entry(response.phrase.ignoring_case())
                 .or_default()

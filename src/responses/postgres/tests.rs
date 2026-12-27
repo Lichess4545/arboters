@@ -34,6 +34,7 @@ fn new_response(phrase_text: &str, source: Source) -> NewResponse {
         phrase: phrase(phrase_text),
         matching: Matching::AnyCase,
         extent: Extent::Anywhere,
+        tagging: Tagging::Optional,
         source,
         bot: None,
         places: Vec::new(),
@@ -368,4 +369,20 @@ async fn a_response_keeps_whether_it_answers_only_a_whole_message(pool: PgPool) 
     let listed = responses.list(None).await.unwrap();
 
     assert_eq!(listed[0].extent, Extent::WholeMessage);
+}
+
+#[sqlx::test]
+async fn a_response_keeps_whether_it_answers_only_when_tagged(pool: PgPool) {
+    let responses = PostgresResponses::new(pool);
+    responses
+        .add(NewResponse {
+            tagging: Tagging::Required,
+            ..new_response("gg", message(2))
+        })
+        .await
+        .unwrap();
+
+    let listed = responses.list(None).await.unwrap();
+
+    assert_eq!(listed[0].tagging, Tagging::Required);
 }

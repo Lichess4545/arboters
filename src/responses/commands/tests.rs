@@ -64,7 +64,8 @@ impl Bot {
                 Tagged::Bot(BotName::try_new("tips").unwrap()),
             )
             .with_tagged(ChatUserId(14), Tagged::SigningIn)
-            .with_named("Tips Bot", Tagged::Bot(BotName::try_new("tips").unwrap()));
+            .with_named("Tips Bot", Tagged::Bot(BotName::try_new("tips").unwrap()))
+            .with_named("Arboters", Tagged::MainBot);
         messages.message(GOOD_GAME, "Good game!");
         messages.message(WELL_PLAYED, "Well played!\n\nSee you next round.");
         messages.channel("chess", CHESS);
@@ -455,18 +456,25 @@ async fn a_place_in_a_channel_the_bot_cannot_find_or_join_is_refused(pool: PgPoo
 async fn a_tagged_user_who_is_not_a_response_bot_is_refused(pool: PgPool) {
     let bot = Bot::start(pool);
 
-    let reply = bot
-        .moderator_says(&format!(
-            r#"response add @**Member|10** "gg" {}"#,
-            link_to(GOOD_GAME)
-        ))
-        .await;
+    for (tag, shown) in [
+        ("@**Member|10**", "@_**|10**"),
+        ("@**Arboters**", "@_**Arboters**"),
+    ] {
+        let reply = bot
+            .moderator_says(&format!(
+                r#"response add {tag} "gg" {}"#,
+                link_to(GOOD_GAME)
+            ))
+            .await;
 
+        assert_eq!(
+            reply,
+            format!(
+                "{shown} is not one of my puppet bots. Tag one of them, or leave the tag out and I respond myself."
+            )
+        );
+    }
     assert_eq!(bot.saved().await, []);
-    assert_eq!(
-        reply,
-        "@_**|10** is not one of my puppet bots. Tag one of them, or leave the tag out and I respond myself."
-    );
 }
 
 #[sqlx::test]
@@ -547,7 +555,7 @@ async fn a_response_added_with_options_shows_them(pool: PgPool) {
 
     let reply = bot
         .moderator_says(&format!(
-            r#"response add whole-message exact-case "ELO" {}"#,
+            r#"response add whole-message exact-case when-tagged "ELO" {}"#,
             link_to(GOOD_GAME)
         ))
         .await;
@@ -557,14 +565,14 @@ async fn a_response_added_with_options_shows_them(pool: PgPool) {
     assert_eq!(
         reply,
         format!(
-            "Response `{}` answers `ELO` (exact-case, whole-message) with `Good game!`.",
+            "Response `{}` answers `ELO` (exact-case, whole-message, when-tagged) with `Good game!`.",
             saved[0].id
         )
     );
     assert_eq!(
         listed,
         format!(
-            "Saved responses:\n- `{}` `ELO` (exact-case, whole-message): {SITE}/#narrow/id/1234",
+            "Saved responses:\n- `{}` `ELO` (exact-case, whole-message, when-tagged): {SITE}/#narrow/id/1234",
             saved[0].id
         )
     );

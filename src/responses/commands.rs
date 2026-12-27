@@ -10,8 +10,7 @@ use kameo::message::{Context, Message};
 use url::Url;
 
 use crate::chat::{
-    ChannelId, ChannelTopic, ChatUserId, FullName, IncomingMessage, MessageId, MessageText,
-    TopicName,
+    ChannelId, ChannelTopic, ChatUserId, IncomingMessage, MessageId, MessageText, TopicName,
 };
 use crate::commands::{Entry, Handling, Help, Listener, Section};
 use crate::telemetry::{actor_name, cause_of};
@@ -21,6 +20,7 @@ use super::link::{Link, LinkMistake, LinkedChannel, link_to, place_link};
 use super::model::{BotName, NewResponse, Place, Response, ResponseId, Source};
 use super::phrase::{Extent, Matching, Phrase};
 use super::shown::{code, phrase_shown, response_shown};
+use super::tag::{BotTag, Tagging};
 use super::{Chat, ReadError, ResponseBots, Responses, ResponsesError, Tagged};
 use parsing::{Mistake, parse};
 
@@ -51,15 +51,10 @@ pub struct Draft {
     pub phrase: Phrase,
     pub matching: Matching,
     pub extent: Extent,
+    pub tagging: Tagging,
     pub bot: Option<BotTag>,
     pub link: Link,
     pub places: Vec<Link>,
-}
-
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub enum BotTag {
-    User(ChatUserId),
-    Named(FullName),
 }
 
 #[derive(Debug)]
@@ -147,6 +142,7 @@ impl<R: Responses, L: Chat, B: ResponseBots> ResponseCommands<R, L, B> {
             phrase: draft.phrase,
             matching: draft.matching,
             extent: draft.extent,
+            tagging: draft.tagging,
             source,
             bot,
             places,
@@ -174,21 +170,22 @@ impl<R: Responses, L: Chat, B: ResponseBots> ResponseCommands<R, L, B> {
         };
         format!(
             "{} with {answer}{}{}",
-            phrase_shown(&response.phrase, response.matching, response.extent),
+            phrase_shown(
+                &response.phrase,
+                response.matching,
+                response.extent,
+                response.tagging
+            ),
             as_bot(response.bot.as_ref()),
             self.places_shown(&response.places)
         )
     }
 
     fn bot_tagged(&self, tag: &BotTag) -> Result<BotName, String> {
-        let tagged = match tag {
-            BotTag::User(user) => self.bots.tagged(*user),
-            BotTag::Named(name) => self.bots.named(name),
-        };
-        match tagged {
+        match tag.resolved_by(&self.bots) {
             Tagged::Bot(bot) => Ok(bot),
             Tagged::SigningIn => Err(SIGNING_IN.to_owned()),
-            Tagged::NotABot => Err(format!(
+            Tagged::NotABot | Tagged::MainBot => Err(format!(
                 "{} is not one of my puppet bots. Tag one of them, or leave the tag out and I respond myself.",
                 tag_shown(tag)
             )),
@@ -329,7 +326,7 @@ impl<R: Responses, L: Chat, B: ResponseBots> ResponseCommands<R, L, B> {
             (
                 "Options",
                 "`response add <options> \"<trigger-phrase>\" <link>`",
-                "Changes when I respond. `exact-case` responds only when the trigger phrase appears in exactly the case you typed. `whole-message` responds only when the trigger phrase is the entire message. Use both if you like, like `response add whole-message exact-case \"ELO\" <message link>`.".to_owned(),
+                "Changes when I respond. `exact-case` responds only when the trigger phrase appears in exactly the case you typed. `whole-message` responds only when the trigger phrase is the entire message. `when-tagged` responds only when the message tags whoever responds: me, or the puppet bot that responds instead of me. Tagging another bot doesn't count, and the tag itself isn't part of the message, so with `response add when-tagged whole-message @**Tips Bot** \"gg\" <message link>`, my puppet bot responds to `@**Tips Bot** gg`. Use any of them together, like `response add whole-message exact-case \"ELO\" <message link>`.".to_owned(),
             ),
             (
                 "Respond as a puppet bot",
@@ -369,7 +366,7 @@ impl<R: Responses, L: Chat, B: ResponseBots> ResponseCommands<R, L, B> {
     fn explain(&self, mistake: Mistake) -> String {
         match mistake {
             Mistake::Unknown => self.help(),
-            Mistake::Add => "Use `response add \"<trigger-phrase>\" <message or topic link>`, with the trigger phrase in double quotes. Options such as `exact-case` and `whole-message` go first, each at most once, then the tag of a puppet bot if you want one to respond instead of me.".to_owned(),
+            Mistake::Add => "Use `response add \"<trigger-phrase>\" <message or topic link>`, with the trigger phrase in double quotes. Options such as `exact-case`, `whole-message` and `when-tagged` go first, each at most once, then the tag of a puppet bot if you want one to respond instead of me.".to_owned(),
             Mistake::List => "Use `response list`, or `response list \"<trigger-phrase>\"` for the responses to one trigger phrase.".to_owned(),
             Mistake::Remove => "Use `response remove <id>`. `response list` shows the ids.".to_owned(),
             Mistake::EmptyPhrase => "The trigger phrase between the quotes is empty.".to_owned(),

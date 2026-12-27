@@ -28,6 +28,7 @@ pub struct ZulipResponseBots {
 
 #[derive(Clone, Debug, Default)]
 struct SignedIn {
+    main: Option<Bot>,
     messengers: HashMap<BotName, ZulipMessenger>,
     names: HashMap<ChatUserId, BotName>,
     full_names: BTreeMap<BotName, FullName>,
@@ -55,11 +56,20 @@ impl SignedIn {
     }
 
     fn named(&self, name: &FullName) -> Option<&BotName> {
-        let wanted = name.to_lowercase();
         self.full_names
             .iter()
-            .find(|(_, full_name)| full_name.to_lowercase() == wanted)
+            .find(|(_, full_name)| same_name(full_name, name))
             .map(|(bot, _)| bot)
+    }
+
+    fn main_is(&self, user: ChatUserId) -> bool {
+        self.main.as_ref().is_some_and(|main| main.id == user)
+    }
+
+    fn main_named(&self, name: &FullName) -> bool {
+        self.main
+            .as_ref()
+            .is_some_and(|main| same_name(&main.full_name, name))
     }
 
     fn unknown(&self) -> Tagged {
@@ -69,6 +79,10 @@ impl SignedIn {
             Tagged::SigningIn
         }
     }
+}
+
+fn same_name(full_name: &FullName, name: &FullName) -> bool {
+    full_name.to_lowercase() == name.to_lowercase()
 }
 
 #[derive(Debug)]
@@ -113,6 +127,7 @@ async fn sign_in(sign_in: SignIn) {
         signed_in.send_modify(|signed_in| signed_in.pending.clear());
         return;
     };
+    signed_in.send_modify(|signed_in| signed_in.main = Some(main.clone()));
     join_all(bots.accounts.iter().map(|(name, account)| {
         let messenger = ZulipMessenger::new(http.clone(), &signed_in_as(&zulip, account));
         sign_in_bot(name, messenger, main.id, (&zulip, &signed_in))
@@ -215,17 +230,20 @@ struct NotSignedIn(BotName);
 impl ResponseBots for ZulipResponseBots {
     fn tagged(&self, user: ChatUserId) -> Tagged {
         let signed_in = self.signed_in.borrow();
-        signed_in
-            .names
-            .get(&user)
-            .map_or_else(|| signed_in.unknown(), |name| Tagged::Bot(name.clone()))
+        match signed_in.names.get(&user) {
+            Some(name) => Tagged::Bot(name.clone()),
+            None if signed_in.main_is(user) => Tagged::MainBot,
+            None => signed_in.unknown(),
+        }
     }
 
     fn named(&self, name: &FullName) -> Tagged {
         let signed_in = self.signed_in.borrow();
-        signed_in
-            .named(name)
-            .map_or_else(|| signed_in.unknown(), |bot| Tagged::Bot(bot.clone()))
+        match signed_in.named(name) {
+            Some(bot) => Tagged::Bot(bot.clone()),
+            None if signed_in.main_named(name) => Tagged::MainBot,
+            None => signed_in.unknown(),
+        }
     }
 
     fn signed_in(&self) -> Vec<FullName> {

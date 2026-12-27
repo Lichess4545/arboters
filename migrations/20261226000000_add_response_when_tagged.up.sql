@@ -1,0 +1,1 @@
+ALTER TABLE responses ADD COLUMN when_tagged BOOLEAN NOT NULL DEFAULT false;

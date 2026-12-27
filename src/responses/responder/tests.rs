@@ -15,10 +15,12 @@ use crate::chat::{
 use crate::responses::PostgresResponses;
 use crate::responses::model::{NewResponse, Place, Source};
 use crate::responses::phrase::{Extent, Matching, Phrase};
+use crate::responses::tag::Tagging;
 use crate::responses::testing::{KnownBots, KnownChat};
 use crate::responses::{BotName, BotStanding, Tagged};
 
 const SITE: &str = "https://chess.zulipchat.example.com";
+const MAIN: ChatUserId = ChatUserId(1);
 const MEMBER: ChatUserId = ChatUserId(10);
 const TIPS: ChatUserId = ChatUserId(12);
 const CHESS: ChannelId = ChannelId(1);
@@ -94,6 +96,9 @@ impl Chat {
         let known = KnownChat::default();
         let bots = KnownBots::default()
             .with_tagged(TIPS, Tagged::Bot(BotName::try_new("tips").unwrap()))
+            .with_tagged(MAIN, Tagged::MainBot)
+            .with_named("Tips Bot", Tagged::Bot(BotName::try_new("tips").unwrap()))
+            .with_named("Arboters", Tagged::MainBot)
             .with_standing("tips", BotStanding::SignedIn)
             .with_standing("slow", BotStanding::SigningIn);
         let inbox = FakeInbox::spawn(FakeInbox);
@@ -128,6 +133,7 @@ impl Chat {
                 phrase: Phrase::try_new(phrase).unwrap(),
                 matching: Matching::AnyCase,
                 extent: Extent::Anywhere,
+                tagging: Tagging::Optional,
                 source: Source::Message(MessageId(message)),
                 bot: None,
                 places,
@@ -144,6 +150,7 @@ impl Chat {
                 phrase: Phrase::try_new(phrase).unwrap(),
                 matching: Matching::AnyCase,
                 extent: Extent::Anywhere,
+                tagging: Tagging::Optional,
                 source: Source::Message(MessageId(message)),
                 bot: Some(BotName::try_new(bot).unwrap()),
                 places: Vec::new(),
@@ -175,8 +182,32 @@ impl Chat {
                 phrase: Phrase::try_new(phrase).unwrap(),
                 matching: Matching::AnyCase,
                 extent: Extent::WholeMessage,
+                tagging: Tagging::Optional,
                 source: Source::Message(MessageId(message)),
                 bot: None,
+                places: Vec::new(),
+                added_by: MODERATOR,
+            })
+            .await
+            .unwrap();
+    }
+
+    async fn save_when_tagged(
+        &self,
+        bot: Option<&str>,
+        extent: Extent,
+        phrase: &str,
+        markdown: &str,
+    ) {
+        self.known.message(MessageId(1), markdown);
+        self.responses
+            .add(NewResponse {
+                phrase: Phrase::try_new(phrase).unwrap(),
+                matching: Matching::AnyCase,
+                extent,
+                tagging: Tagging::Required,
+                source: Source::Message(MessageId(1)),
+                bot: bot.map(|bot| BotName::try_new(bot).unwrap()),
                 places: Vec::new(),
                 added_by: MODERATOR,
             })
@@ -212,6 +243,7 @@ impl Chat {
                 phrase: Phrase::try_new(phrase).unwrap(),
                 matching,
                 extent: Extent::Anywhere,
+                tagging: Tagging::Optional,
                 source,
                 bot: None,
                 places: Vec::new(),
@@ -552,5 +584,46 @@ async fn a_phrase_in_another_case_waits_out_the_same_cooldown(pool: PgPool) {
     assert_eq!(
         chat.replies(),
         [(topic("chess", "games"), "Good game!".to_owned())]
+    );
+}
+
+#[sqlx::test]
+async fn a_when_tagged_response_answers_only_a_message_that_tags_me(pool: PgPool) {
+    let chat = Chat::start(pool, Duration::ZERO);
+    chat.save_when_tagged(None, Extent::WholeMessage, "gg", "Good game!")
+        .await;
+
+    chat.say("chess", "games", "gg").await;
+    chat.say("chess", "games", "@**Tips Bot** gg").await;
+    chat.say("chess", "games", "@**Arboters** gg").await;
+    chat.say("chess", "games", "@_**Arboters|1** gg").await;
+
+    assert_eq!(
+        chat.replies(),
+        [
+            (topic("chess", "games"), "Good game!".to_owned()),
+            (topic("chess", "games"), "Good game!".to_owned()),
+        ]
+    );
+}
+
+#[sqlx::test]
+async fn a_when_tagged_puppet_response_answers_only_a_message_that_tags_its_puppet(pool: PgPool) {
+    let chat = Chat::start(pool, Duration::ZERO);
+    chat.save_when_tagged(Some("tips"), Extent::Anywhere, "tips", "Read the tips.")
+        .await;
+
+    chat.say("chess", "games", "@**Tips Bot**").await;
+    chat.say("chess", "games", "@**Arboters** any tips?").await;
+    chat.say("chess", "games", "@**Tips Bot** any tips?").await;
+
+    assert_eq!(chat.replies(), []);
+    assert_eq!(
+        chat.bots.sent(),
+        [(
+            BotName::try_new("tips").unwrap(),
+            topic("chess", "games"),
+            "Read the tips.".to_owned()
+        )]
     );
 }

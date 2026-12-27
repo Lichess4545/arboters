@@ -5,6 +5,7 @@ use nutype::nutype;
 use crate::chat::{ChannelId, ChannelTopic, ChatUserId, MessageId, MessageText, TopicName};
 
 use super::phrase::{Extent, Matching, Phrase};
+use super::tag::{Heard, Tagging};
 use super::{Chat, ReadError};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -70,6 +71,7 @@ pub struct NewResponse {
     pub phrase: Phrase,
     pub matching: Matching,
     pub extent: Extent,
+    pub tagging: Tagging,
     pub source: Source,
     pub bot: Option<BotName>,
     pub places: Vec<Place>,
@@ -82,6 +84,7 @@ pub struct Response {
     pub phrase: Phrase,
     pub matching: Matching,
     pub extent: Extent,
+    pub tagging: Tagging,
     pub source: Source,
     pub bot: Option<BotName>,
     pub places: Vec<Place>,
@@ -89,7 +92,16 @@ pub struct Response {
 
 impl Response {
     #[must_use]
-    pub fn heard_in(&self, text: &str) -> bool {
+    pub fn heard_in(&self, heard: &Heard<'_>) -> bool {
+        match self.tagging {
+            Tagging::Optional => self.phrase_in(heard.text()),
+            Tagging::Required => heard
+                .without_tags_of(self.bot.as_ref())
+                .is_some_and(|untagged| self.phrase_in(&untagged)),
+        }
+    }
+
+    fn phrase_in(&self, text: &str) -> bool {
         match self.extent {
             Extent::Anywhere => self.phrase.appears_in(text, self.matching),
             Extent::WholeMessage => self.phrase.is_all_of(text, self.matching),
