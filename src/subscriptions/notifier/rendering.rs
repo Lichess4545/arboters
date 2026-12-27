@@ -2,7 +2,7 @@ use std::collections::BTreeSet;
 
 use url::Url;
 
-use crate::chat::{OutgoingMessage, global_time};
+use crate::chat::{OutgoingMessage, global_time, silent_mention};
 use crate::game_monitor::{Decision, Difference, Draw, GameChange, VoidReason, Win};
 use crate::heltour::{PairingResult, Refusal};
 use crate::league_games::{Breach, GameReport, Notice, Outcome};
@@ -43,10 +43,10 @@ pub fn render_report(report: &GameReport, lichess: &Url) -> OutgoingMessage {
             terms(game, differences)
         ),
         Notice::Outcome(Outcome::Reported(result)) => format!(
-            "Counted for **{league}**: @_**{}** {} @_**{}**: {link}",
-            game.white.user_id,
+            "Counted for **{league}**: {} {} {}: {link}",
+            silent_mention(&game.white.user_id),
             score(*result),
-            game.black.user_id
+            silent_mention(&game.black.user_id)
         ),
         Notice::Outcome(Outcome::Invalid(breach)) => format!(
             "Not counted for **{league}**: {players} {}. If this was a mistake, contact a moderator: {link}",
@@ -137,7 +137,7 @@ fn declined(players: &str, refusal: Refusal) -> String {
 }
 
 fn players(white: &UserId, black: &UserId) -> String {
-    format!("@_**{white}** vs @_**{black}**")
+    format!("{} vs {}", silent_mention(white), silent_mention(black))
 }
 
 #[cfg(test)]

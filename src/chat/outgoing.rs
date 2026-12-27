@@ -1,3 +1,5 @@
+use std::fmt::Display;
+
 use kameo::Reply;
 use time::{OffsetDateTime, UtcOffset};
 
@@ -44,4 +46,14 @@ pub fn global_time(at: OffsetDateTime) -> String {
         at.minute(),
         at.second()
     )
+}
+
+/// ```
+/// use arboters::chat::silent_mention;
+///
+/// assert_eq!(silent_mention(&"alice"), "@_**alice**");
+/// ```
+#[must_use]
+pub fn silent_mention(name: &impl Display) -> String {
+    format!("@_**{name}**")
 }

@@ -11,6 +11,7 @@ use url::Url;
 
 use crate::chat::{
     ChannelId, ChannelTopic, ChatUserId, IncomingMessage, MessageId, MessageText, TopicName,
+    silent_mention,
 };
 use crate::commands::{Entry, Handling, Help, Listener, Section};
 use crate::telemetry::{actor_name, cause_of};
@@ -359,7 +360,7 @@ impl<R: Responses, L: Chat, B: ResponseBots> ResponseCommands<R, L, B> {
         if puppets.is_empty() {
             return String::new();
         }
-        let mentions: Vec<String> = puppets.iter().map(|name| format!("@_**{name}**")).collect();
+        let mentions: Vec<String> = puppets.iter().map(silent_mention).collect();
         format!(" My puppet bots: {}.", mentions.join(", "))
     }
 
@@ -402,7 +403,7 @@ const fn unreadable(link: &Link) -> &'static str {
 fn tag_shown(tag: &BotTag) -> String {
     match tag {
         BotTag::User(user) => format!("@_**|{}**", user.0),
-        BotTag::Named(name) => format!("@_**{name}**"),
+        BotTag::Named(name) => silent_mention(name),
     }
 }
 

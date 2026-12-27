@@ -1,6 +1,6 @@
 use time::OffsetDateTime;
 
-use crate::chat::{Role, global_time};
+use crate::chat::{Role, global_time, silent_mention};
 use crate::heltour::League;
 use crate::lichess;
 
@@ -37,7 +37,11 @@ pub fn quoted(text: &str) -> String {
 }
 
 fn game(pairing: &Pairing) -> String {
-    format!("{} vs {}", pairing.white, pairing.black)
+    format!(
+        "{} vs {}",
+        silent_mention(&pairing.white),
+        silent_mention(&pairing.black)
+    )
 }
 
 fn names(leagues: &[&League]) -> String {
@@ -67,8 +71,8 @@ fn tries(asked: Asked, rest: &[String], leagues: &[&League]) -> String {
 pub fn scheduled(pairing: &Pairing, league: &League, at: OffsetDateTime, text: &str) -> String {
     format!(
         "{} (_white pieces_) vs {} (_black pieces_) in **{}** is scheduled for {}. I read the time from:\n{}",
-        pairing.white,
-        pairing.black,
+        silent_mention(&pairing.white),
+        silent_mention(&pairing.black),
         league.name,
         global_time(at),
         quoted(text)
