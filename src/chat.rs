@@ -21,6 +21,6 @@ pub use joined::{JoinAnnounced, Joined, WatchJoinAnnouncements, WatchJoins};
 pub use message::{MessageId, MessageText, Overhear, OverheardMessage};
 pub use messenger::{DeliveryError, Messenger};
 pub use moves::{TopicMoved, WatchTopicMoves};
-pub use outgoing::{OutgoingMessage, global_time};
+pub use outgoing::{OutgoingMessage, global_time, silent_mention};
 pub use reactions::{Emoji, ReactionError, Reactions};
 pub use user::{ChatUser, FullName};

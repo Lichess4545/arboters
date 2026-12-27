@@ -287,7 +287,7 @@ fn whole(channel: &str) -> Place {
 
 fn scheduled_reply(white: &str, black: &str, league: &str, date: &str, text: &str) -> String {
     format!(
-        "{white} (_white pieces_) vs {black} (_black pieces_) in **{league}** is scheduled for <time:{date}T18:00:00+00:00>. I read the time from:\n> {text}"
+        "@_**{white}** (_white pieces_) vs @_**{black}** (_black pieces_) in **{league}** is scheduled for <time:{date}T18:00:00+00:00>. I read the time from:\n> {text}"
     )
 }
 
@@ -442,7 +442,9 @@ async fn a_time_outside_the_round_is_answered_and_not_sent_to_heltour(pool: PgPo
     let reply = chat.direct(&text).await;
 
     assert!(
-        reply.starts_with("alice vs bob in **Lone Wolf** is to be played between <time:"),
+        reply.starts_with(
+            "@_**alice** vs @_**bob** in **Lone Wolf** is to be played between <time:"
+        ),
         "{reply}"
     );
     assert!(
@@ -541,7 +543,7 @@ async fn a_found_pairing_without_a_readable_time_is_answered(pool: PgPool) {
 
     assert!(
         reply.starts_with(
-            "I found alice vs bob in **Lone Wolf**, but I couldn't read a date and time."
+            "I found @_**alice** vs @_**bob** in **Lone Wolf**, but I couldn't read a date and time."
         ),
         "{reply}"
     );
