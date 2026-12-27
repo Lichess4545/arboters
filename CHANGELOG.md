@@ -4,6 +4,13 @@ Rendered by [git-cliff](https://git-cliff.org) from the conventional commits
 behind each tag. `release` rewrites this file in full on every release, so an
 edit made here is lost — edit the commit messages instead.
 
+## v0.10.0 — 2026-12-27
+
+### Features
+
+- **responses**: answer only when tagged with when-tagged ([#88](https://github.com/Lichess4545/arboters/pull/88)) ([5219031](https://github.com/Lichess4545/arboters/commit/52190310c65d393e3c212806eb0c4fa31a7ce585))
+- show player names in replies as silent mentions ([#89](https://github.com/Lichess4545/arboters/pull/89)) ([f2fafa4](https://github.com/Lichess4545/arboters/commit/f2fafa4355df35a9005ee474c3c3b41a6e9fea86))
+
 ## v0.9.1 — 2026-12-26
 
 ### Fixes
